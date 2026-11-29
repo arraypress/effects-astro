@@ -63,6 +63,11 @@ import { seededRandom } from './random.js';
  * @property {number} [sparkle=1] How many tiny glints flash on the crests in focus.
  * @property {number} [rings=1] How strong the ring of ripples spreading from a point is; 0 for none.
  * @property {number} [loop=30] The seconds after which the water repeats exactly.
+ * @property {number} [pace=0.45] How fast the waves travel against a ripple tank's: 1 is physical for waves half a metre
+ *   long seen from 60 cm, which the eye reads as open water many times larger and so as far too fast; 0.45 is the pace
+ *   of waves about five times the size (time scales with the square root of length). The loop stays exact.
+ * @property {number} [foam=1] How much foam the breaking crests leave: 0 none, 1 patches of lace on the tallest crests
+ *   that trail behind and dissolve, 2 a rough day.
  * @property {number} [speed=1] Plays the clock faster or slower; 0 for one still frame.
  * @property {number} [grain=0.03] Fine grain; 0 for none.
  * @property {number} [seed=0] Picks the waves.
@@ -88,6 +93,8 @@ export const WATER_DEFAULTS = {
 	focus: 0.5,
 	aperture: 1,
 	sparkle: 1,
+	pace: 0.45,
+	foam: 1,
 	loop: 30,
 	speed: 1,
 	grain: 0.022,
@@ -111,7 +118,7 @@ const G = 9.81;
 export function waterSettings(config = {}) {
 	const o = { ...WATER_DEFAULTS, ...config };
 	const look = { ...(WATER_LOOKS[o.look] ?? WATER_LOOKS.dusk), ...(config.colors ?? {}) };
-	return { ...o, pitch: Math.min(40, Math.max(18, o.pitch)), loop: Math.max(4, o.loop), lookColors: look };
+	return { ...o, pitch: Math.min(40, Math.max(18, o.pitch)), loop: Math.max(4, o.loop), pace: Math.min(2, Math.max(0.1, o.pace)), foam: Math.max(0, o.foam), lookColors: look };
 }
 
 /**
@@ -150,7 +157,7 @@ export function waterWaves(config = {}, count = MAX_WAVES) {
 		const amp = steep / k;
 		// the crest's shape: 0 a smooth sine (a rounded mound), 1 a peaked crest over a broad trough (a ripple)
 		const peaked = Math.min(1, 0.25 + 1.0 * f);
-		const turns = Math.max(1, Math.round((Math.sqrt(G * k) * o.loop) / (2 * Math.PI)));
+		const turns = Math.max(1, Math.round((Math.sqrt(G * k) * o.pace * o.loop) / (2 * Math.PI)));
 		out.push({ dir, k, amp, peaked, omega: (2 * Math.PI * turns) / o.loop, phase: rnd() * 2 * Math.PI });
 	}
 	return out;
@@ -208,6 +215,9 @@ uniform vec3 uSunC;
 uniform float uPower;
 uniform float uExposure;
 uniform vec4 uRing;
+uniform float uOmega[${GEOMETRY_WAVES}];  // the long waves' angular frequencies: where each was a moment ago
+uniform float uAmpSum;                     // the long waves' amplitudes summed
+uniform float uFoam;
 ${GLSL_QUIET}
 ${GLSL_HASH33}
 
@@ -232,6 +242,40 @@ float liftAt(vec2 xz) {
 	float h = 0.0;
 	for (int i = 0; i < ${GEOMETRY_WAVES}; i++) h += waveHeight(uWave[i], uWaveT[i], xz);
 	return h;
+}
+
+// how near breaking the long waves are at a point, lag seconds ago: their height as a share of the most they can reach
+// together, pushed onto the crests' forward faces (where the water falls away ahead of a wave), so foam starts as a
+// crescent along a crest's front and not as a cap on a mound
+float breakAt(vec2 xz, float lag) {
+	float h = 0.0, s = 0.0;
+	for (int i = 0; i < ${GEOMETRY_WAVES}; i++) {
+		vec4 w = uWave[i];
+		float ph = w.z * dot(w.xy, xz) + uWaveT[i].x + uOmega[i] * lag;
+		float sn = sin(ph), cs = cos(ph), e = exp(sn - 1.0), k = uWaveT[i].y;
+		h += w.w * (mix(0.4658 + 0.43 * sn, e, k) - 0.4658);
+		s += w.w * mix(0.43 * cs, e * cs, k);
+	}
+	return (h - 0.9 * s) / uAmpSum;
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash33(vec3(i, 1.7)).x, b = hash33(vec3(i + vec2(1.0, 0.0), 1.7)).x;
+	float c = hash33(vec3(i + vec2(0.0, 1.0), 1.7)).x, d = hash33(vec3(i + vec2(1.0, 1.0), 1.7)).x;
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// foam's texture: fine threads at three sizes (ridged noise), 0–1
+float threads(vec2 q) {
+	float n = 0.0, a = 0.57;
+	for (int i = 0; i < 3; i++) {
+		n += a * (1.0 - abs(2.0 * vnoise(q) - 1.0));
+		q = q * 2.3 + 11.0;
+		a *= 0.5;
+	}
+	return n;
 }
 
 void main() {
@@ -346,6 +390,38 @@ void main() {
 	float facing = 0.6 + 0.8 * clamp(crest * 20.0 + 0.5, 0.0, 1.0);   // crests catch it more than troughs
 	col += uSunC * flash * sharp * facing * uSparkle * uPower * 2.0 * hush;
 
+	// foam: where the long waves pile highest a crest breaks, and what it leaves stays on the water as the wave runs on.
+	// The surface is asked where its crests were at five moments back (each spot of water a little off its neighbours'
+	// beat, so the trail has a ragged edge, not steps), newest densest. Dense foam is a solid white patch; as it thins,
+	// round holes open in it at two sizes and grow, leaving lace and then a few threads, as bubbles bursting do.
+	if (uFoam > 0.0) {
+		vec2 drift = 0.05 * vec2(cos(6.28318 * t / uLoop), sin(6.28318 * t / uLoop));
+		float patchy = vnoise(xz * 1.7 + 3.0 * drift) + 0.5 * vnoise(xz * 4.3 - 2.0 * drift);
+		float thr = 0.39 - 0.08 * uFoam + 0.10 * (patchy - 0.75);
+		float jit = vnoise(xz * 23.0) * 0.7 + vnoise(xz * 61.0) * 0.3;
+		float dens = 0.0;
+		vec2 rag = xz + 0.07 * (vec2(vnoise(xz * 5.0 + 31.0), vnoise(xz * 5.0 + 57.0)) - 0.5) + 0.02 * (vec2(vnoise(xz * 19.0 + 3.0), vnoise(xz * 19.0 + 11.0)) - 0.5);
+		for (int j = 0; j < 5; j++) {
+			float lag = (float(j) + jit) * 0.24;
+			dens = max(dens, smoothstep(thr - 0.02, thr + 0.10, breakAt(rag, lag)) * exp(-lag * 1.5));
+		}
+		if (dens > 0.004) {
+			// the foam lies in threads along the crests: its texture is stretched that way and bent by a slow warp
+			vec2 across = vec2(-wind.y, wind.x);
+			vec2 q = vec2(dot(xz, across) * 16.0, dot(xz, wind) * 44.0);
+			q += 1.6 * vec2(vnoise(xz * 5.0 + drift * 5.0), vnoise(xz * 5.0 + 17.0 - drift * 5.0));
+			float th = threads(q);
+			// what the lens cannot resolve here widens every edge (out of focus the threads are a soft veil)
+			float w = 0.09 + r * 12.0;
+			float open = 1.02 - dens * 0.8;
+			float a = smoothstep(open - w, open + w, th) * smoothstep(0.0, 0.1, dens);
+			// lit as a rough white thing, thick at the fresh core and thin (the water showing through) where it is old
+			vec3 foamC = mix(uHorizonC, vec3(1.0), 0.72) * (1.5 + 0.5 * nl + 0.3 * up) * (0.7 + 0.3 * th);
+			float thick = 0.55 + 0.45 * smoothstep(0.15, 0.7, dens);
+			col = mix(col, foamC, a * thick * mix(0.3, 1.0, quietOpen(vec2(p.x, p.y))));
+		}
+	}
+
 	// a little haze with distance, a soft vignette
 	col = mix(col, mix(uHorizonC, uZenithC, 0.5) * 0.9, 1.0 - exp(-d * 0.012));
 	vec2 qc = vec2(p.x, p.y);
@@ -369,7 +445,7 @@ void main() {
 export function ringOf(o) {
 	const rnd = seededRandom(Math.round(o.seed * 1000) + 91);
 	const d = focusDistance(o) * (0.8 + rnd() * 0.5);
-	const turns = Math.max(1, Math.round((5.5 * o.loop) / (2 * Math.PI)));
+	const turns = Math.max(1, Math.round((5.5 * o.pace * o.loop) / (2 * Math.PI)));
 	return { x: (rnd() - 0.5) * d * 0.5, z: d, omega: (2 * Math.PI * turns) / o.loop, amp: 0.007 * o.waves * (o.rings ?? 1) };
 }
 
@@ -501,6 +577,10 @@ export function waterSurface(el, config = {}) {
 			gl.uniform1f(u('uExposure'), l.exposure);
 			const ring = ringOf(o);
 			gl.uniform4f(u('uRing'), ring.x, ring.z, ring.omega, ring.amp);
+			const long = waves.slice(0, GEOMETRY_WAVES);
+			gl.uniform1fv(u('uOmega[0]'), new Float32Array(long.map((w) => w.omega)));
+			gl.uniform1f(u('uAmpSum'), long.reduce((n, w) => n + w.amp, 0));
+			gl.uniform1f(u('uFoam'), o.foam);
 		},
 		resize({ gl, uniform: u }) {
 			const w = Math.max(1, el.clientWidth),

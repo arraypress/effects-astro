@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.17.0] — 2026-11-29
+
+### Changed
+
+- **WaterSurface is slower and has foam** (the owner: "the water has no foam/splashes, and also it moves too fast").
+  - `pace` (0.45): the waves' speed against the physical one for half-metre waves seen from 60 cm, which the eye reads
+    as open water several times larger, where waves take longer to pass. Every frequency is still a whole number of
+    turns of `loop`, so the water repeats exactly. `pace: 1` is the old motion.
+  - `foam` (1; 0 for none): where the long waves pile highest on a crest's forward face, foam breaks out and stays on
+    the water as the wave runs on, thinning from a white patch into threads along the crest. Nothing is kept between
+    frames: the shader asks where the crests were at five moments back. Dimmed behind copy like the glints.
+  - Not done: spray in the air. The shader cost rises (thirty more wave evaluations and some noise a pixel); not yet
+    measured on a phone.
+
 ## [0.16.3] — 2026-11-29
 
 ### Added

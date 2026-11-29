@@ -36,7 +36,7 @@ test('the waves are real water waves: long ones faster, steep enough to be livel
 		assert.ok(w.amp * w.k < 0.35, 'no wave folds over');
 		assert.ok(Math.abs(Math.hypot(...w.dir) - 1) < 1e-9);
 		// the deep-water dispersion relation, to within the rounding to whole turns of the loop
-		assert.ok(Math.abs(w.omega - Math.sqrt(9.81 * w.k)) < (2 * Math.PI) / 30 + 1e-9);
+		assert.ok(Math.abs(w.omega - 0.45 * Math.sqrt(9.81 * w.k)) < (2 * Math.PI) / 30 + 1e-9);
 	}
 	const long = ws[0],
 		short = ws[ws.length - 1];
@@ -106,4 +106,19 @@ test('each wave\'s phase is worked out once a frame: the wave\'s own, wrapped to
 	// filled in place, with no new array each frame
 	const out = new Float32Array(MAX_WAVES * 2);
 	assert.equal(wavePhases(waves, 1, 30, out), out);
+});
+
+test('the pace: open water reads larger than a ripple tank, so its waves run slower; the loop stays exact; foam can be turned off', () => {
+	const slow = waterWaves({ seed: 1 }),
+		tank = waterWaves({ seed: 1, pace: 1 });
+	assert.equal(waterSettings({}).pace, 0.45);
+	for (let i = 0; i < slow.length; i++) {
+		assert.ok(slow[i].omega < tank[i].omega, 'every wave slower');
+		const turns = (slow[i].omega * 30) / (2 * Math.PI);
+		assert.ok(Math.abs(turns - Math.round(turns)) < 1e-9 && turns >= 1);
+	}
+	assert.ok(Math.abs(tank[0].omega - Math.sqrt(9.81 * tank[0].k)) < (2 * Math.PI) / 30 + 1e-9, 'pace 1 is the physical one');
+	assert.equal(waterSettings({}).foam, 1);
+	assert.equal(waterSettings({ foam: -1 }).foam, 0);
+	assert.equal(waterSettings({ pace: 9 }).pace, 2);
 });

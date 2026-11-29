@@ -39,6 +39,10 @@ export interface WaterSurfaceConfig {
 	aperture?: number;
 	/** How many tiny glints flash on the crests in focus. Default 1. */
 	sparkle?: number;
+	/** How fast the waves travel against a ripple tank's (0.45): lower reads as larger, slower water. */
+	pace?: number;
+	/** How much foam breaking crests leave: 0 none, 1 the default, 2 a rough day. */
+	foam?: number;
 	/** How strong the ring of ripples spreading from a point is; 0 for none. Default 1. */
 	rings?: number;
 	/** The seconds after which the water repeats exactly. Default 30. */
