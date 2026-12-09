@@ -11,6 +11,9 @@ import {
 	focusDistance,
 	sunDirection,
 	ringOf,
+	glintGrid,
+	discRadius,
+	GEOMETRY_WAVES,
 	WATER_LOOKS,
 	MAX_WAVES,
 } from '../src/runtime/water-surface.js';
@@ -121,4 +124,46 @@ test('the pace: open water reads larger than a ripple tank, so its waves run slo
 	assert.equal(waterSettings({}).foam, 1);
 	assert.equal(waterSettings({ foam: -1 }).foam, 0);
 	assert.equal(waterSettings({ pace: 9 }).pace, 2);
+});
+
+test('the lens draws a glint out of focus as a disc: nothing in the sharp band, wider away from it, wider at a wider aperture', () => {
+	const o = waterSettings({ focus: 0.5 });
+	assert.ok(discRadius(o, 0.5) < 1e-9, 'a point in the sharp band stays a point');
+	assert.ok(discRadius(o, 0.1) > discRadius(o, 0.3) && discRadius(o, 0.3) > 0, 'wider towards the top');
+	assert.ok(discRadius(o, 0.9) > discRadius(o, 0.7) && discRadius(o, 0.7) > 0, 'and towards the bottom');
+	assert.ok(Math.abs(discRadius(waterSettings({ aperture: 2 }), 0) - 2 * discRadius(o, 0)) < 1e-9);
+	assert.equal(discRadius(waterSettings({ aperture: 0 }), 0), 0);
+	// a real lens's discs on a frame this size: a few hundredths of its height, never a balloon
+	assert.ok(discRadius(o, 0) > 0.015 && discRadius(o, 0) < 0.06);
+});
+
+test('the glints sit one to a cell their disc fits in, live whole lives in a loop, and light as far from the sun as the ripples are rough', () => {
+	for (const c of [{}, { aperture: 2 }, { aperture: 0 }, { loop: 17, seed: 4 }, { focus: 0.2 }]) {
+		const o = waterSettings(c);
+		const g = glintGrid(o);
+		const widest = Math.max(discRadius(o, 0), discRadius(o, 1));
+		assert.ok(g.cell >= 2.5 * widest && g.cell >= 0.06, 'the widest disc fits its cell with room to sit anywhere in it');
+		assert.ok(Number.isInteger(g.lives) && g.lives >= 1 && Number.isInteger(g.ticks) && g.ticks >= 1, 'so the loop\'s end meets its start');
+		assert.ok(g.rough > 0.004 && g.rough < 0.2);
+	}
+	assert.ok(glintGrid(waterSettings({ waves: 1.6 })).rough > glintGrid(waterSettings({ waves: 0.5 })).rough, 'rougher water glints further from the sun\'s mirror point');
+});
+
+test('a ripple is dragged a little way along the slope of the waves under it; the long waves are not', () => {
+	const c = { seed: 3 };
+	const ws = waterWaves(c);
+	// the plain sum of the waves, each where it stands
+	const plain = (x, z, t, n = ws.length) => ws.slice(0, n).reduce((h, w) => {
+		const ph = w.k * (w.dir[0] * x + w.dir[1] * z) - w.omega * t + w.phase;
+		return h + w.amp * (0.43 * Math.sin(ph) + w.peaked * (Math.exp(Math.sin(ph) - 1) - 0.4658 - 0.43 * Math.sin(ph)));
+	}, 0);
+	let moved = 0;
+	for (const [x, z] of [[0.1, 1.2], [-0.4, 2.5], [0.7, 0.9], [0.33, 1.71]]) {
+		const d = Math.abs(waterHeight(c, x, z, 2.5) - plain(x, z, 2.5));
+		// the drag moves ripples, whose heights are millimetres: the surface differs by less than the ripples' own height
+		const ripples = ws.slice(GEOMETRY_WAVES).reduce((n, w) => n + w.amp, 0);
+		assert.ok(d < ripples, `the drag is small (${d} of ${ripples})`);
+		moved = Math.max(moved, d);
+	}
+	assert.ok(moved > 1e-6, 'but it is there');
 });

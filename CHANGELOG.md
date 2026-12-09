@@ -6,6 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.16.5] — 2026-12-10
+
+### Changed
+
+- **WaterSurface reads as water, not as chrome** (the owner: "make the water shader ultra realistic"). No prop
+  changes; every setting keeps its meaning, so nothing that mounts it needs touching.
+  - **Wave backs no longer mirror the whole sky.** Flat water's Fresnel goes to a full mirror edge-on, which drew every
+    wave's back as a flat white band with a hard edge. Fresnel is now taken over the tilts that are not drawn (the
+    ripples too fine to draw, and whatever the lens blurred together), and the mirrored sky is smeared over the same
+    angle. This was most of what looked fake.
+  - **A crest hides what is behind it.** The ray is walked down to the first place it touches the surface; the old
+    correction from flat water did not settle at a low angle and showed the far water as dimples.
+  - **The sun is a glow with glints in it**, not a clipped shape: points in the sharp band, and out of focus the discs
+    a lens makes of points of light, wider the further from the sharp band. `sparkle` scales both; `aperture` sets how
+    wide the discs are.
+  - **Foam is foam**: white with round holes opening in it at two sizes, down to islands and threads, soft where the
+    lens is; it was threads of noise that read as scribbles. Patches are smaller at `foam: 1`.
+  - **The surface**: ripples are dragged a little along the slope of the waves under them (bent, bunched crests, not
+    ruled lines) and come in patches, as wind ruffles water. `waterHeight` has the drag too.
+  - **Light is worked out in linear light** with a filmic shoulder; the sky has soft cloud in it and a warm sheen round
+    the sun. Looks keep their colours but come out a little deeper; `golden` is now gold light on dark cool water (it
+    was brown throughout, which read as mud).
+  - New exports from the runtime module, for stills and tests: `glintGrid`, `discRadius`.
+  - Cost: about the same as before (eighteen cards at once paced the same in Chrome on an M3 Max). A phone draws three
+    layers of discs for six and takes fewer steps to the surface. Not yet measured on a real phone.
+- **FlutedBokeh's glass blocks read as glass** (`mode="blocks"`; the owner: "more modern and realistic"). No prop
+  changes.
+  - Each block is a pressed-glass lens: its middle shows a slice of what is behind it, its rim rolls over and sees past
+    its own edge, and two faint waves pressed into it wobble the picture. Rounded corners, a thin joint, a fine light
+    line on each block's upper edges that still reads in the dark. The flat tint and the diagonal sheen are gone.
+  - The lights have a hot core and pass through a film-like tone curve: cores roll off through their colour to cream,
+    dim light stays deep and saturated (it fell away to brown), and a halo spills across the joints near bright blocks.
+  - A wall crowded with large lights is turned down so it keeps its colour (`blockExposure`); it summed to white.
+  - The quiet area dims the light itself, so a hot core behind copy falls back into its colour.
+  - Fewer falloffs a light than before; no extra pass. The reeds are untouched, pixel for pixel.
+  - New exports from the runtime module: `blockSample` (the lens's JS twin), `blockExposure`.
+
 ## [0.16.4] — 2026-11-29
 
 ### Changed

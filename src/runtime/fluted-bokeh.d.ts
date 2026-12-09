@@ -14,9 +14,9 @@ export interface FlutedBokehConfig {
 	mode?: BokehGlass;
 	/** Flutes across the width (blocks across, for `blocks`). Default 28. */
 	flutes?: number;
-	/** How much of what is behind a flute it shows across its width (lower stretches more). Default 0.3. */
+	/** How much of what is behind a flute (or the middle of a block) it shows across its width (lower stretches more). Default 0.3. */
 	squeeze?: number;
-	/** How far red and blue part at the seams; 0 for none. Default 0.35. */
+	/** How far red and blue part at the seams (the blocks' rims); 0 for none. Default 0.35. */
 	dispersion?: number;
 	/** How far the light smears upright, a share of the height; 0 for none. Default 0.06. */
 	streak?: number;
@@ -30,7 +30,7 @@ export interface FlutedBokehConfig {
 	drift?: number;
 	/** How fast they wander, cycles a second. Default 0.04. */
 	rate?: number;
-	/** How strong the seams' highlights and shadows (or the blocks' joints) are; 0 for none. Default 0.3. */
+	/** How strong the seams' highlights and shadows (or the blocks' joints and edge lights) are; 0 for none. Default 0.3. */
 	seams?: number;
 	/** Fine grain over all of it; 0 for none. Default 0.04. */
 	grain?: number;
@@ -59,6 +59,15 @@ export declare function bokehAt(config: FlutedBokehConfig, x: number, y: number,
 
 /** Where behind the reeds a point looks: the share of the width it shows, and where in its flute it is (−1 to 1). */
 export declare function reedSample(x: number, flutes: number, squeeze: number): { x: number; local: number };
+
+/**
+ * Where behind a wall of glass blocks a point looks (the lens, before the pressed waves wobble it): shares of the width
+ * and height, and where in its block the point is (−1 to 1 each way). The middle of a block shows a slice about its
+ * centre; its rim sees past the block's own edge.
+ */
+export declare function blockSample(x: number, y: number, across: number, down: number, squeeze: number): { x: number; y: number; localX: number; localY: number };
+/** How far the lights are turned down behind the blocks so a wall of them does not burn out (1 for the reeds). */
+export declare function blockExposure(config: FlutedBokehConfig, aspect?: number): number;
 
 /** The lights' colours as the shader takes them: two to four. */
 export declare function bokehColors(config: FlutedBokehConfig): string[];

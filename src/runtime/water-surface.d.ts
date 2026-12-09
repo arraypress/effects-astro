@@ -69,6 +69,10 @@ export declare function waterWaves(
 ): { dir: [number, number]; k: number; amp: number; omega: number; phase: number }[];
 export declare function waterHeight(config: WaterSurfaceConfig, x: number, z: number, t: number): number;
 export declare function ringOf(o: ReturnType<typeof waterSettings>): { x: number; z: number; omega: number; amp: number };
+/** The glints the lens draws as discs: their cell (a share of the height), a glint's lives and the sparkle's changes in a loop (whole), and the fine waves' slope variance. */
+export declare function glintGrid(o: ReturnType<typeof waterSettings>): { cell: number; lives: number; ticks: number; rough: number };
+/** How wide the lens draws a point of light on the water at a height up the frame (0 the top to 1 the bottom): its disc's radius, a share of the height. */
+export declare function discRadius(o: ReturnType<typeof waterSettings>, y: number): number;
 export declare function focusDistance(o: ReturnType<typeof waterSettings>): number;
 export declare function sunDirection(o: ReturnType<typeof waterSettings>): [number, number, number];
 export declare function waterStill(config?: WaterSurfaceConfig): string;
