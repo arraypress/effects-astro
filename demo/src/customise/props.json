@@ -5506,6 +5506,28 @@
 			}
 		]
 	},
+	"PhotoGlitch": {
+		"selector": "[data-effect-photo-glitch]",
+		"props": [
+			{
+				"name": "fixed",
+				"kind": "boolean",
+				"doc": "Fill the viewport (position: fixed). Default false.",
+				"default": false
+			},
+			{
+				"name": "lazy",
+				"kind": "boolean",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false.",
+				"default": false
+			},
+			{
+				"name": "class",
+				"kind": "string",
+				"doc": "Classes for the element."
+			}
+		]
+	},
 	"PixelFountain": {
 		"selector": "[data-effect-pixel-fountain]",
 		"props": [

@@ -1,0 +1,42 @@
+---
+/**
+ * PhotoGlitch: a photo whose broken part is alive, a signal that holds,
+ * breaks up, drops out and comes back. Made for pixel-sorted and glitched
+ * portraits behind a mark: the band of torn colour moves (rows swell into
+ * streaks and are thrown aside, blocks slip, the colours part), drains to
+ * grey row by row, and returns behind a bright line running down the frame,
+ * while the rest of the photo stays as it was. `area="all"` makes the whole
+ * picture the unsteady feed. No pointer. See src/runtime/photo-glitch.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`. The
+ * element shows the photo until the shader starts and without WebGL.
+ *
+ * @example
+ * <section class="hero" style="position: relative">
+ *   <PhotoGlitch src="/img/pixel-sorted-portrait.webp" />
+ *   <h1>…</h1>
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { photoGlitchStill, type PhotoGlitchConfig } from '../runtime/photo-glitch.js';
+
+interface Props extends PhotoGlitchConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = photoGlitchStill(config);
+---
+
+<EffectCanvas name="photo-glitch" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { photoGlitch } from '../runtime/photo-glitch.js';
+
+	mount('[data-effect-photo-glitch]', photoGlitch);
+</script>

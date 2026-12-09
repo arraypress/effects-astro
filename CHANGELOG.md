@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.17.0] — 2026-12-10
+
+### Added
+
+- **`<PhotoGlitch>`** (`runtime/photo-glitch`: `photoGlitch`, `photoGlitchStill`, `signalAt`, `burstAt`, `areaOf`,
+  `GLITCH_DEFAULTS`, `SIGNAL`, `CHROMA`): a photo whose broken part is alive. Made for pixel-sorted and glitched
+  portraits behind a mark (a grey face, a band of torn colour across it): the colour is where the picture is broken, so
+  that is the part that moves, and the rest of the photo stays exactly as it was. One cycle, repeating exactly: it
+  **holds** (rows swell into flat streaks and let go, a hairline row jumps aside, two hiccups), **breaks up** (rows
+  thrown sideways, blocks showing the wrong part of the picture, the colours parting, rows blinking out one by one), is
+  **gone** (the same torn rows in a dim grey, a few still sparking, under scan lines), and **comes back** behind a
+  bright line running down the frame, hot at first. `area="all"` makes the whole picture the unsteady feed (a helmet, a
+  screen, a broadcast). Props: `amount`, `tear`, `streak`, `split`, `blocks`, `fade`, `scan`, `loop`, `ticks`, `seed`,
+  `speed`, `quiet`. The glitch steps a dozen times a second; the fades are smooth. It declares its loop
+  (`data-effect-cycle`), so a recording takes one whole cycle. With prefers-reduced-motion or `speed: 0`, the photo as it
+  is.
+
 ## [0.16.5] — 2026-12-10
 
 ### Changed

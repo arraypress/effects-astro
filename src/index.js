@@ -31,6 +31,7 @@ export { fluidFolds, foldsStill } from './runtime/fluid-folds.js';
 export { flutedBokeh, bokehStill } from './runtime/fluted-bokeh.js';
 export { paintDrip, dripStill } from './runtime/paint-drip.js';
 export { photoBokeh, photoBokehStill } from './runtime/photo-bokeh.js';
+export { photoGlitch, photoGlitchStill } from './runtime/photo-glitch.js';
 export { lensFlare, flareStill } from './runtime/lens-flare.js';
 export { planet, planetStill, planetPeriod } from './runtime/planet.js';
 export { sunWall, sunWallStill } from './runtime/sun-wall.js';

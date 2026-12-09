@@ -1219,6 +1219,23 @@ PhotoBokeh: a photo seen through a lens racking its focus, the plane of focus sw
 | `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. |
 | `class` | `string` | Classes for the element. |
 
+## `<PhotoGlitch>`
+
+PhotoGlitch: a photo whose broken part is alive, a signal that holds, breaks up, drops out and comes back. Made for pixel-sorted and glitched portraits behind a mark: the band of torn colour moves (rows swell into streaks and are thrown aside, blocks slip, the colours part), drains to grey row by row, and returns behind a bright line running down the frame, while the rest of the photo stays as it was. `area="all"` makes the whole picture the unsteady feed. No pointer. See src/runtime/photo-glitch.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <PhotoGlitch src="/img/pixel-sorted-portrait.webp" />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. |
+| `class` | `string` | Classes for the element. |
+
 ## `<PixelFountain>`
 
 PixelFountain: retro 8-bit sparks. Chunky square pixels fire up out of the host's top edge (a footer) or, with `source="text"`, out of the letters of its wordmark, arc under gravity and break down as they go: through a short ramp of colours, shrinking in whole-pixel steps or splitting into pieces that scatter, some flickering out like a dying CRT pixel. A few trickle up on their own; the pointer moving over the host fires a stream, a click or tap a power-up. See src/runtime/pixel-fountain.js.
