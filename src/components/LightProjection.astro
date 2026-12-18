@@ -1,0 +1,36 @@
+---
+/**
+ * LightProjection: a mark projected onto a face: a portrait in a dark room, a grid of one shape thrown across it in coloured light, bending round the face from its depth map and drifting down, the projector stuttering now and then. No pointer. See src/runtime/light-projection.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`.
+ * The element shows the photo, dimmed, until the shader starts and without WebGL.
+ *
+ * @example
+ * <section class="hero" style="position: relative">
+ *   <LightProjection photo="/img/portrait.webp" depth="/img/portrait-depth.webp" mark="/logo.svg" color="#39ff88" />
+ *   <h1>…</h1>
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { projectionStill, type LightProjectionConfig } from '../runtime/light-projection.js';
+
+interface Props extends LightProjectionConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = projectionStill(config);
+---
+
+<EffectCanvas name="light-projection" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { lightProjection } from '../runtime/light-projection.js';
+
+	mount('[data-effect-light-projection]', lightProjection);
+</script>

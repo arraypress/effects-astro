@@ -883,6 +883,23 @@ LightLeak: a soft, slow colour field, a lava lamp or a light leak: drifting fBm 
 | `lazy` | `boolean \| string` | Run only while near the screen (true, or a CSS length), giving its WebGL context back when away: for a wall of cards. Default false. |
 | `class` | `string` | Classes for the element. |
 
+## `<LightProjection>`
+
+LightProjection: a mark projected onto a face: a portrait in a dark room, a grid of one shape thrown across it in coloured light, bending round the face from its depth map and drifting down, the projector stuttering now and then. No pointer. See src/runtime/light-projection.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <LightProjection photo="/img/portrait.webp" depth="/img/portrait-depth.webp" mark="/logo.svg" color="#39ff88" />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `class` | `string` | Classes for the element. |
+
 ## `<LiquidMetal>`
 
 LiquidMetal: a logo or a word made of liquid chrome. At rest it is a polished slab of metal reflecting a slowly turning studio; the pointer dents it and sends ripples across it, a stroke parts it, a click splashes it (a crater, a ring wave, droplets that fall and crawl back), and surface tension pulls it back into shape with a last wobble. See src/runtime/liquid-metal.js.
@@ -974,6 +991,23 @@ Marquee: an endless strip that scrolls sideways, for "as featured in" logos, art
 | `still` | `'scroll' \| 'hold'` | With reduced motion: `scroll`, one set as a still row to scroll by hand; `hold`, the strip held where it starts, every set laid. Default `scroll`. |
 | `labels` | `{ pause: string; resume: string }` | The pause button's labels, for other languages. Default English. |
 | `label` | `string` | What the strip is, for screen readers. Default the items joined. |
+| `class` | `string` | Classes for the element. |
+
+## `<MoireLines>`
+
+MoireLines: fine strings fanned and crossing: two or three fans of hairlines laid across one another, swaying very slowly either way so the moiré between them sweeps and shimmers, in a loop. Made to sit behind copy (no pointer). See src/runtime/moire-lines.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <MoireLines colors={['#5b7bff', '#a9b8ff', '#ffffff']} />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<MosaicReveal>`
@@ -1480,6 +1514,23 @@ Reveal: content that rises, slides, zooms or un-blurs into place as it scrolls i
 | `text` | `string` | With `words`: the text, split into words. |
 | `duration` | `number` | Seconds the arrival takes. Default 0.7. |
 | `distance` | `number` | How far it travels, px. Default 24. |
+| `class` | `string` | Classes for the element. |
+
+## `<RibbedWave>`
+
+RibbedWave: lit ribs, like ribbed glass, corrugated satin or a stack of fins, bent in one slow wave or fanned round a point, a raking light on their crests. Made to sit behind copy (no pointer). See src/runtime/ribbed-wave.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <RibbedWave colors={['#4a1a0c', '#c2643a', '#ffd2a8']} angle={-30} />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<Scene>`

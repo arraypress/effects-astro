@@ -1,0 +1,36 @@
+---
+/**
+ * MoireLines: fine strings fanned and crossing: two or three fans of hairlines laid across one another, swaying very slowly either way so the moiré between them sweeps and shimmers, in a loop. Made to sit behind copy (no pointer). See src/runtime/moire-lines.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`.
+ * Opaque: it paints its `background` everywhere; the element shows a CSS still of it until the shader starts and without WebGL.
+ *
+ * @example
+ * <section class="hero" style="position: relative">
+ *   <MoireLines colors={['#5b7bff', '#a9b8ff', '#ffffff']} />
+ *   <h1>…</h1>
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { moireStill, type MoireLinesConfig } from '../runtime/moire-lines.js';
+
+interface Props extends MoireLinesConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = moireStill(config);
+---
+
+<EffectCanvas name="moire-lines" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { moireLines } from '../runtime/moire-lines.js';
+
+	mount('[data-effect-moire-lines]', moireLines);
+</script>

@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.18.0] — 2026-12-18
+
+### Added
+
+- **`<RibbedWave>`** (`runtime/ribbed-wave`: `ribbedWave`, `ribbedStill`, `ridgeAt`, `lightAt`, `ribColors`,
+  `RIB_DEFAULTS`, `RIB_MODES`, `RIB_PROFILES`): lit ribs, like ribbed glass, corrugated satin or a stack of thin fins.
+  `mode="wave"` bends parallel ridges in one slow wave that travels along them; `mode="fan"` spreads them round a point
+  (off the canvas is fine), curling as they go out (`twist`) and rippling. A raking light (`light`, `height`) picks out
+  each crest and leaves its grooves in shade (`depth`), with a glint (`gloss`), and swings a little; ridges are round
+  or fins (`profile`). Colour is a ramp in Oklab from the ground through three colours. Each pixel takes three samples
+  across a ridge and fine ridges fade to their average, so the ribs never alias. Props: `colors`/`palette`,
+  `background`, `ridges`, `angle`, `amplitude`, `waves`, `centre`, `rate`, `grain`, `seed`, `speed`, `quiet`.
+- **`<MoireLines>`** (`runtime/moire-lines`: `moireLines`, `moireStill`, `fanAt`, `fansIn`, `turnsAt`, `moireColors`,
+  `MOIRE_DEFAULTS`): fine strings fanned and crossing. Two or three fans of hairlines, each from a point (off the canvas
+  is fine) and aimed at the middle unless told otherwise, laid across one another; they sway very slowly a few
+  degrees either side of their aim (`drift`), opposite ways, so the moiré between them sweeps and shimmers, never
+  turning off the canvas, and repeat every `loop` seconds (declared for a recording). Lines are a set width in CSS
+  pixels at any resolution, antialiased, and blend to their average where they come closer than a couple of pixels. Each fan is brightest along
+  its middle (`glow`) and toward the canvas's middle (`fade`). Props: `colors`/`palette` (two fans' colours and where
+  they meet), `background`, `fans`, `lines`, `spread`, `width`, `bend`, `drift`, `loop`, `grain`, `seed`, `speed`, `quiet`.
+- **`<LightProjection>`** (`runtime/light-projection`: `lightProjection`, `projectionStill`, `beamAt`, `cellAt`,
+  `PROJECTION_DEFAULTS`, `STUTTER`): a shape projected onto a face. A portrait (`photo`) in a dark room, a grid of one
+  shape (`mark`, any image) thrown across it in coloured light (`color`); a depth map of the photo (`depth`, nearer
+  brighter) keeps the light on the person (`cut`) and bends the grid round them (`bend`), and it fades where the face
+  turns away. The photo goes dim and grey (`ambient`, `grey`) and the light is brighter on pale skin than dark. One
+  cycle (`loop`), repeating exactly: the grid drifts down one row and the projector stutters off and on near the end
+  (`flicker`); it declares its loop (`data-effect-cycle`). The shape is drawn once into one cell that repeats, so the
+  grid has no seams. Props: `tiles`, `size`, `glow`, `seed`, `speed`, `quiet`.
+- A demo hero for each (the projection's on a generated portrait and its depth map, with `cut` set for its near wall).
+
 ## [0.17.0] — 2026-12-10
 
 ### Added

@@ -1,0 +1,36 @@
+---
+/**
+ * RibbedWave: lit ribs, like ribbed glass, corrugated satin or a stack of fins, bent in one slow wave or fanned round a point, a raking light on their crests. Made to sit behind copy (no pointer). See src/runtime/ribbed-wave.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`.
+ * Opaque: it paints its `background` everywhere; the element shows a CSS still of it until the shader starts and without WebGL.
+ *
+ * @example
+ * <section class="hero" style="position: relative">
+ *   <RibbedWave colors={['#4a1a0c', '#c2643a', '#ffd2a8']} angle={-30} />
+ *   <h1>…</h1>
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { ribbedStill, type RibbedWaveConfig } from '../runtime/ribbed-wave.js';
+
+interface Props extends RibbedWaveConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = ribbedStill(config);
+---
+
+<EffectCanvas name="ribbed-wave" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { ribbedWave } from '../runtime/ribbed-wave.js';
+
+	mount('[data-effect-ribbed-wave]', ribbedWave);
+</script>

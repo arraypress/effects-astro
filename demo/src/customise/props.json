@@ -4102,6 +4102,28 @@
 			}
 		]
 	},
+	"LightProjection": {
+		"selector": "[data-effect-light-projection]",
+		"props": [
+			{
+				"name": "fixed",
+				"kind": "boolean",
+				"doc": "Fill the viewport (position: fixed). Default false.",
+				"default": false
+			},
+			{
+				"name": "lazy",
+				"kind": "boolean",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"default": false
+			},
+			{
+				"name": "class",
+				"kind": "string",
+				"doc": "Classes for the element."
+			}
+		]
+	},
 	"LiquidMetal": {
 		"selector": "[data-effect-liquid-metal]",
 		"props": [
@@ -4472,6 +4494,28 @@
 				"name": "label",
 				"kind": "string",
 				"doc": "What the strip is, for screen readers. Default the items joined."
+			},
+			{
+				"name": "class",
+				"kind": "string",
+				"doc": "Classes for the element."
+			}
+		]
+	},
+	"MoireLines": {
+		"selector": "[data-effect-moire-lines]",
+		"props": [
+			{
+				"name": "fixed",
+				"kind": "boolean",
+				"doc": "Fill the viewport (position: fixed). Default false.",
+				"default": false
+			},
+			{
+				"name": "lazy",
+				"kind": "boolean",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"default": false
 			},
 			{
 				"name": "class",
@@ -6518,6 +6562,28 @@
 					"css": "--reveal-distance",
 					"unit": "px"
 				}
+			},
+			{
+				"name": "class",
+				"kind": "string",
+				"doc": "Classes for the element."
+			}
+		]
+	},
+	"RibbedWave": {
+		"selector": "[data-effect-ribbed-wave]",
+		"props": [
+			{
+				"name": "fixed",
+				"kind": "boolean",
+				"doc": "Fill the viewport (position: fixed). Default false.",
+				"default": false
+			},
+			{
+				"name": "lazy",
+				"kind": "boolean",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"default": false
 			},
 			{
 				"name": "class",

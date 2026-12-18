@@ -15,6 +15,9 @@ import DitherGradient from '@arraypress/effects-astro/DitherGradient.astro';
 import TruchetField from '@arraypress/effects-astro/TruchetField.astro';
 import PixelHorizon from '@arraypress/effects-astro/PixelHorizon.astro';
 import FlutedGlow from '@arraypress/effects-astro/FlutedGlow.astro';
+import RibbedWave from '@arraypress/effects-astro/RibbedWave.astro';
+import MoireLines from '@arraypress/effects-astro/MoireLines.astro';
+import LightProjection from '@arraypress/effects-astro/LightProjection.astro';
 import CascadeGrid from '@arraypress/effects-astro/CascadeGrid.astro';
 import FlowField from '@arraypress/effects-astro/FlowField.astro';
 import VoronoiMesh from '@arraypress/effects-astro/VoronoiMesh.astro';
@@ -145,6 +148,26 @@ const paleScenes = ['blob', 'ink-water'];
 	<span class="eyebrow">Ember · glass studio</span>
 	<h2 class="headline">Light, poured<br />and set.</h2>
 	<p class="lede">Lamps and screens in reeded and cast glass, blown to order in the furnace behind the shop.</p>
+</Hero>
+<Hero id="ribbed-wave" name="RibbedWave" code={`<RibbedWave colors={['#4a1a0c', '#c2643a', '#ffd2a8']} angle={-30} quiet={{ x: 0.3, y: 0.5, radius: 0.5, depth: 0.5 }} />`} align="left" style="--hero-ground: #0a0605">
+	<RibbedWave slot="effect" colors={['#4a1a0c', '#c2643a', '#ffd2a8']} angle={-30} quiet={{ x: 0.3, y: 0.5, radius: 0.5, depth: 0.5 }} />
+	<span class="eyebrow">Corrugate · an architecture practice</span>
+	<h2 class="headline">Walls that<br />catch the light.</h2>
+	<p class="lede">Facades in folded copper and fluted timber, drawn for the hour the sun comes round.</p>
+</Hero>
+
+<Hero id="moire-lines" name="MoireLines" code={`<MoireLines colors={['#5b7bff', '#a9b8ff', '#ffffff']} quiet={{ x: 0.3, y: 0.5, radius: 0.5, depth: 0.6 }} />`} align="left" style="--hero-ground: #04061a">
+	<MoireLines slot="effect" colors={['#5b7bff', '#a9b8ff', '#ffffff']} quiet={{ x: 0.3, y: 0.5, radius: 0.5, depth: 0.6 }} />
+	<span class="eyebrow">Interval · a sound lab</span>
+	<h2 class="headline">Two tones,<br />one beat.</h2>
+	<p class="lede">Acoustic research for concert halls: where the reflections meet, and what they do when they do.</p>
+</Hero>
+
+<Hero id="light-projection" name="LightProjection" code={`<LightProjection photo="/photos/light-projection.webp" depth="/photos/light-projection-depth.webp" mark="/logo.svg" color="#39ff88" cut={0.65} />`} align="left" style="--hero-ground: #0b0b0b">
+	<LightProjection slot="effect" photo="/photos/light-projection.webp" depth="/photos/light-projection-depth.webp" mark="/logo.svg" color="#39ff88" cut={0.65} />
+	<span class="eyebrow">Facet · projection mapping</span>
+	<h2 class="headline">Anything<br />can be a screen.</h2>
+	<p class="lede">Light and pattern mapped onto stages, buildings and faces, built for the room it plays in.</p>
 </Hero>
 <Hero id="cascade-grid" name="CascadeGrid" code={`<CascadeGrid cols={64} colors={['#2e2e2e', '#c8ff00']} background="#0b0b0b" quiet={{ x: 0.3, y: 0.5, radius: 0.55, depth: 0.95 }} />`} align="left" style="--hero-ground: #0b0b0b">
 	<CascadeGrid slot="effect" cols={64} colors={['#2e2e2e', '#c8ff00']} background="#0b0b0b" quiet={{ x: 0.3, y: 0.5, radius: 0.55, depth: 0.95 }} />
