@@ -4,7 +4,7 @@
  * and a restart, into `data-colors` for colours (the effect eases to them
  * where it is), or straight into a CSS custom property or a class.
  * Restarts wait until the settings stop changing, so a dragged slider does
- * not make and drop a GPU context for every step.
+ * not start the effect over for every step.
  */
 
 import { setColors } from '@arraypress/effects-astro';

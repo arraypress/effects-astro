@@ -89,7 +89,7 @@ BlownWater: flat water blown along the top and bottom edges, with a white glint:
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<BorderSweep>`
@@ -129,7 +129,7 @@ CascadeGrid: a grid of hexagons or dots that behaves like a scrolling spectrogra
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen, giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen, freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<Caustics>`
@@ -147,7 +147,7 @@ Caustics: sunlight through rippling water onto a pool floor, a bright, shifting 
 |---|---|---|
 | `colors` | `string[]` | The water and the light, in any order: the darkest is the deep water towards the edges, the lightest the light, the one between the floor. One or two colours work too. Default aqua `#2cc3d0`, deep teal `#0b7ea8`, sun `#f2fff9`. |
 | `palette` | `PaletteName \| (string & {})` | A shared palette by name (`PALETTES`, any case), when there are no `colors`. |
-| `background` | `string` | The ground the edges fall away into, and what shows without WebGL. Default: the deep water, darkened. |
+| `background` | `string` | The ground the edges fall away into, and what shows without WebGPU. Default: the deep water, darkened. |
 | `scale` | `number` | How large the net of light is, 0.4–3: 2 doubles it. Default 1. |
 | `speed` | `number` | How fast the water moves, 0–3; 0 holds it still. Default 1. |
 | `intensity` | `number` | How bright the light is, 0–2. Default 1. |
@@ -220,7 +220,7 @@ DitherField: a field of slow noise drawn in square dots, Bayer-dithered at its e
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<DitherGradient>`
@@ -237,7 +237,7 @@ DitherGradient: a soft colour gradient drawn only in dots: a wavy horizon, a glo
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<DotGrid>`
@@ -348,7 +348,7 @@ FluidFolds: glossy folds of liquid colour on a dark ground, warped by slow noise
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<FlutedBokeh>`
@@ -365,7 +365,7 @@ FlutedBokeh: coloured lights out of focus behind reeded glass (upright flutes wi
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<FlutedGlass>`
@@ -381,7 +381,7 @@ FlutedGlass: a pane of slanted fluted glass over soft blooms of colour, the main
 
 | Prop | Type | |
 |---|---|---|
-| `colors` | `string[]` | The blooms' colours, the one that follows the pointer first. Default indigo, violet, pink. |
+| `colors` | `string[]` | The blooms' colours, the one that follows the pointer first. Default blue, cyan, amber. |
 | `palette` | `PaletteName \| (string & {})` | A shared palette by name (`PALETTES`, any case), when there are no `colors`. |
 | `background` | `string` | The ground behind the glass. Default `#f4f4f5`. |
 | `angle` | `number` | The flutes' slant, degrees from vertical. Default -35. |
@@ -408,7 +408,7 @@ FlutedGlow: a soft ring, orb or rising light seen through upright reeded glass, 
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<Galaxy>`
@@ -509,7 +509,7 @@ GlassDrop: a logo arriving as liquid glass. A drop forms, lands with rings runni
 | `lightDrift` | `number` | How far the light swings about `lightAngle` over time, degrees; 0 holds it. Default 0. |
 | `rest` | `'flat' \| 'glass'` | How it ends: `flat`, the glass melted and the logo left on the ground, or `glass`, the glass held. Default `flat`. |
 | `fixed` | `boolean` | Fill the viewport, behind the page (position: fixed, z-index -1). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<GlassGlyph>`
@@ -595,7 +595,7 @@ GlassStack: a logo as a stack of tinted glass discs in front of a lit card, seen
 | `dim` | `number` | How bright the backdrop shows, 0–1. Default 0.78. |
 | `dispersion` | `number` | With a backdrop: how far the colours part where the discs bend it, 0–1. Default 0.35. |
 | `fixed` | `boolean` | Fill the viewport, behind the page (position: fixed, z-index -1). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<GlitchText>`
@@ -855,7 +855,7 @@ LensFlare: an anamorphic lens flare, built as the lens makes one: a hot source, 
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<LightField>`
@@ -897,7 +897,7 @@ LightLeak: a soft, slow colour field, a lava lamp or a light leak: drifting fBm 
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or a CSS length), giving its WebGL context back when away: for a wall of cards. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or a CSS length), freeing what it holds on the GPU when away: for a wall of cards. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<LightProjection>`
@@ -914,7 +914,7 @@ LightProjection: a mark projected onto a face: a portrait in a dark room, a grid
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<LiquidMetal>`
@@ -950,7 +950,7 @@ LiquidMetal: a logo or a word made of liquid chrome. At rest it is a polished sl
 
 ## `<LiveGradient>`
 
-LiveGradient: a gradient that's alive — Paper's mesh gradient in your colours, morphing slowly, with film grain over it. Subtle by default (a sixth of Paper's speed, a gentle swirl), so it sits behind a card, a hero or a section without pulling the eye. The same colours show as a still CSS gradient first (and without WebGL); the live one fades in over it. Lazy by default: it runs only while near the screen, so a page can have many. Fills its nearest positioned ancestor. See src/runtime/live-gradient.js.
+LiveGradient: a gradient that's alive — Paper's mesh gradient in your colours, morphing slowly, with film grain over it. Subtle by default (a sixth of Paper's speed, a gentle swirl), so it sits behind a card, a hero or a section without pulling the eye. The same colours show as a still CSS gradient first (and without WebGPU); the live one fades in over it. Lazy by default: it runs only while near the screen, so a page can have many. Fills its nearest positioned ancestor. See src/runtime/live-gradient.js.
 
 ```astro
 <article class="card" style="position: relative">
@@ -1024,7 +1024,7 @@ MoireLines: fine strings fanned and crossing: two or three fans of hairlines lai
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<MosaicReveal>`
@@ -1203,7 +1203,7 @@ PaperShader: any of the thirty Paper Shaders (mesh and grain gradients, god rays
 | `scale` | `number` | Share of the pixel ratio drawn at. Default 1. |
 | `lazy` | `boolean \| string` | Run only while near the screen (true, or a CSS length; default `200px`), handled by `mount`. Default false. |
 | `fixed` | `boolean` | Fill the viewport, behind the page (position: fixed, z-index -1). Default false. |
-| `background` | `string` | The colour shown before it draws, and without WebGL 2. Default transparent. |
+| `background` | `string` | The colour shown before it draws, and without WebGPU. Default transparent. |
 | `opacity` | `number` | Its opacity, 0–1, for backdrops under copy. Default 1. |
 | `class` | `string` | Classes for the element. |
 
@@ -1267,7 +1267,7 @@ PhotoBokeh: a photo seen through a lens racking its focus, the plane of focus sw
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<PhotoGlitch>`
@@ -1284,7 +1284,7 @@ PhotoGlitch: a photo whose broken part is alive, a signal that holds, breaks up,
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<PixelFountain>`
@@ -1366,7 +1366,7 @@ PixelHorizon: a flat colour filling one side and breaking up into square blocks 
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<Planet>`
@@ -1383,7 +1383,7 @@ Planet: a planet seen from low orbit at sunrise: the vast dark curve of its nigh
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<PointCloud>`
@@ -1547,7 +1547,7 @@ RibbedWave: lit ribs, like ribbed glass, corrugated satin or a stack of fins, be
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<Scene>`
@@ -1578,9 +1578,9 @@ Scene: one of the scenes from `@logomarks/shaders` as a background: liquid marbl
 | `grain` | `number` | Film grain, 0–3. Default 1. |
 | `fps` | `number` | Frames a second, 1–60. Default 30. |
 | `scale` | `number` | Share of CSS pixels drawn at, 0.1–1 (lowered while frames come late). Default the scene's own, 0.45–0.85. |
-| `lazy` | `boolean \| string` | Hold a WebGL context only while near the screen (true, or how near as a CSS length), giving it back four seconds after leaving; false holds one from the start. Default true. |
+| `lazy` | `boolean \| string` | Get ready only as it nears the screen (true, or how near as a CSS length); false gets ready at once. It draws only near the screen either way. Default true. |
 | `fixed` | `boolean` | Fill the viewport, behind the page (position: fixed, z-index -1). Default false. |
-| `background` | `string` | What shows before it draws, and without WebGL 2 (a CSS background). Default the scene's colours as soft blooms over its ground. |
+| `background` | `string` | What shows before it draws, and without WebGPU (a CSS background). Default the scene's colours as soft blooms over its ground. |
 | `opacity` | `number` | Its opacity, 0–1, for backdrops under copy. Default 1. |
 | `class` | `string` | Classes for the element. |
 
@@ -1734,7 +1734,7 @@ SunWall: low sunlight on a plaster wall, through venetian blinds (hard bars whos
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<Tilt>`
@@ -1797,7 +1797,7 @@ TruchetField: a field of Truchet tiles, quarter arcs that join into loops and S-
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<Typewriter>`
@@ -1894,7 +1894,7 @@ WaterSurface: moving water seen close and low, as a long lens films it: ripples 
 | Prop | Type | |
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
-| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<WaveBars>`

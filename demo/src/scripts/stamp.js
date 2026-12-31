@@ -27,7 +27,7 @@ export function show(hero) {
 }
 
 /**
- * Takes a hero's effect out, which stops it and frees its GPU context.
+ * Takes a hero's effect out, which stops it and frees what it holds on the GPU.
  *
  * @param {HTMLElement} hero The hero.
  */

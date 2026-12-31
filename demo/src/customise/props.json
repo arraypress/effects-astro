@@ -457,7 +457,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -603,7 +603,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen, giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen, freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -631,7 +631,7 @@
 			{
 				"name": "background",
 				"kind": "string",
-				"doc": "The ground the edges fall away into, and what shows without WebGL. Default: the deep water, darkened.",
+				"doc": "The ground the edges fall away into, and what shows without WebGPU. Default: the deep water, darkened.",
 				"live": "config"
 			},
 			{
@@ -1010,7 +1010,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -1032,7 +1032,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -1539,7 +1539,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -1561,7 +1561,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -1577,7 +1577,7 @@
 			{
 				"name": "colors",
 				"kind": "colors",
-				"doc": "The blooms' colours, the one that follows the pointer first. Default indigo, violet, pink.",
+				"doc": "The blooms' colours, the one that follows the pointer first. Default blue, cyan, amber.",
 				"live": "config"
 			},
 			{
@@ -1688,7 +1688,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -2276,7 +2276,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -2843,7 +2843,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -3956,7 +3956,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false.",
 				"default": false
 			},
 			{
@@ -4114,7 +4114,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or a CSS length), giving its WebGL context back when away: for a wall of cards. Default false.",
+				"doc": "Run only while near the screen (true, or a CSS length), freeing what it holds on the GPU when away: for a wall of cards. Default false.",
 				"default": false
 			},
 			{
@@ -4136,7 +4136,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -4536,7 +4536,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -5364,7 +5364,7 @@
 			{
 				"name": "background",
 				"kind": "color",
-				"doc": "The colour shown before it draws, and without WebGL 2. Default transparent."
+				"doc": "The colour shown before it draws, and without WebGPU. Default transparent."
 			},
 			{
 				"name": "opacity",
@@ -5562,7 +5562,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false.",
 				"default": false
 			},
 			{
@@ -5584,7 +5584,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false.",
 				"default": false
 			},
 			{
@@ -5897,7 +5897,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -5919,7 +5919,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false.",
 				"default": false
 			},
 			{
@@ -6604,7 +6604,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -6778,7 +6778,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Hold a WebGL context only while near the screen (true, or how near as a CSS length), giving it back four seconds after leaving; false holds one from the start. Default true.",
+				"doc": "Get ready only as it nears the screen (true, or how near as a CSS length); false gets ready at once. It draws only near the screen either way. Default true.",
 				"default": true
 			},
 			{
@@ -6790,7 +6790,7 @@
 			{
 				"name": "background",
 				"kind": "color",
-				"doc": "What shows before it draws, and without WebGL 2 (a CSS background). Default the scene's colours as soft blooms over its ground."
+				"doc": "What shows before it draws, and without WebGPU (a CSS background). Default the scene's colours as soft blooms over its ground."
 			},
 			{
 				"name": "opacity",
@@ -7328,7 +7328,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false.",
 				"default": false
 			},
 			{
@@ -7558,7 +7558,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{
@@ -7856,7 +7856,7 @@
 			{
 				"name": "lazy",
 				"kind": "boolean",
-				"doc": "Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false.",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false.",
 				"default": false
 			},
 			{

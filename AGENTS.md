@@ -30,7 +30,7 @@ Pick by what is asked for:
 | A map, outdoors, travel or trail hero: contour lines like a survey map | `<Topography>` (dark by default; `background="#f3ead6" colors={['#9a6b43']}` for a paper map; `labels` for elevation numbers, `quiet` behind copy) |
 | A taxi, ride-hailing, delivery, mobility or city-services hero: a tiny living city | `<IsoCity accent="…">` (`night` for lit windows and headlights, `side="right"` + `quiet` beside copy; a click on a street calls a taxi) |
 | A "we sell worldwide" or "we ship from here" section | `<WorldRoutes>` with the cities that matter to the shop; `home="…"` for a hub, `colors` + `gradient` for colour, `labels`, `region="europe"` (or `routes`) to crop |
-| A space, astronomy, night-sky or sci-fi hero: a nebula with stars | `<Galaxy palette="…">` (Canvas 2D, no WebGL; `stars`, `glitter`, `speed`) |
+| A space, astronomy, night-sky or sci-fi hero: a nebula with stars | `<Galaxy palette="…">` (Canvas 2D, no WebGPU; `stars`, `glitter`, `speed`) |
 | A light or texture over a background (a spotlight, film grain) | `<GlowField>`, `<Grain>` (`still` for either to hold) |
 | The brand's logo as the hero's centrepiece | `<GlassGlyph>`, `<GlassDrop>` (a drop of liquid glass becomes a tile over the logo, or the logo itself, then melts; `loop`), `<GlassStack>` (the logo as stacked tinted glass discs on a lit card), `<LiquidMetal>` (liquid chrome you can poke and splash; `tint="gold"`…), `<ParticleLogo>`, `<NeonSwarm>` (a flowing neon swarm), `<NebulaLogo>` (filled with nebula gas), `<VoxelLogo>`, `<PointCloud>`, all with `src="/logo.svg"` or `text` |
 | A footer wordmark | `<SpotlightText fit>`, `<PixelGlitchText fit>`, `<OutlineWordmark>` |
@@ -50,7 +50,7 @@ Pick by what is asked for:
 
 Things that trip people up:
 
-- **Many effects on one page** (a wall of cards, a long list): mark them `lazy` (or use `whenNear`). A browser keeps about sixteen WebGL contexts and silently drops the oldest past that.
+- **Many effects on one page** (a wall of cards, a long list): mark them `lazy` (or use `whenNear`). The page then holds on the GPU only what it shows.
 
 - **`fixed` backgrounds need a transparent `body`.** They sit at `z-index: -1` behind the page: `body { background: transparent }` and paint the page colour on `html`.
 - **Non-fixed effects fill their nearest positioned ancestor.** Give the section `position: relative`, and put the effect before the content.
@@ -62,11 +62,11 @@ Things that trip people up:
 - **`<PixelFountain>` draws above its host's top edge**, so a host with `overflow: hidden` clips it away. Use `overflow-x: clip` on the host, or put the fountain in a zero-height positioned strip on the edge and name the host with `host="…"`.
 - **`<SpotlightText fill="dodge">`** blends with what is behind it: no stacking context may sit between them (no `z-index` on a positioned ancestor, no `opacity`, `transform`, `filter` or `isolation`). Use `fill="solid"` where that cannot be arranged.
 - **Styling a component's element** from the page needs `:global(.its-class)`, since the element belongs to the component.
-- **`<Scene>` takes a palette by name** (`palette="Barbie"`); `@logomarks/shaders` itself takes the palette object (`PALETTES.Barbie`), never the name. Its `lazy` is the scene's own (a context held near the screen, given back four seconds after leaving on a fresh canvas), not `mount()`'s.
-- **`<PaperShader>` needs WebGL 2** and shows `background` without it. Its picture shaders take `image` (same origin, or served with CORS).
+- **`<Scene>` takes a palette by name** (`palette="Barbie"`); `@logomarks/shaders` itself takes the palette object (`PALETTES.Barbie`), never the name. Its `lazy` is the scene's own (it gets ready as it nears the screen), not `mount()`'s.
+- **`<PaperShader>` needs WebGPU** and shows `background` without it. Its picture shaders take `image` (same origin, or served with CORS).
 - **Colour presets:** any effect that takes `colors` takes `palette="…"` (`PALETTES`: Lumetri, Forest, Cadmium, Peacock, Vermillion, Barbie, Uranium, Azure, Ruby, Ultramarine, Saffron, Crimson, Ember, Lagoon, Citrus, Glacier, Rosewater, Mono). Reach for a palette before inventing colours, and avoid violet unless the brand is violet.
 - **Changing colours at runtime:** `setColors(el, colors, glint?)` from `@arraypress/effects-astro`.
-- **Do not reimplement** reduced motion, WebGL checks, pausing off screen or pixel-ratio caps around the components: they do all of it.
+- **Do not reimplement** reduced motion, WebGPU checks, pausing off screen or pixel-ratio caps around the components: they do all of it.
 
 ## Working on this package
 
@@ -80,16 +80,16 @@ Plain ES modules in `src/` with hand-written `.d.ts` files beside them: componen
 
 **A Paper look** (a Paper shader made a background of its own, like `<ColorPanels>`) is a row in `PAPER_LOOKS` (`src/runtime/paper-looks.js`, its name in `PaperLookName`: its shader, its preset, and which Paper setting each of its own props sets) and a component that declares its `Props` (each default the preset's, which `tests/paper-look.test.js` checks) and renders `<PaperBackground look="…" config={config}>`. `src/runtime/paper-look.js` maps the shared props (`background`, `zoom`, `rotation`, `offset`, `colors`/`palette`, `speed`, `quiet`) for every look, and its shader leaves the demo's Paper heroes.
 
-The shaders and canvases cannot run under Node. After changing an effect, check it in the demo: it draws, the console has no `[effects-astro]` warnings, and reduced motion, a touch screen and a WebGL-less browser each get their still state or fallback.
+The shaders and canvases cannot run under Node. After changing an effect, check it in the demo: it draws, the console has no `[effects-astro]` warnings, and reduced motion, a touch screen and a browser without WebGPU each get their still state or fallback.
 
 ### House rules
 
 - **A new effect** is a runtime module (`src/runtime/<name>.js` + `.d.ts`, exporting `name(el, config) => stop`), a component (`src/components/<Name>.astro`) and a `<Hero>` for it in its group's file (`demo/src/heroes/<group>.astro`), behind real copy, with the line that makes it in its `code`. Canvas components render `<EffectCanvas name="<name>">` and call `mount('[data-effect-<name>]', fn)`.
-- **Build on the shared parts:** `createStage` for a WebGL effect, `createCanvas2D` for a Canvas one, `animate` for any loop, `pointerIn` / `trail` / `pressAt` for the pointer, `watchColors` for `data-colors`, `drawShape` for logos and text shapes, `GLSL_*` for shader pieces. Each effect keeps the guarantees in [docs/guarantees.md](docs/guarantees.md).
+- **Build on the shared parts:** `createStage` for a shader ([docs/webgpu.md](docs/webgpu.md)), `createCanvas2D` for a Canvas one, `animate` for any loop, `pointerIn` / `trail` / `pressAt` for the pointer, `watchColors` for `data-colors`, `drawShape` for logos and text shapes, `WGSL_*` for shader pieces. Each effect keeps the guarantees in [docs/guarantees.md](docs/guarantees.md).
 - **Porting an effect to WebGPU** goes by [docs/webgpu.md](docs/webgpu.md): a `<name>.gpu.js` beside it, the same settings and picture, everything but the drawing imported.
 - **No repetition.** Anything two effects need goes in its own runtime module and is imported.
 - **JSDoc on every function**, nested ones included: a short description, `@param` for each parameter, `@returns`, `@throws` where it applies. Every prop has a doc comment with its default (COMPONENTS.md is built from them). Keep the `.d.ts` files in step. Plain, concise voice: what a thing does and why.
-- **Colour in Oklab** (`mixOklab`, `paletteAt`, `GLSL_PALETTE`), never mixed in RGB.
+- **Colour in Oklab** (`mixOklab`, `paletteAt`, `WGSL_PALETTE`), never mixed in RGB.
 - **No telemetry, no network, no third-party dependencies.** Effects ship inside sites for other people's visitors. The one dependency is `@logomarks/shaders`, the owner's own; a scene's shader belongs there, and `<Scene>` only wraps it.
 - **`src/vendor/paper/` is Paper's code, unchanged but for dropped source-map comments** (Apache-2.0). Update it by re-vendoring a release and regenerating `presets.js`; never edit it by hand.
 - **Credit what is adapted**, in the module's header, [docs/credits.md](docs/credits.md) and LICENSE, and only from MIT-compatible sources. shaders.com's open-source components (MIT) may be adapted; its presets and sections are licensed content and may not be copied, even modified.
