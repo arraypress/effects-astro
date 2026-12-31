@@ -75,6 +75,23 @@ AsciiRain: data rain on a rippling surface, drawn in text characters, with red a
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
 | `class` | `string` | Classes for the element. |
 
+## `<BlownWater>`
+
+BlownWater: flat water blown along the top and bottom edges, with a white glint: pools that bulge and shed drops, drops that run downwind, leave beads and swallow one another. The middle is always clear for copy; no pointer. See src/runtime/blown-water.js.
+
+```astro
+<section class="hero" style="position: relative; background: #000">
+  <BlownWater color="#ff4fcb" background="#000000" />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. |
+| `class` | `string` | Classes for the element. |
+
 ## `<BorderSweep>`
 
 BorderSweep: a light travelling round an element's outline, on hover and focus or (`always`) all the time. A wrapper for `class="sweep-ring"` from border-sweep.css; for elements you render yourself, import `@arraypress/effects-astro/border-sweep.css` and add the class.

@@ -18,6 +18,7 @@ import FlutedGlow from '@arraypress/effects-astro/FlutedGlow.astro';
 import RibbedWave from '@arraypress/effects-astro/RibbedWave.astro';
 import MoireLines from '@arraypress/effects-astro/MoireLines.astro';
 import LightProjection from '@arraypress/effects-astro/LightProjection.astro';
+import BlownWater from '@arraypress/effects-astro/BlownWater.astro';
 import CascadeGrid from '@arraypress/effects-astro/CascadeGrid.astro';
 import FlowField from '@arraypress/effects-astro/FlowField.astro';
 import VoronoiMesh from '@arraypress/effects-astro/VoronoiMesh.astro';
@@ -447,3 +448,10 @@ const paleScenes = ['blob', 'ink-water'];
 	// The audio heroes' players: WaveformPlayer finds its [data-waveform-player] elements itself.
 	import '@arraypress/waveform-player';
 </script>
+
+<Hero id="blown-water" name="BlownWater" code={`<BlownWater color="#ff4fcb" background="#000000" seed={4} />`} align="left" style="--hero-ground: #000000">
+	<BlownWater slot="effect" color="#ff4fcb" background="#000000" seed={4} />
+	<span class="eyebrow">Squall · a club night</span>
+	<h2 class="headline">Nothing here<br />stays put.</h2>
+	<p class="lede">Every last Friday, two rooms by the harbour, doors at ten, whatever the weather is doing.</p>
+</Hero>

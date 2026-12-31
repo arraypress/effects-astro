@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.19.0] — 2026-12-31
+
+### Added
+
+- **`<BlownWater>`** (`runtime/blown-water`: `blownWater`, `blownStill`, `blownStillSvg`, `createWater`, `bodyOf`, `waterMesh`,
+  `WATER_DEFAULTS`, `WATER_HEIGHT`, `WATER_DROPS`): flat water blown along the top and bottom edges, with a white glint.
+  A pool lies on each edge; the wind raises bulges on it, a ripe one sheds a drop, and drops run downwind with a tail,
+  leave beads, pull their smaller neighbours in and swallow them. Nothing passes `reach`, so the middle is always clear.
+  After a Processing sketch shared with the owner: its simulation, by the second, seeded and at any shape of frame, over
+  a new drawing (the field at half size, in half floats where there are any, and the bodies' geometry fitted to the size
+  they are drawn at). Its still is the water it opens on, as a small SVG (`most` drops of it). Props: `color`, `background`,
+  `glint`, `edges`, `flow`, `wind`, `reach`, `scale`, `light`, `flip`, `seed`, `speed`.
+- A demo hero for it.
+
 ## [0.18.0] — 2026-12-18
 
 ### Added

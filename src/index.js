@@ -35,6 +35,7 @@ export { photoGlitch, photoGlitchStill } from './runtime/photo-glitch.js';
 export { ribbedWave, ribbedStill } from './runtime/ribbed-wave.js';
 export { moireLines, moireStill } from './runtime/moire-lines.js';
 export { lightProjection, projectionStill } from './runtime/light-projection.js';
+export { blownWater, blownStill, blownStillSvg } from './runtime/blown-water.js';
 export { lensFlare, flareStill } from './runtime/lens-flare.js';
 export { planet, planetStill, planetPeriod } from './runtime/planet.js';
 export { sunWall, sunWallStill } from './runtime/sun-wall.js';
