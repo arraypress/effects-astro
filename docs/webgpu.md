@@ -109,7 +109,7 @@ Checked on Chrome 161 and WebKit 27.2.
 | A direction, a normal, a slope along y | Its sign turns with the coordinate | The easiest thing to miss: the picture is right and the light comes from below |
 | `quietUniform`, centred, **y up** | The same values | Hand `quietOpen` a point with y up: `vec2f(q.x, -q.y)` |
 | `mod(a, b)`, never negative | `a % b` takes the sign of `a`: `-5.5 % 2.0` is -1.5 | Where `a` can be negative: `a - b * floor(a / b)`. `mod` itself is a reserved word |
-| `texture2D(t, uv)` anywhere | `textureSample` only where every pixel takes the same path | Not in an `if` on something that varies, nor **after an early return**. There: `textureSampleLevel(…, 0.0)` for a picture without mipmaps; with them, `dpdx` and `dpdy` before the branch and `textureSampleGrad`; or, to match a GLSL picture that depends on it, `diagnostic(off, derivative_uniformity);` as photo-glitch does |
+| `texture2D(t, uv)` anywhere | `textureSample` only where every pixel takes the same path | Not in an `if` on something that varies, nor **after an early return**. There: `textureSampleLevel(…, 0.0)` for a picture without mipmaps; with them, `diagnostic(off, derivative_uniformity);` and `textureSample`, as photo-glitch does. `textureSampleGrad` with `dpdx` and `dpdy` picks other mipmaps than GLSL did |
 | `texture2D(t, uv, bias)` | `textureSampleBias` | The same rule |
 | `pow(x, 3.0)` with `x` below 0 | Not defined | Multiply it out |
 | `atan(y, x)` | `atan2(y, x)` | |
@@ -121,7 +121,7 @@ Checked on Chrome 161 and WebKit 27.2.
 | `const` arrays, `for` | The same; `for (var i = 0; i < 3; i++)` | |
 | `precision highp float;` | Gone | Everything is 32 bits |
 | `#define`, `#if` | Gone | A `const`, or the JavaScript that writes the source |
-| Names such as `ref`, `target`, `smooth`, `final`, `macro`, `active`, `loop`, `patch`, `from` | Reserved | The compiler says so. A local called `u` would hide the uniforms |
+| Names such as `ref`, `target`, `smooth`, `final`, `macro`, `active`, `loop`, `patch`, `from`, `type` | Reserved | The compiler says so. A local called `u` would hide the uniforms |
 | `v.xy = …` | Works here, but only lately (`swizzle_assignment`) | An older browser refuses the shader: set the components, or the whole vector |
 
 **Settings (uniforms).** A `vec3f` starts on a multiple of 16 bytes and takes 12, so an `f32` after it falls in the gap; items of an array are 16 bytes apart. The packer does this from the types, so order doesn't matter. `array<f32, n>` and `array<vec2f, n>` are refused: newer browsers take them and older ones don't, so pack them in `vec4f`s (`u.omega[i / 4][i % 4]`). The effects' `uniform float x[n]` and `vec2 x[n]` need this: moire-lines, water-surface, ocean, topography, halo-ring. A `vec3f` array is given as a list of lists.
@@ -139,7 +139,7 @@ Checked on Chrome 161 and WebKit 27.2.
 - **Two differences that aren't mistakes** when comparing: antialiased edges, as WebGL keeps its canvas bottom row first and its
   four samples a pixel come out mirrored; and soft dots by a level or few, as WebGL steps `gl_PointCoord` in sixteenths of a
   pixel. Compare a see-through canvas over black and over white: the colour of an almost clear pixel means nothing.
-- **Mipmaps by derivative** compare each pixel with its neighbour in a block of 2 × 2. WebGL counts those blocks from the bottom and WebGPU from the top, so with an odd number of rows they pair up differently, and where a coordinate jumps, the hairline along the jump can fall on its other side. It is no error in the port. To prove one, compare again with the mipmaps off in both versions: what is left is the port's.
+- **Mipmaps by derivative** compare each pixel with its neighbour in a block of 2 × 2. WebGL counts those blocks from the bottom and WebGPU from the top, so with an odd number of rows they pair up differently, and where a coordinate jumps, the hairline along the jump can fall on its other side. It is no error in the port. To prove one, compare again with the mipmaps off in both versions, or with the port drawn upside down and turned back: what is left is the port's. A picture bent hard, as ribbed glass bends it, can differ this way at even heights too.
 - **No points with a size.** `gl.POINTS` draws one pixel. A particle is a quad: four vertices (`triangle-strip`), or six, and an instance each, its size worked out in `vs` and `gl_PointCoord` passed on as a corner.
 - **Nothing is shared but the device**, so the state one effect leaves behind can't reach another, `shareContexts` has no part in it, and there is no limit of sixteen.
 - **Errors come late**, in `uncapturederror`, not where they were made; the first few are written to the console.
@@ -173,4 +173,6 @@ When every effect has moved, each `<name>.gpu.js` becomes `<name>.js` and the We
   `mesh-gradient`.
 - `isoCamera` gives z from 0 to 1 itself, and the city's shader stops converting it. Which of its windows are lit is taken `flat`,
   so every device lights the same ones.
+- The stage learns to hold a still picture that can be recorded (`still: true` keeps an effect out of `holdFrames`), so Paper's
+  shaders with no `time`, such as `paper-texture`, stop drawing the same frame again and again.
 - The stage gets an option for an effect that sizes its own canvas, in place of `dotCanvas().fit` clearing its ratio.
