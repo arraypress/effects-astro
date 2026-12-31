@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## [Unreleased]
+## [0.20.0] — 2026-12-31
 
 Every effect that draws with a shader now draws with WebGPU, and there is no WebGL left: all 51 of this package's own, Paper's 30
 and the 20 scenes of `@logomarks/shaders`. The components, their settings and their pictures are the same. A browser without
