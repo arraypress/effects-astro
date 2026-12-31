@@ -31,16 +31,36 @@ export { paperSettings } from './paper.js';
  * @type {Record<string, () => Promise<PaperShader>>}
  */
 const LOADERS = {
+	'color-panels': () => import('../vendor/paper/shaders/color-panels.gpu.js').then((m) => m.colorPanels),
 	dithering: () => import('../vendor/paper/shaders/dithering.gpu.js').then((m) => m.dithering),
+	'dot-grid': () => import('../vendor/paper/shaders/dot-grid.gpu.js').then((m) => m.dotGrid),
+	'dot-orbit': () => import('../vendor/paper/shaders/dot-orbit.gpu.js').then((m) => m.dotOrbit),
 	'fluted-glass': () => import('../vendor/paper/shaders/fluted-glass.gpu.js').then((m) => m.flutedGlass),
 	'gem-smoke': () => import('../vendor/paper/shaders/gem-smoke.gpu.js').then((m) => m.gemSmoke),
 	'god-rays': () => import('../vendor/paper/shaders/god-rays.gpu.js').then((m) => m.godRays),
 	'grain-gradient': () => import('../vendor/paper/shaders/grain-gradient.gpu.js').then((m) => m.grainGradient),
+	'halftone-cmyk': () => import('../vendor/paper/shaders/halftone-cmyk.gpu.js').then((m) => m.halftoneCmyk),
+	'halftone-dots': () => import('../vendor/paper/shaders/halftone-dots.gpu.js').then((m) => m.halftoneDots),
+	heatmap: () => import('../vendor/paper/shaders/heatmap.gpu.js').then((m) => m.heatmap),
+	'image-dithering': () => import('../vendor/paper/shaders/image-dithering.gpu.js').then((m) => m.imageDithering),
+	'lens-distortion': () => import('../vendor/paper/shaders/lens-distortion.gpu.js').then((m) => m.lensDistortion),
+	'liquid-metal': () => import('../vendor/paper/shaders/liquid-metal.gpu.js').then((m) => m.liquidMetal),
 	'mesh-gradient': () => import('../vendor/paper/shaders/mesh-gradient.gpu.js').then((m) => m.meshGradient),
+	metaballs: () => import('../vendor/paper/shaders/metaballs.gpu.js').then((m) => m.metaballs),
 	'neuro-noise': () => import('../vendor/paper/shaders/neuro-noise.gpu.js').then((m) => m.neuroNoise),
 	'paper-texture': () => import('../vendor/paper/shaders/paper-texture.gpu.js').then((m) => m.paperTexture),
+	'perlin-noise': () => import('../vendor/paper/shaders/perlin-noise.gpu.js').then((m) => m.perlinNoise),
 	'pulsing-border': () => import('../vendor/paper/shaders/pulsing-border.gpu.js').then((m) => m.pulsingBorder),
+	'simplex-noise': () => import('../vendor/paper/shaders/simplex-noise.gpu.js').then((m) => m.simplexNoise),
+	'smoke-ring': () => import('../vendor/paper/shaders/smoke-ring.gpu.js').then((m) => m.smokeRing),
+	spiral: () => import('../vendor/paper/shaders/spiral.gpu.js').then((m) => m.spiral),
+	'static-mesh-gradient': () => import('../vendor/paper/shaders/static-mesh-gradient.gpu.js').then((m) => m.staticMeshGradient),
+	'static-radial-gradient': () => import('../vendor/paper/shaders/static-radial-gradient.gpu.js').then((m) => m.staticRadialGradient),
+	swirl: () => import('../vendor/paper/shaders/swirl.gpu.js').then((m) => m.swirl),
+	voronoi: () => import('../vendor/paper/shaders/voronoi.gpu.js').then((m) => m.voronoi),
 	warp: () => import('../vendor/paper/shaders/warp.gpu.js').then((m) => m.warp),
+	water: () => import('../vendor/paper/shaders/water.gpu.js').then((m) => m.water),
+	waves: () => import('../vendor/paper/shaders/waves.gpu.js').then((m) => m.waves),
 };
 
 /** The settings a shader reads under another name, as WGSL keeps theirs for itself. */

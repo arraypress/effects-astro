@@ -150,6 +150,16 @@ fn snoise(v: vec2f) -> f32 {
 }
 `;
 
+/** `getSimplexNoise(uv, t)`: two sizes of simplex noise sliding past each other, about -1 to 1. Has `snoise`. */
+export const movingSimplexNoise = `${simplexNoise}
+fn getSimplexNoise(uv: vec2f, t: f32) -> f32 {
+  var noise = .5 * snoise(uv - vec2f(0., .3 * t));
+  noise += .5 * snoise(2. * uv + vec2f(0., .32 * t));
+
+  return noise;
+}
+`;
+
 /** `getBayerValue(uv, size)`: the ordered-dither threshold, 0–1, at a point of a tiled `size` × `size` matrix (2, 4 or 8): each is made of the one before. */
 export const bayer = `
 fn bayer2x2(cell: vec2f) -> f32 { return fract(cell.x * .5 + cell.y * cell.y * .75); }
@@ -169,9 +179,160 @@ fn lst(edge0: f32, edge1: f32, x: f32) -> f32 {
 }
 `;
 
+/** `getUvFrame(uv, pad)`: 1 inside a picture and as far as `pad` round it, 0 beyond. */
+export const uvFrame = `
+fn getUvFrame(uv: vec2f, pad: vec2f) -> f32 {
+  let aa = 0.0001;
+
+  let left   = smoothstep(-pad.x, -pad.x + aa, uv.x);
+  let right  = 1. - smoothstep(1.0 + pad.x - aa, 1.0 + pad.x, uv.x);
+  let bottom = smoothstep(-pad.y, -pad.y + aa, uv.y);
+  let top    = 1. - smoothstep(1.0 + pad.y - aa, 1.0 + pad.y, uv.y);
+
+  return left * right * bottom * top;
+}
+`;
+
+/**
+ * `blurEdge3x3(uv, dudx, dudy, radius, centerSample)`: one channel of a prepared picture (`image`), smoothed over the
+ * eight points `radius` of its pixels away. `dudx` and `dudy` are how far `uv` goes from one pixel to the next, and
+ * `centerSample` what it reads there itself.
+ *
+ * @param {'r' | 'g'} channel Which.
+ * @returns {string} The WGSL.
+ */
+export const blurEdge3x3 = (channel) => `
+fn edgeAt(uv: vec2f, dudx: vec2f, dudy: vec2f) -> f32 {
+  return textureSampleGrad(image, imageSampler, uv, dudx, dudy).${channel};
+}
+fn blurEdge3x3(uv: vec2f, dudx: vec2f, dudy: vec2f, radius: f32, centerSample: f32) -> f32 {
+  let texel = 1.0 / vec2f(textureDimensions(image));
+  let r = radius * texel;
+
+  let w1 = 1.0;
+  let w2 = 2.0;
+  let w4 = 4.0;
+  let norm = 16.0;
+  var sum = w4 * centerSample;
+
+  sum += w2 * edgeAt(uv + vec2f(0.0, -r.y), dudx, dudy);
+  sum += w2 * edgeAt(uv + vec2f(0.0, r.y), dudx, dudy);
+  sum += w2 * edgeAt(uv + vec2f(-r.x, 0.0), dudx, dudy);
+  sum += w2 * edgeAt(uv + vec2f(r.x, 0.0), dudx, dudy);
+
+  sum += w1 * edgeAt(uv + vec2f(-r.x, -r.y), dudx, dudy);
+  sum += w1 * edgeAt(uv + vec2f(r.x, -r.y), dudx, dudy);
+  sum += w1 * edgeAt(uv + vec2f(-r.x, r.y), dudx, dudy);
+  sum += w1 * edgeAt(uv + vec2f(r.x, r.y), dudx, dudy);
+
+  return sum / norm;
+}
+`;
+
+/**
+ * `getShapeEdge(uv, boxUV, t)`: how near the edge of a shape a point is, from 0 inside to 1 at the edge and beyond. The
+ * shape is `u.shape`: 0 the whole box (`boxUV`, 0–1 across it, and `u.responsiveBoxGivenSize`), 1 a circle, 2 a daisy,
+ * 3 a diamond, 4 metaballs (`uv`, 0–1 across the object). The daisy and the metaballs move with `t`. Needs `PI` and `rotate`.
+ */
+export const shapeEdge = `
+fn getShapeEdge(uv: vec2f, boxUV: vec2f, t: f32) -> f32 {
+  var edge = 0.;
+  if (u.shape < 1.) {
+    // full-fill on canvas
+    let mask = min(boxUV, 1. - boxUV);
+    let pixel_thickness = min(250. / u.responsiveBoxGivenSize, vec2f(.5));
+    var maskX = smoothstep(0.0, pixel_thickness.x, mask.x);
+    var maskY = smoothstep(0.0, pixel_thickness.y, mask.y);
+    maskX = pow(maskX, .25);
+    maskY = pow(maskY, .25);
+    edge = clamp(1. - maskX * maskY, 0., 1.);
+  } else if (u.shape < 2.) {
+    // circle
+    var shapeUV = uv - .5;
+    shapeUV *= .67;
+    edge = pow(clamp(3. * length(shapeUV), 0., 1.), 18.);
+  } else if (u.shape < 3.) {
+    // daisy
+    var shapeUV = uv - .5;
+    shapeUV *= 1.68;
+
+    var r = length(shapeUV) * 2.;
+    let a = atan2(shapeUV.y, shapeUV.x) + .2;
+    r *= (1. + .05 * sin(3. * a + 2. * t));
+    let f = abs(cos(a * 3.));
+    edge = smoothstep(f, f + .7, r);
+    edge *= edge;
+  } else if (u.shape < 4.) {
+    // diamond
+    var shapeUV = uv - .5;
+    shapeUV = rotate(shapeUV, .25 * PI);
+    shapeUV *= 1.42;
+    shapeUV += .5;
+    let mask = min(shapeUV, 1. - shapeUV);
+    let pixel_thickness = vec2f(.15);
+    var maskX = smoothstep(0.0, pixel_thickness.x, mask.x);
+    var maskY = smoothstep(0.0, pixel_thickness.y, mask.y);
+    maskX = pow(maskX, .25);
+    maskY = pow(maskY, .25);
+    edge = clamp(1. - maskX * maskY, 0., 1.);
+  } else if (u.shape < 5.) {
+    // metaballs
+    var shapeUV = uv - .5;
+    shapeUV *= 1.3;
+    for (var i = 0; i < 5; i++) {
+      let fi = f32(i);
+      let speed = 1.5 + 2./3. * sin(fi * 12.345);
+      let angle = -fi * 1.5;
+      let dir1 = vec2f(cos(angle), sin(angle));
+      let dir2 = vec2f(cos(angle + 1.57), sin(angle + 1.));
+      let traj = .4 * (dir1 * sin(t * speed + fi * 1.23) + dir2 * cos(t * (speed * 0.7) + fi * 2.17));
+      let d = length(shapeUV + traj);
+      edge += pow(1.0 - clamp(d, 0.0, 1.0), 4.0);
+    }
+    edge = 1. - smoothstep(.65, .9, edge);
+    edge = pow(edge, 4.);
+  }
+  return edge;
+}
+`;
+
 /** `premultiply(c)`: a colour setting as the shaders mix them. */
 export const premultiply = `
 fn premultiply(c: vec4f) -> vec4f { return vec4f(c.rgb * c.a, c.a); }
+`;
+
+/**
+ * `steppedColor(shape)`: a premultiplied colour from the settings `colors` and `colorsCount`, as far round them as
+ * `shape` (0–1) says, the last running on to the first, in `stepsPerColor` tones from each to the next. Needs `premultiply`.
+ *
+ * @param {number} maxColorCount The most colours the shader takes.
+ * @returns {string} The WGSL.
+ */
+export const steppedColors = (maxColorCount) => `
+fn steppedColor(shape: f32) -> vec4f {
+  let mixer = (shape - .5 / u.colorsCount) * u.colorsCount;
+  let steps = max(1., u.stepsPerColor);
+
+  var gradient = premultiply(u.colors[0]);
+  for (var i = 1; i < ${maxColorCount}; i++) {
+    if (i >= i32(u.colorsCount)) { break; }
+    var localT = clamp(mixer - f32(i - 1), 0.0, 1.0);
+    localT = round(localT * steps) / steps;
+    gradient = mix(gradient, premultiply(u.colors[i]), localT);
+  }
+
+  if ((mixer < 0.) || (mixer > (u.colorsCount - 1.))) {
+    var localT = mixer + 1.;
+    if (mixer > (u.colorsCount - 1.)) {
+      localT = mixer - (u.colorsCount - 1.);
+    }
+    localT = round(localT * steps) / steps;
+    let cFst = premultiply(u.colors[0]);
+    let cLast = premultiply(u.colors[i32(u.colorsCount - 1.)]);
+    gradient = mix(cLast, cFst, localT);
+  }
+  return gradient;
+}
 `;
 
 /** `fromBottom(pos)`: a pixel's place with its height from the bottom, as Paper's shaders measure it. */

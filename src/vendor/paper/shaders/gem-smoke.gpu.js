@@ -8,7 +8,7 @@
  * Apache License 2.0 (LICENSE and NOTICE in the folder above).
  */
 
-import { rotation2, declarePI, premultiply } from '../wgsl.js';
+import { rotation2, declarePI, shapeEdge, premultiply } from '../wgsl.js';
 import { toProcessedGemSmoke } from './gem-smoke.js';
 
 /** The most colours it takes. */
@@ -58,6 +58,7 @@ export const gemSmoke = {
 	shader: `
 ${declarePI}
 ${rotation2}
+${shapeEdge}
 ${premultiply}
 
 // 9x9 Gaussian blur on R and G channels
@@ -109,65 +110,7 @@ fn gaussBlur9x9RG(uv: vec2f, radius: f32) -> vec2f {
   } else {
     var uv = objectUV + .5;
     uv.y = 1. - uv.y;
-    var edge = 0.;
-
-    if (u.shape < 1.) {
-      // full-fill on canvas
-      let borderUV = u.responsiveUV * vec3f(pos.xy, 1.) + .5;
-      let mask = min(borderUV, 1. - borderUV);
-      let pixel_thickness = min(250. / u.responsiveBoxGivenSize, vec2f(.5));
-      var maskX = smoothstep(0.0, pixel_thickness.x, mask.x);
-      var maskY = smoothstep(0.0, pixel_thickness.y, mask.y);
-      maskX = pow(maskX, .25);
-      maskY = pow(maskY, .25);
-      edge = clamp(1. - maskX * maskY, 0., 1.);
-    } else if (u.shape < 2.) {
-      // circle
-      var shapeUV = uv - .5;
-      shapeUV *= .67;
-      edge = pow(clamp(3. * length(shapeUV), 0., 1.), 18.);
-    } else if (u.shape < 3.) {
-      // daisy
-      var shapeUV = uv - .5;
-      shapeUV *= 1.68;
-
-      var r = length(shapeUV) * 2.;
-      let a = atan2(shapeUV.y, shapeUV.x) + .2;
-      r *= (1. + .05 * sin(3. * a + 2. * time));
-      let f = abs(cos(a * 3.));
-      edge = smoothstep(f, f + .7, r);
-      edge *= edge;
-    } else if (u.shape < 4.) {
-      // diamond
-      var shapeUV = uv - .5;
-      shapeUV = rotate(shapeUV, .25 * PI);
-      shapeUV *= 1.42;
-      shapeUV += .5;
-      let mask = min(shapeUV, 1. - shapeUV);
-      let pixel_thickness = vec2f(.15);
-      var maskX = smoothstep(0.0, pixel_thickness.x, mask.x);
-      var maskY = smoothstep(0.0, pixel_thickness.y, mask.y);
-      maskX = pow(maskX, .25);
-      maskY = pow(maskY, .25);
-      edge = clamp(1. - maskX * maskY, 0., 1.);
-    } else if (u.shape < 5.) {
-      // metaballs
-      var shapeUV = uv - .5;
-      shapeUV *= 1.3;
-      edge = 0.;
-      for (var i = 0; i < 5; i++) {
-        let fi = f32(i);
-        let speed = 1.5 + 2./3. * sin(fi * 12.345);
-        let angle = -fi * 1.5;
-        let dir1 = vec2f(cos(angle), sin(angle));
-        let dir2 = vec2f(cos(angle + 1.57), sin(angle + 1.));
-        let traj = .4 * (dir1 * sin(time * speed + fi * 1.23) + dir2 * cos(time * (speed * 0.7) + fi * 2.17));
-        let d = length(shapeUV + traj);
-        edge += pow(1.0 - clamp(d, 0.0, 1.0), 4.0);
-      }
-      edge = 1. - smoothstep(.65, .9, edge);
-      edge = pow(edge, 4.);
-    }
+    let edge = getShapeEdge(uv, u.responsiveUV * vec3f(pos.xy, 1.) + .5, time);
 
     imgAlpha = 1. - smoothstep(.9 - 2. * fwidth(edge), .9, edge);
     roundness = 1. - edge;

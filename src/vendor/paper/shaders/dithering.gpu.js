@@ -8,7 +8,7 @@
  * Apache License 2.0 (LICENSE and NOTICE in the folder above).
  */
 
-import { simplexNoise, declarePI, proceduralHash11, proceduralHash21, bayer, fragCoord } from '../wgsl.js';
+import { movingSimplexNoise, declarePI, proceduralHash11, proceduralHash21, bayer, fragCoord } from '../wgsl.js';
 
 /**
  * Dithering: one of seven moving shapes in two colours, printed in square dots.
@@ -35,19 +35,12 @@ export const dithering = {
 		kind: 'f32',
 	},
 	shader: `
-${simplexNoise}
+${movingSimplexNoise}
 ${declarePI}
 ${proceduralHash11}
 ${proceduralHash21}
 ${bayer}
 ${fragCoord}
-
-fn getSimplexNoise(uv: vec2f, t: f32) -> f32 {
-  var noise = .5 * snoise(uv - vec2f(0., .3 * t));
-  noise += .5 * snoise(2. * uv + vec2f(0., .32 * t));
-
-  return noise;
-}
 
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let t = .5 * u.time;
