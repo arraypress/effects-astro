@@ -1,4 +1,5 @@
 import type { PaletteName } from './palettes.js';
+import type { Mask, ShapeSource } from './shape.js';
 
 export interface NebulaLogoConfig {
 	/** A word (or a character) to fill with gas. */
@@ -26,6 +27,48 @@ export interface NebulaLogoConfig {
 	/** Share of the pixel ratio the gas is drawn at: it is soft, so a little below full costs nothing visible and saves most of the work. Default 0.6. */
 	scale?: number;
 }
+
+/** The wake's size, a share of the canvas's. */
+export const WAKE_SCALE: number;
+
+/** A splat of the wake, a share of the canvas's height. */
+export const WAKE_DOT: number;
+
+/** What is left of the wake after a sixtieth of a second. */
+export const WAKE_FADE: number;
+
+/** How far into the gas's life it starts, seconds. */
+export const NEBULA_START: number;
+
+/** The settings, filled with the defaults. */
+export function nebulaSettings(config: NebulaLogoConfig): {
+	colors: string[];
+	background: string;
+	speed: number;
+	glow: number;
+	stars: number;
+	stir: number;
+	scale: number;
+};
+
+/** The shape the gas fills, for `drawShape`. */
+export function nebulaShape(config: NebulaLogoConfig): ShapeSource;
+
+/** How far every place is from the shape's edge: the field, a byte a pixel (half at the edge, more inside), and how far from the edge it reaches, in heights. */
+export function nebulaField(mask: Mask): { sdf: Uint8Array; spread: number };
+
+/** What the pointer does to the gas: a light that follows it, and the marks it leaves. */
+export interface NebulaTouch {
+	/** The light round the pointer: where it is (0–1, y up) and how strong. */
+	at: [number, number, number];
+	/** Eases it on a frame towards the pointer over the element (null for none), or out. */
+	step(p: { x: number; y: number; inside: boolean } | null): void;
+	/** The pointer's path since they were last read, `dt` seconds ago, as splats for the wake: four numbers each, where it is (0–1, y up), its strength and nothing. */
+	marks(dt: number): Float32Array;
+}
+
+/** The pointer's touch on an effect's element, before the pointer has come. */
+export function nebulaTouch(el: HTMLElement): NebulaTouch;
 
 /** Starts a nebula logo in `el`'s canvas. Returns a function that stops it. */
 export function nebulaLogo(el: HTMLElement, config: NebulaLogoConfig): () => void;

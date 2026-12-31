@@ -26,6 +26,9 @@ export function fontAt(font: string, size: number): string;
 /** Draws a shape into a mask, fitted with its aspect kept. Rejects when an image cannot be loaded. */
 export function drawShape(source: ShapeSource, width: number, height: number): Promise<Mask>;
 
+/** Draws a shape into a mask of a canvas's own proportions (at most 1024 pixels wide), so a place in one is the same place in the other. */
+export function canvasShape(source: ShapeSource, canvas: { width: number; height: number }): Promise<Mask>;
+
 /** `count` points scattered evenly over a shape: x, y pairs, 0–1, y up. */
 export function samplePoints(mask: Mask, count: number, random?: () => number): Float32Array;
 

@@ -51,11 +51,11 @@ import { frameNow } from './loop.js';
 /** Most colours a gradient takes. */
 export const MAX_COLORS = 5;
 /** Most click rings alive at once. */
-const MAX_RINGS = 8;
+export const MAX_RINGS = 8;
 /** Seconds a ring lasts. */
 const RING_LIFE = 3.2;
 /** How fast a ring runs out, sheet units a second (the frame is 2 units tall). */
-const RING_SPEED = 0.6;
+export const RING_SPEED = 0.6;
 /** Where the sheet's far edge sits on screen when flat: clip-space y, 1 the top. */
 const FAR_EDGE = 0.3;
 /** Where its near edge sits: below the bottom, so it never shows. */
@@ -64,6 +64,31 @@ const NEAR_EDGE = -1.2;
 const MAX_FAR = 2.2;
 /** The default colour: a warm orange. */
 const COLOR = '#ff8a1f';
+/** How wide the swell under the pointer is, sheet units. */
+const SWELL_WIDTH = 0.36;
+/** How tall the swells are at `amplitude` 1, sheet units. */
+const SWELL_HEIGHT = 0.16;
+
+/**
+ * The settings, filled with the defaults and in the units the sheet is drawn in.
+ *
+ * @param {DotSurfaceConfig} config The settings given.
+ * @returns {{ colors: string[], across: boolean, pitch: number, dot: number, amplitude: number, speed: number, tilt: number, light: [number, number, number], interactive: boolean }}
+ *   `across` when the gradient runs left to right, `pitch` wider on phones, `amplitude` in sheet units, `tilt` in radians.
+ */
+export function surfaceSettings(config) {
+	return {
+		colors: !config.colors?.length && config.color ? [config.color] : pickColors(config, [COLOR]),
+		across: config.gradient === 'width',
+		pitch: (config.pitch ?? 10) * (isMobileGpu() ? 1.3 : 1),
+		dot: config.dot ?? 6,
+		amplitude: SWELL_HEIGHT * (config.amplitude ?? 1),
+		speed: config.speed ?? 1,
+		tilt: ((config.tilt ?? 42) * Math.PI) / 180,
+		light: config.light ?? [-0.5, 0.6, -0.6],
+		interactive: config.interactive !== false,
+	};
+}
 
 /**
  * How far into the distance a point on the flat sheet lies, given where it
@@ -140,6 +165,71 @@ export function sheetGrid(aspect, spacing, tilt) {
 export function gradientUniform(colors) {
 	const list = colors.slice(0, MAX_COLORS);
 	return new Float32Array(Array.from({ length: MAX_COLORS }, (_, i) => toOklab(parseColor(list[Math.min(i, list.length - 1)]))).flat());
+}
+
+/**
+ * @typedef {object} SheetMotion
+ * @property {number} time The sheet's own clock, seconds: it runs at `speed`, so pausing and resuming do not jump.
+ * @property {[number, number, number, number]} pointer The pointer's swell: where on the sheet it is, how strong (0–1) and how wide.
+ * @property {(dt: number) => void} step Moves the clock on by `dt` seconds.
+ * @property {(p: { x: number, y: number, inside: boolean }, aspect: number, dt: number) => void} follow Eases the swell towards the pointer over
+ *   the element (`pointerIn`), and lets it fade when it leaves.
+ * @property {(x: number, y: number, aspect: number) => void} press Sends a ring out from a place on the screen (0–1, y up), if the sheet is there.
+ * @property {() => Float32Array} rings The live rings, `MAX_RINGS` of them: place, age and strength, zeros for none.
+ */
+
+/**
+ * What moves the sheet: its clock, the pointer's swell and the click rings.
+ *
+ * @param {number} tilt The camera's angle above the sheet, radians.
+ * @param {number} speed How fast the sheet rolls.
+ * @returns {SheetMotion} It, before anything has touched it.
+ */
+export function sheetMotion(tilt, speed) {
+	/** Where the swell is heading. */
+	let goal = { x: 0, z: 0 };
+	/** @type {{ x: number, z: number, t0: number }[]} */
+	const rings = [];
+	const ringData = new Float32Array(MAX_RINGS * 4);
+	/** @type {SheetMotion} */
+	const motion = {
+		// it starts where the swells have built a lit ridge (the still frame too)
+		time: 7,
+		pointer: [0, 0, 0, SWELL_WIDTH],
+		step(dt) {
+			motion.time += dt * speed;
+		},
+		follow(p, aspect, dt) {
+			const { pointer } = motion;
+			const at = p.inside ? sheetAt(p.x, p.y, tilt, aspect) : null;
+			if (at) {
+				if (pointer[2] < 0.01) [pointer[0], pointer[1]] = [at.x, at.z];
+				goal = at;
+			}
+			const k = 1 - Math.exp(-dt * 3);
+			pointer[0] += (goal.x - pointer[0]) * k;
+			pointer[1] += (goal.z - pointer[1]) * k;
+			pointer[2] += ((at ? 1 : 0) - pointer[2]) * (1 - Math.exp(-dt * 2));
+		},
+		press(x, y, aspect) {
+			const spot = sheetAt(x, y, tilt, aspect);
+			if (!spot) return;
+			rings.push({ ...spot, t0: frameNow() / 1000 });
+			while (rings.length > MAX_RINGS) rings.shift();
+		},
+		rings() {
+			const now = frameNow() / 1000;
+			while (rings.length && now - rings[0].t0 > RING_LIFE) rings.shift();
+			ringData.fill(0);
+			rings.forEach((r, i) => {
+				const age = now - r.t0;
+				const k = 1 - age / RING_LIFE;
+				ringData.set([r.x, r.z, age, k * k], i * 4);
+			});
+			return ringData;
+		},
+	};
+	return motion;
 }
 
 /**
@@ -302,67 +392,15 @@ const NOTHING = {
  * @returns {() => void} Stops it.
  */
 export function dotSurface(el, config) {
-	const tilt = ((config.tilt ?? 42) * Math.PI) / 180;
-	const pitch = (config.pitch ?? 10) * (isMobileGpu() ? 1.3 : 1);
-	const speed = config.speed ?? 1;
-	const interactive = config.interactive !== false;
-	const light = config.light ?? [-0.5, 0.6, -0.6];
-	const start = !config.colors?.length && config.color ? [config.color] : pickColors(config, [COLOR]);
-	let ink = gradientUniform(start);
-	let inks = Math.min(MAX_COLORS, start.length);
+	const o = surfaceSettings(config);
+	const motion = sheetMotion(o.tilt, o.speed);
+	let ink = gradientUniform(o.colors);
+	let inks = Math.min(MAX_COLORS, o.colors.length);
 	/** @type {import('./points.js').Points | null} */
 	let points = null;
 	let maxPoint = 64;
 	/** The MAX blend equation, where the context has it. @type {number | null} */
 	let lighter = null;
-	// The sheet's own clock: it advances with `speed`, so pausing and resuming do not
-	// jump. It starts where the swells have built a lit ridge (the still frame too).
-	let time = 7;
-	/** The pointer's swell: where on the sheet it is heading (tx, tz), where it is (x, z), and how strong (on, 0–1). */
-	const swell = { tx: 0, tz: 0, x: 0, z: 0, on: 0 };
-	/** @type {{ x: number, z: number, t0: number }[]} */
-	const rings = [];
-	const ringData = new Float32Array(MAX_RINGS * 4);
-
-	/**
-	 * Follows the pointer: the swell eases towards it, and fades when it leaves.
-	 *
-	 * @param {number} aspect The canvas's width over height.
-	 * @param {number} dt Seconds since the last frame.
-	 */
-	const follow = (aspect, dt) => {
-		const p = pointerIn(el);
-		const at = p.inside ? sheetAt(p.x, p.y, tilt, aspect) : null;
-		if (at) {
-			if (swell.on < 0.01) Object.assign(swell, { x: at.x, z: at.z });
-			swell.tx = at.x;
-			swell.tz = at.z;
-		}
-		const k = 1 - Math.exp(-dt * 3);
-		swell.x += (swell.tx - swell.x) * k;
-		swell.z += (swell.tz - swell.z) * k;
-		swell.on += ((at ? 1 : 0) - swell.on) * (1 - Math.exp(-dt * 2));
-	};
-
-	/**
-	 * The live rings as `uRings` takes them: place, age and strength.
-	 *
-	 * @returns {Float32Array} Four floats a ring, zeros for none.
-	 */
-	const ringUniform = () => {
-		const now = frameNow() / 1000;
-		while (rings.length && now - rings[0].t0 > RING_LIFE) rings.shift();
-		ringData.fill(0);
-		rings.forEach((r, i) => {
-			const age = now - r.t0;
-			const k = 1 - age / RING_LIFE;
-			ringData[i * 4] = r.x;
-			ringData[i * 4 + 1] = r.z;
-			ringData[i * 4 + 2] = age;
-			ringData[i * 4 + 3] = k * k;
-		});
-		return ringData;
-	};
 
 	const { stage, stop } = createStage(el, {
 		...NOTHING,
@@ -374,32 +412,32 @@ export function dotSurface(el, config) {
 		},
 		resize({ canvas, ratio }) {
 			const height = canvas.height / ratio;
-			points?.upload(sheetGrid(canvas.width / canvas.height, pitch / (height / 2), tilt));
+			points?.upload(sheetGrid(canvas.width / canvas.height, o.pitch / (height / 2), o.tilt));
 		},
 		after({ gl, canvas, ratio, still }, _now, dt) {
 			if (!points) return;
 			const aspect = canvas.width / canvas.height;
 			if (!still) {
-				time += dt * speed;
-				if (interactive && canHover()) follow(aspect, dt);
+				motion.step(dt);
+				if (o.interactive && canHover()) motion.follow(pointerIn(el), aspect, dt);
 			}
 			const u = points.program.uniform;
 			// Where dots crowd on a crest they merge rather than add up to a hot spot.
 			if (lighter) gl.blendEquation(lighter);
 			points.passes(0, () => {
 				gl.uniform2f(u('uRes'), canvas.width, canvas.height);
-				gl.uniform1f(u('uTime'), time);
+				gl.uniform1f(u('uTime'), motion.time);
 				gl.uniform1f(u('uRatio'), ratio);
-				gl.uniform1f(u('uTilt'), tilt);
-				gl.uniform1f(u('uAmp'), 0.16 * (config.amplitude ?? 1));
-				gl.uniform1f(u('uDot'), config.dot ?? 6);
+				gl.uniform1f(u('uTilt'), o.tilt);
+				gl.uniform1f(u('uAmp'), o.amplitude);
+				gl.uniform1f(u('uDot'), o.dot);
 				gl.uniform1f(u('uMaxPoint'), maxPoint);
-				gl.uniform3f(u('uLight'), light[0], light[1], light[2]);
+				gl.uniform3f(u('uLight'), ...o.light);
 				gl.uniform3fv(u('uInk'), ink);
 				gl.uniform1f(u('uInks'), inks);
-				gl.uniform1f(u('uAcross'), config.gradient === 'width' ? 1 : 0);
-				gl.uniform4f(u('uPointer'), swell.x, swell.z, swell.on, 0.36);
-				gl.uniform4fv(u('uRings'), ringUniform());
+				gl.uniform1f(u('uAcross'), o.across ? 1 : 0);
+				gl.uniform4f(u('uPointer'), ...motion.pointer);
+				gl.uniform4fv(u('uRings'), motion.rings());
 				gl.uniform4f(u('uQuiet'), ...quietUniform(config.quiet, aspect));
 			});
 			gl.blendEquation(gl.FUNC_ADD);
@@ -410,12 +448,9 @@ export function dotSurface(el, config) {
 	/** @param {PointerEvent} e The press: a ring from where it landed on the sheet. */
 	const press = (e) => {
 		const at = pressAt(el, e);
-		const spot = at && sheetAt(at.x, at.y, tilt, el.clientWidth / (el.clientHeight || 1));
-		if (!spot) return;
-		rings.push({ ...spot, t0: frameNow() / 1000 });
-		while (rings.length > MAX_RINGS) rings.shift();
+		if (at) motion.press(at.x, at.y, el.clientWidth / (el.clientHeight || 1));
 	};
-	if (interactive && !stage.still) document.addEventListener('pointerdown', press, { passive: true });
+	if (o.interactive && !stage.still) document.addEventListener('pointerdown', press, { passive: true });
 
 	const unwatch = watchColors(el, (next) => {
 		ink = gradientUniform(next.colors);

@@ -8,6 +8,9 @@ export const PIN_SCALE: number;
 /** How much larger than its model a person is drawn. */
 export const PERSON_SCALE: number;
 
+/** An instance at rest: a mesh drawn where it was built, at its size, with no paint of its own. */
+export const REST: number[];
+
 /** An eased drop with one small bounce: 0 at the start, 1 landed. */
 export function bounce(t: number): number;
 
@@ -28,3 +31,9 @@ export interface PinState {
 
 /** The pins to draw: dropping and bobbing while their taxi comes, popping away as it picks up or is sent elsewhere. */
 export function pinStates(jobs: Job[], clock: number): PinState[];
+
+/** A pin's instance, INSTANCE floats. */
+export function pinInstance(pin: PinState): number[];
+
+/** The instance of the ring on the pavement under a pin, INSTANCE floats. */
+export function ringInstance(pin: PinState): number[];

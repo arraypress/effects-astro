@@ -20,7 +20,7 @@
 import { createStage } from './stage.js';
 import { createPoints } from './points.js';
 import { createFeedback } from './feedback.js';
-import { drawShape, samplePoints, edgePoints } from './shape.js';
+import { canvasShape, samplePoints, edgePoints } from './shape.js';
 import { createSwarm, disperse, setHomes, settle, stepSwarm } from './swarm.js';
 import { GLSL_PALETTE, paletteUniform } from './glsl.js';
 import { parseColor } from './color.js';
@@ -125,14 +125,113 @@ void main() {
 }
 `;
 
-/** The defaults: neon cyan, lime and magenta. */
+/** The default colours: neon cyan, lime and magenta. */
 const COLORS = ['#00e5ff', '#b4ff1f', '#ff2bd1'];
 /** Where the shape sits by default: the right half, so copy can sit on the left. */
 const AREA = { x: 0.46, y: 0.08, width: 0.5, height: 0.84 };
 /** How many times each particle is drawn along its path a frame. */
-const STAMPS = 3;
+export const STAMPS = 3;
 /** The share of particles homed on the edge rather than the fill: the outline reads bright and crisp. */
 const EDGE = 0.3;
+
+/**
+ * The settings, filled with the defaults.
+ *
+ * @param {NeonSwarmConfig} config The settings given.
+ * @returns {{ colors: string[], background: string, area: { x: number, y: number, width: number, height: number }, count: number, size: number, trail: number, flow: number, scatter: number }}
+ *   All of them but the shape's own; `count` halved on phones.
+ */
+export function swarmSettings(config) {
+	return {
+		colors: pickColors(config, COLORS),
+		background: config.background ?? '#030406',
+		area: config.area ?? AREA,
+		count: Math.round((config.count ?? 6000) * (isMobileGpu() ? 0.5 : 1)),
+		size: config.size ?? 2.4,
+		trail: Math.min(0.95, Math.max(0, config.trail ?? 0.82)),
+		flow: config.flow ?? 1,
+		scatter: config.scatter ?? 1,
+	};
+}
+
+/**
+ * The shape the swarm gathers into.
+ *
+ * @param {NeonSwarmConfig} config The settings.
+ * @returns {import('./shape.js').ShapeSource} What to draw.
+ */
+export const swarmShape = (config) => ({ text: config.text, font: config.font, src: config.src, area: config.area ?? AREA, padding: 0.06 });
+
+/**
+ * The faint wash behind the shape.
+ *
+ * @param {{ x: number, y: number, width: number, height: number }} area Where the shape sits.
+ * @param {number} aspect The canvas's width over its height.
+ * @returns {[number, number, number]} Its middle (0–1, y up) and its reach, in heights.
+ */
+export const swarmWash = (area, aspect) => [area.x + area.width / 2, 1 - area.y - area.height / 2, Math.min(area.width * aspect, area.height) * 0.6];
+
+/**
+ * @typedef {object} NeonFlock
+ * @property {boolean} homed Whether it has a shape to hold yet.
+ * @property {(mask: import('./shape.js').Mask, aspect: number, still: boolean) => void} gather Gives it a shape: settled on it at once for a still
+ *   frame; otherwise it streams there, the first time from a loose cloud.
+ * @property {(dt: number, aspect: number, p: { x: number, y: number, inside: boolean } | null) => void} step Moves it on by `dt` seconds, away
+ *   from the pointer over the element (or null).
+ * @property {(dt: number) => Float32Array} stamps What to draw: each particle `STAMPS` times along the way it came in the last `dt` seconds, so
+ *   a fast one draws a line, not dots. Four numbers each: where it is (in heights, y up), a seed and its speed.
+ */
+
+/**
+ * The flock: its particles, their homes on the shape, and where they are now.
+ *
+ * @param {ReturnType<typeof swarmSettings>} o The settings.
+ * @returns {NeonFlock} It, with no shape yet.
+ */
+export function neonFlock({ count, area, flow, scatter }) {
+	const swarm = createSwarm(count);
+	const data = new Float32Array(count * STAMPS * 4);
+	for (let i = 0; i < count * STAMPS; i++) data[i * 4 + 2] = (Math.floor(i / STAMPS) * 0.618034) % 1;
+	/** @type {NeonFlock} */
+	const flock = {
+		homed: false,
+		gather(mask, aspect, still) {
+			const edge = Math.round(count * EDGE);
+			const homes = new Float32Array(count * 2);
+			homes.set(samplePoints(mask, count - edge));
+			homes.set(edgePoints(mask, edge), (count - edge) * 2);
+			// In heights of the canvas, so the flow's swirls are round.
+			for (let i = 0; i < count * 2; i += 2) homes[i] *= aspect;
+			setHomes(swarm, homes);
+			if (still) settle(swarm);
+			else if (!flock.homed) disperse(swarm, (area.x + area.width / 2) * aspect, 1 - area.y - area.height / 2, 0.45);
+			flock.homed = true;
+		},
+		step(dt, aspect, p) {
+			stepSwarm(swarm, dt, {
+				flow: 0.5 * flow,
+				wander: 0.05 * Math.min(1, flow),
+				pointer: p?.inside ? { x: p.x * aspect, y: p.y, radius: 0.15, force: 70 * scatter } : null,
+			});
+		},
+		stamps(dt) {
+			const step = dt / STAMPS;
+			for (let i = 0; i < count; i++) {
+				const vx = swarm.vel[i * 2];
+				const vy = swarm.vel[i * 2 + 1];
+				const speed = Math.hypot(vx, vy);
+				for (let k = 0; k < STAMPS; k++) {
+					const at = (i * STAMPS + k) * 4;
+					data[at] = swarm.pos[i * 2] - vx * step * k;
+					data[at + 1] = swarm.pos[i * 2 + 1] - vy * step * k;
+					data[at + 3] = speed;
+				}
+			}
+			return data;
+		},
+	};
+	return flock;
+}
 
 /**
  * Starts a neon swarm on an element: an opaque canvas inside it, filling it.
@@ -142,17 +241,10 @@ const EDGE = 0.3;
  * @returns {() => void} Stops it.
  */
 export function neonSwarm(el, config) {
-	let palette = paletteUniform(pickColors(config, COLORS));
-	const area = config.area ?? AREA;
+	const o = swarmSettings(config);
+	let palette = paletteUniform(o.colors);
 	const start = frameNow();
-	const count = Math.round((config.count ?? 6000) * (isMobileGpu() ? 0.5 : 1));
-	const swarm = createSwarm(count);
-	const data = new Float32Array(count * STAMPS * 4);
-	for (let i = 0; i < count * STAMPS; i++) data[i * 4 + 2] = (Math.floor(i / STAMPS) * 0.618034) % 1;
-	const trail = Math.min(0.95, Math.max(0, config.trail ?? 0.82));
-	const flow = config.flow ?? 1;
-	const scatter = config.scatter ?? 1;
-	let homed = false;
+	const flock = neonFlock(o);
 	/** Bumped on each resize, so a slow shape drawn for an old size is dropped. */
 	let generation = 0;
 	/** @type {import('./points.js').Points | null} */
@@ -168,28 +260,17 @@ export function neonSwarm(el, config) {
 			trails = createFeedback(gl, { precise: true });
 			if (!points || !trails) return false;
 			gl.uniform1i(uniform('uTrails'), 0);
-			gl.uniform3fv(uniform('uGround'), parseColor(config.background ?? '#030406'));
+			gl.uniform3fv(uniform('uGround'), parseColor(o.background));
 			return () => trails?.dispose();
 		},
 		resize({ canvas, still }) {
 			trails?.resize(canvas.width, canvas.height);
 			const aspect = canvas.width / canvas.height;
 			const mine = ++generation;
-			const width = Math.min(1024, canvas.width);
-			const height = Math.max(1, Math.round((width * canvas.height) / canvas.width));
-			drawShape({ text: config.text, font: config.font, src: config.src, area, padding: 0.06 }, width, height)
+			canvasShape(swarmShape(config), canvas)
 				.then((mask) => {
 					if (mine !== generation) return;
-					const edge = Math.round(count * EDGE);
-					const homes = new Float32Array(count * 2);
-					homes.set(samplePoints(mask, count - edge));
-					homes.set(edgePoints(mask, edge), (count - edge) * 2);
-					// In heights of the canvas, so the flow's swirls are round.
-					for (let i = 0; i < count * 2; i += 2) homes[i] *= aspect;
-					setHomes(swarm, homes);
-					if (still) settle(swarm);
-					else if (!homed) disperse(swarm, (area.x + area.width / 2) * aspect, 1 - area.y - area.height / 2, 0.45);
-					homed = true;
+					flock.gather(mask, aspect, still);
 					if (still) stage?.redraw();
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
@@ -198,39 +279,19 @@ export function neonSwarm(el, config) {
 			if (!points || !trails) return;
 			const t = (now - start) / 1000;
 			const aspect = canvas.width / canvas.height;
-			if (homed && !still) {
-				const p = scatter > 0 && canHover() ? pointerIn(el) : null;
-				stepSwarm(swarm, dt, {
-					flow: 0.5 * flow,
-					wander: 0.05 * Math.min(1, flow),
-					pointer: p?.inside ? { x: p.x * aspect, y: p.y, radius: 0.15, force: 70 * scatter } : null,
-				});
-			}
-			// Each particle stamped along the way it came this frame, so a fast one draws a line, not dots.
-			const step = (dt || 1 / 60) / STAMPS;
-			for (let i = 0; i < count; i++) {
-				const vx = swarm.vel[i * 2];
-				const vy = swarm.vel[i * 2 + 1];
-				const speed = Math.hypot(vx, vy);
-				for (let k = 0; k < STAMPS; k++) {
-					const at = (i * STAMPS + k) * 4;
-					data[at] = swarm.pos[i * 2] - vx * step * k;
-					data[at + 1] = swarm.pos[i * 2 + 1] - vy * step * k;
-					data[at + 3] = speed;
-				}
-			}
-			if (homed) points.upload(data);
+			if (flock.homed && !still) flock.step(dt, aspect, o.scatter > 0 && canHover() ? pointerIn(el) : null);
+			if (flock.homed) points.upload(flock.stamps(dt || 1 / 60));
 			// The fade a frame, kept the same whatever the frame rate; a still frame has no trail.
-			const fade = still ? 0 : trail ** ((dt || 1 / 60) * 60);
+			const fade = still ? 0 : o.trail ** ((dt || 1 / 60) * 60);
 			const u = points.program.uniform;
 			const sprites = points;
 			trails.draw(fade, () => {
-				if (!homed) return;
+				if (!flock.homed) return;
 				sprites.passes(0, () => {
 					gl.uniform2f(u('uRes'), canvas.width, canvas.height);
 					gl.uniform1f(u('uTime'), t);
 					gl.uniform1f(u('uRatio'), ratio);
-					gl.uniform1f(u('uSize'), config.size ?? 2.4);
+					gl.uniform1f(u('uSize'), o.size);
 					gl.uniform1f(u('uGain'), (1 - fade) / STAMPS);
 					gl.uniform3fv(u('uPal'), palette);
 				});
@@ -239,10 +300,9 @@ export function neonSwarm(el, config) {
 			gl.bindTexture(gl.TEXTURE_2D, trails.texture());
 		},
 		uniforms({ gl, uniform, canvas, ratio }, now) {
-			const aspect = canvas.width / canvas.height;
 			gl.uniform1f(uniform('uTime'), (now - start) / 1000);
 			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform3f(uniform('uCentre'), area.x + area.width / 2, 1 - area.y - area.height / 2, (Math.min(area.width * aspect, area.height) * 0.6));
+			gl.uniform3f(uniform('uCentre'), ...swarmWash(o.area, canvas.width / canvas.height));
 			gl.uniform3fv(uniform('uPal'), palette);
 		},
 	});

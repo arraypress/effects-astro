@@ -28,8 +28,8 @@ export interface GpuStageHandle {
 }
 
 export interface GpuStageOptions {
-	/** The effect's WGSL: a fragment entry `fs`. `u.res`, the canvas size in pixels, is set for it. */
-	shader: string;
+	/** The effect's WGSL: a fragment entry `fs`. `u.res`, the canvas size in pixels, is set for it. Left out by an effect that is all geometry, drawn in `after` on a clear canvas. */
+	shader?: string;
 	/** What it reads as `u.name`, with their WGSL types (`res` is added). */
 	uniforms?: Record<string, string>;
 	/** The pictures it reads, each with its sampler's kind. */
@@ -44,6 +44,8 @@ export interface GpuStageOptions {
 	adaptive?: boolean;
 	/** Smooth the edges of geometry drawn into it: passes drawn in `after` then take `samples: 4`. Default false. */
 	antialias?: boolean;
+	/** Give the canvas a depth buffer, empty at the start of each frame: passes drawn in `after` then say what they do with it (`depth`). Default false. */
+	depth?: boolean;
 	/** One frame (redrawn after resizes and redraws), never the loop, as with reduced motion. Default false. */
 	still?: boolean;
 	/** Once a device (again on a new one if it is lost): make what belongs to it. Returns a clean-up, or false when the effect cannot run here. May wait. */
@@ -56,6 +58,8 @@ export interface GpuStageOptions {
 	frame?(stage: GpuStage, now: number, dt: number): void;
 	/** Each frame, after the effect's shader: draw on top of it. */
 	after?(stage: GpuStage, now: number, dt: number, render: GPURenderPassEncoder): void;
+	/** When the effect can't run here or can't go on and the canvas has been removed: put away, or show, what goes with that. It may be called before `createGpuStage` returns. */
+	giveUp?(): void;
 }
 
 /** Starts a full-canvas WebGPU effect in `el`'s canvas, at once and by itself. `stage` is null in a browser without WebGPU (the canvas is removed, and the still stays). */

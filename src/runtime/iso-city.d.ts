@@ -1,3 +1,8 @@
+import type { IsoCamera, Vec3 } from './iso-camera.js';
+import type { Look } from './iso-city/look.js';
+import type { CityPlan } from './iso-city/plan.js';
+import type { Roads } from './iso-city/roads.js';
+import type { Job, Traffic } from './iso-city/traffic.js';
 import type { PaletteName } from './palettes.js';
 
 export interface IsoCityConfig {
@@ -32,6 +37,47 @@ export interface IsoCityConfig {
 	/** An area faded towards the background behind copy: centre (0–1 from the top left), radius (a share of the height), depth (0–1). Default none; `{}` for the middle. */
 	quiet?: { x?: number; y?: number; radius?: number; depth?: number } | null;
 }
+
+/** The direction towards the sun. */
+export const SUN: Vec3;
+
+/** Light by day and by night: ambient, sky, sun, and the windows' glow. */
+export const LIGHT: Record<'day' | 'night', { ambient: number[]; sky: number[]; sun: number[]; window: number[] }>;
+
+/** The city's plan: the same settings always give the same one. */
+export function cityPlan(config: IsoCityConfig): CityPlan;
+
+/** The cars on its roads: `paints` colours for those that are not taxis, and standing still when `parked`. */
+export function cityTraffic(config: IsoCityConfig, roads: Roads, paints: number, parked: boolean): Traffic;
+
+/** Moves the traffic on by `dt` seconds, a long frame in two steps. */
+export function moveTraffic(traffic: Traffic, dt: number): void;
+
+/** Forgets the pickups whose last animation has played, calling `drop` with each. */
+export function forgetJobs(traffic: Traffic, drop: (job: Job) => void): void;
+
+/** How much of a taxi's route shows: from how far along it, to how far, and its opacity; null when nothing does. */
+export function routeShown(job: Job, clock: number): [number, number, number] | null;
+
+/** Where the city fades into the background: its middle (x, z), and how far from it the fog begins and is whole. */
+export function cityFog(extent: number): [number, number, number, number];
+
+/** How the city is looked at: a camera that drifts slowly and leans a little towards the pointer. */
+export interface CityView {
+	/** Leans it towards the pointer over the element (null for none), or back, over `dt` seconds. */
+	step(dt: number, p: { x: number; y: number; inside: boolean } | null): void;
+	/** The camera `t` seconds in, framing the city for a canvas `aspect` times as wide as it is tall, and the world height it shows. */
+	at(aspect: number, t: number): { camera: IsoCamera; height: number };
+}
+
+/** A view of a city `extent` world units a side, not leaning. */
+export function cityView(config: IsoCityConfig, extent: number): CityView;
+
+/** Calls a taxi to the street under a press (`pressAt`), seen through `camera`. */
+export function callTaxi(traffic: Traffic, plan: CityPlan, camera: IsoCamera, at: { x: number; y: number }): void;
+
+/** Shows the flat city instead: `is-flat` and the `--iso-*` colours, from which the component's stylesheet draws a plain street grid. */
+export function flatCity(el: HTMLElement, look: Look): void;
 
 /** Starts the city in `el`'s canvas. Returns a function that stops it. Without WebGL, `el` gets `is-flat` and the `--iso-*` colours. */
 export function isoCity(el: HTMLElement, config: IsoCityConfig): () => void;

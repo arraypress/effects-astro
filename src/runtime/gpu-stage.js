@@ -1,10 +1,9 @@
 /**
  * @module @arraypress/effects-astro/gpu-stage
  *
- * The set-up every full-canvas WebGPU effect shares: the WebGPU twin of
- * ./stage.js, with the same life. The effect's shader covers the element's
- * first canvas, which is kept the size of the element at a capped pixel
- * ratio; frames come from the page's one loop (or it is one still frame with
+ * The set-up every full-canvas effect shares. The effect's shader covers the
+ * element's first canvas, which is kept the size of the element at a capped
+ * pixel ratio; frames come from the page's one loop (or it is one still frame with
  * prefers-reduced-motion or `still`); and everything is torn down when the
  * effect stops. Every canvas is drawn straight into by the page's one device
  * (./gpu.js), so a wall of cards shares nothing else and copies nothing.
@@ -24,7 +23,7 @@
  */
 
 import { getGpu, hasGpu } from './gpu.js';
-import { createPass, onto } from './gpu-pass.js';
+import { createPass, onto, DEPTH } from './gpu-pass.js';
 import { pixelRatio, prefersReducedMotion } from './device.js';
 import { animate, frameNow, track } from './loop.js';
 import { stageGate, adaptiveShare } from './pacing.js';
@@ -58,7 +57,8 @@ const SAMPLES = 4;
 
 /**
  * @typedef {object} GpuStageOptions
- * @property {string} shader The effect's WGSL: a fragment entry `fs` (./gpu-pass.js). `u.res`, the canvas size in pixels, is set for it.
+ * @property {string} [shader] The effect's WGSL: a fragment entry `fs` (./gpu-pass.js). `u.res`, the canvas size in pixels, is set for it. Left out
+ *   by an effect that is all geometry, drawn in `after` on a clear canvas.
  * @property {Record<string, string>} [uniforms] What it reads as `u.name`, with their WGSL types (`res` is added).
  * @property {Record<string, import('./gpu.js').SamplerKind>} [textures] The pictures it reads, each with its sampler's kind.
  * @property {boolean} [alpha=true] A transparent canvas (premultiplied), or an opaque one.
@@ -67,6 +67,8 @@ const SAMPLES = 4;
  *   frames are always drawn.
  * @property {boolean} [adaptive=true] Lower the resolution while frames run slow, down to half; a step that does not help is taken back and adjusting stops.
  * @property {boolean} [antialias=false] Smooth the edges of geometry drawn into it: passes drawn in `after` then take `samples: 4`.
+ * @property {boolean} [depth=false] Give the canvas a depth buffer, empty at the start of each frame: passes drawn in `after` then say what they
+ *   do with it (`depth`, ./gpu-pass.js).
  * @property {boolean} [still=false] Draw one frame (again after each resize and redraw) and never join the loop, as with prefers-reduced-motion.
  * @property {(stage: GpuStage) => void | false | (() => void) | Promise<void | false | (() => void)>} [setup] Once a device: make what
  *   belongs to it. Returns a clean-up, or false when the effect cannot run here after all.
@@ -74,6 +76,8 @@ const SAMPLES = 4;
  * @property {(stage: GpuStage, now: number, dt: number) => void} [update] Each frame, first: other passes.
  * @property {(stage: GpuStage, now: number, dt: number) => void} [frame] Each frame: set the uniforms and textures that change.
  * @property {(stage: GpuStage, now: number, dt: number, render: GPURenderPassEncoder) => void} [after] Each frame, after the effect's shader: draw on top of it.
+ * @property {() => void} [giveUp] When the effect can't run here or can't go on (no WebGPU, something it needs can't be made) and the canvas has
+ *   been removed: for an effect with more to put away, or more to show, than the still. It may be called before `createGpuStage` returns.
  */
 
 /**
@@ -85,10 +89,11 @@ const SAMPLES = 4;
  *   canvas is removed), and a function that stops it.
  */
 export function createGpuStage(el, options) {
-	const { alpha = true, scale = 1, adaptive = true, antialias = false } = options;
+	const { alpha = true, scale = 1, adaptive = true, antialias = false, depth = false } = options;
 	const canvas = el.querySelector('canvas');
 	if (!canvas || !hasGpu()) {
 		canvas?.remove();
+		options.giveUp?.();
 		return { stage: null, stop: () => {} };
 	}
 	const still = options.still === true || prefersReducedMotion();
@@ -111,6 +116,7 @@ export function createGpuStage(el, options) {
 	const giveUp = () => {
 		stop();
 		canvas.remove();
+		options.giveUp?.();
 	};
 
 	/**
@@ -166,8 +172,8 @@ export function createGpuStage(el, options) {
 			gpu,
 			canvas,
 			encoder: /** @type {any} */ (null),
-			set: (values) => pass.set(values),
-			bind: (textures) => pass.bind(textures),
+			set: (values) => pass?.set(values),
+			bind: (textures) => pass?.bind(textures),
 			keep(made) {
 				if (kept) kept.push(made);
 				else made.destroy();
@@ -176,7 +182,10 @@ export function createGpuStage(el, options) {
 			still,
 			ratio: pixelRatio(scale),
 		};
-		const pass = stage.keep(await createPass(gpu, { code: options.shader, uniforms: { res: 'vec2f', ...options.uniforms }, textures: options.textures, samples: antialias ? SAMPLES : 1 }));
+		const samples = antialias ? SAMPLES : 1;
+		const pass = options.shader
+			? stage.keep(await createPass(gpu, { code: options.shader, uniforms: { res: 'vec2f', ...options.uniforms }, textures: options.textures, samples, depth: depth ? 'ignore' : undefined }))
+			: null;
 		if (!kept) return;
 		const cleanup = await options.setup?.(stage);
 		if (typeof cleanup === 'function') {
@@ -190,10 +199,30 @@ export function createGpuStage(el, options) {
 		/** The multisampled picture an `antialias` stage draws into. */
 		/** @type {GPUTexture | null} */
 		let smooth = null;
-		undo.push(() => smooth?.destroy());
+		/** The depth buffer of a `depth` stage. */
+		/** @type {GPUTexture | null} */
+		let deep = null;
+		undo.push(() => {
+			smooth?.destroy();
+			deep?.destroy();
+		});
+
+		/**
+		 * Something to draw into, the size of the canvas.
+		 *
+		 * @param {GPUTextureFormat} format What it is kept in.
+		 * @param {GPUTexture | null} last The one it takes the place of.
+		 * @returns {GPUTexture} The new one.
+		 */
+		const target = (format, last) => {
+			last?.destroy();
+			return gpu.device.createTexture({ size: [canvas.width, canvas.height], format, sampleCount: samples, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+		};
 
 		/** Sizes the canvas to the element, at the capped pixel ratio (lowered while frames run slow). */
 		const size = () => {
+			// an export lets go of its effects at the end, one that has given up meanwhile too
+			if (!kept) return;
 			// held for an export, it draws at the export's resolution (its share of it, for an effect drawn at a lower one)
 			const ratio = exportRatio ? exportRatio * scale : pixelRatio(scale) * quality.share();
 			const width = Math.max(1, Math.round(el.clientWidth * ratio));
@@ -203,10 +232,8 @@ export function createGpuStage(el, options) {
 			canvas.width = width;
 			canvas.height = height;
 			stage.set({ res: [width, height] });
-			if (antialias) {
-				smooth?.destroy();
-				smooth = gpu.device.createTexture({ size: [width, height], format: gpu.format, sampleCount: SAMPLES, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-			}
+			if (antialias) smooth = target(gpu.format, smooth);
+			if (depth) deep = target(DEPTH, deep);
 			options.resize?.(stage);
 			// a resized canvas is blank until it is drawn: put its frame back before the page is shown
 			if (still || configured) redraw();
@@ -228,8 +255,8 @@ export function createGpuStage(el, options) {
 					options.update?.(stage, now, dt);
 					options.frame?.(stage, now, dt);
 					const shown = context.getCurrentTexture().createView();
-					const into = smooth ? onto(encoder, smooth.createView(), { resolve: shown }) : onto(encoder, shown);
-					pass.draw(into);
+					const into = onto(encoder, smooth?.createView() ?? shown, { resolve: smooth ? shown : undefined, depth: deep?.createView() });
+					pass?.draw(into);
 					options.after?.(stage, now, dt, into);
 					into.end();
 				});

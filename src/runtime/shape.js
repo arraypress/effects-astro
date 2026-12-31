@@ -97,6 +97,22 @@ export async function drawShape(source, width, height) {
 	return { canvas, alpha, width, height };
 }
 
+/** The widest mask `canvasShape` draws, in pixels: enough for a clean edge, however large the canvas. */
+const MASK_WIDTH = 1024;
+
+/**
+ * Draws a shape into a mask of a canvas's own proportions, so a place in one is the same place in the other.
+ *
+ * @param {ShapeSource} source What to draw.
+ * @param {{ width: number, height: number }} canvas The canvas, in pixels.
+ * @returns {Promise<Mask>} The mask, as wide as the canvas or 1024 pixels.
+ * @throws {Error} When an image source cannot be loaded.
+ */
+export function canvasShape(source, canvas) {
+	const width = Math.min(MASK_WIDTH, canvas.width);
+	return drawShape(source, width, Math.max(1, Math.round((width * canvas.height) / canvas.width)));
+}
+
 /**
  * Scatters points over a shape, evenly: each lands on a pixel the shape
  * covers, with a little jitter so they do not sit on a grid.

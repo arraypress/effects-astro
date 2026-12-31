@@ -135,8 +135,102 @@ void main() {
 }
 `;
 
-/** The defaults: mint ink on near-black paper. */
+/** The default colours: mint ink on near-black paper. */
 const COLORS = ['#a7f3d0', '#08090a'];
+/** Where the solid sits by default: the right half, so copy can sit on the left. */
+const AREA = { x: 0.42, y: 0.04, width: 0.56, height: 0.92 };
+/** A marker's side, CSS px. */
+const MARKER = 28;
+
+/**
+ * The settings, filled with the defaults.
+ *
+ * @param {VoxelLogoConfig} config The settings given.
+ * @returns {{ colors: string[], area: { x: number, y: number, width: number, height: number }, size: number, cells: number, depth: number, dither: number, markers: number, rock: number }}
+ *   All of them but the shape's own.
+ */
+export function voxelSettings(config) {
+	return {
+		colors: pickColors(config, COLORS, (p) => [p.colors[0], COLORS[1]]),
+		area: config.area ?? AREA,
+		size: config.size ?? 1.3,
+		cells: config.cells ?? 28,
+		depth: config.depth ?? 4,
+		dither: config.dither ?? 2,
+		markers: Math.max(0, config.markers ?? 0),
+		rock: config.rock ?? 1,
+	};
+}
+
+/**
+ * The colours as the shader takes them, a paper not given filled in.
+ *
+ * @param {string[]} colors The ink, then the paper.
+ * @returns {{ ink: import('./color.js').Rgb, paper: import('./color.js').Rgb }} Their channels.
+ */
+export const voxelColors = (colors) => ({ ink: parseColor(colors[0]), paper: parseColor(colors[1] ?? COLORS[1]) });
+
+/**
+ * The shape at one pixel a cube: drawn into a square, so cubes stay cubes.
+ *
+ * @param {VoxelLogoConfig} config The settings.
+ * @param {number} cells Cubes across.
+ * @returns {Promise<import('./shape.js').Mask>} It: a cube wherever a pixel is more than half covered.
+ */
+export const voxelMask = (config, cells) => drawShape({ text: config.text, font: config.font, src: config.src, padding: 0.04 }, cells, cells);
+
+/**
+ * How the solid turns: a slow rock, leaning towards the pointer when there is one, easing frame by frame.
+ *
+ * @param {number} rock How far.
+ * @returns {{ x: number, y: number, step: (t: number, p: { x: number, y: number, inside: boolean } | null) => void }} The turn about the
+ *   vertical (`x`) and the horizontal (`y`) axis, radians, and `step`, which moves it on a frame: `t` seconds in, with the pointer over the
+ *   element (or null).
+ */
+export function voxelTurn(rock) {
+	/** @type {ReturnType<typeof voxelTurn>} */
+	const turn = {
+		x: 0,
+		y: 0,
+		step(t, p) {
+			const goal = {
+				x: (Math.sin(t * 0.45) * 0.45 + (p?.inside ? (p.x - 0.5) * 0.9 : 0)) * rock,
+				y: (Math.sin(t * 0.31) * 0.18 + (p?.inside ? (p.y - 0.5) * 0.5 : 0)) * rock,
+			};
+			turn.x += (goal.x - turn.x) * 0.05;
+			turn.y += (goal.y - turn.y) * 0.05;
+		},
+	};
+	return turn;
+}
+
+/**
+ * Crosshair markers on a ring round the solid, turning with it.
+ *
+ * @param {HTMLElement} el The effect's element.
+ * @param {ReturnType<typeof voxelSettings>} o The settings.
+ * @returns {{ place: (t: number, turn: { x: number, y: number }, aspect: number) => void, destroy: () => void }} `place` puts them round the
+ *   solid `t` seconds in, on a canvas `aspect` times as wide as it is tall; `destroy` removes them.
+ */
+export function voxelMarkers(el, { markers: count, area, size }) {
+	const markers = createTrackers(el, count, { kind: 'marker' });
+	return {
+		place(t, turn, aspect) {
+			const w = el.clientWidth;
+			const h = el.clientHeight;
+			for (let i = 0; i < count; i++) {
+				const a = (i / count) * Math.PI * 2 + t * 0.05;
+				const ring = 0.62 * size;
+				const at = projectPoint([Math.cos(a) * ring, Math.sin(a) * ring, 0], turn.x * 0.8, turn.y * 0.8, (area.width / area.height) * aspect);
+				const x = (area.x + at.x * area.width) * w;
+				const y = (area.y + at.y * area.height) * h;
+				const label = `${String(i + 1).padStart(2, '0')} · ${Math.round(40 + 50 * (0.5 + 0.5 * Math.sin(t * 0.7 + i)))}`;
+				markers.place(i, { x: x - MARKER / 2, y: y - MARKER / 2, w: MARKER, h: MARKER }, label);
+			}
+		},
+		destroy: markers.destroy,
+	};
+}
 
 /**
  * Starts a voxel logo on an element: an opaque canvas inside it, filling it.
@@ -146,11 +240,12 @@ const COLORS = ['#a7f3d0', '#08090a'];
  * @returns {() => void} Stops it.
  */
 export function voxelLogo(el, config) {
-	let colors = pickColors(config, COLORS, (p) => [p.colors[0], COLORS[1]]);
-	const area = config.area ?? { x: 0.42, y: 0.04, width: 0.56, height: 0.92 };
+	const o = voxelSettings(config);
+	const { area } = o;
+	let colors = voxelColors(o.colors);
 	const start = frameNow();
-	const turn = { x: 0, y: 0 };
-	const markers = (config.markers ?? 0) > 0 ? createTrackers(el, config.markers ?? 0, { kind: 'marker' }) : null;
+	const turn = voxelTurn(o.rock);
+	const markers = o.markers ? voxelMarkers(el, o) : null;
 	/** The grid's size in cells, once the shape is drawn. */
 	let grid = [0, 0, 0];
 
@@ -159,7 +254,7 @@ export function voxelLogo(el, config) {
 		alpha: false,
 		setup({ gl, uniform }) {
 			gl.uniform1i(uniform('uMask'), 0);
-			gl.uniform1f(uniform('uSize'), config.size ?? 1.3);
+			gl.uniform1f(uniform('uSize'), o.size);
 			gl.uniform4f(uniform('uArea'), area.x, 1 - area.y - area.height, area.width, area.height);
 			const texture = gl.createTexture();
 			gl.activeTexture(gl.TEXTURE0);
@@ -169,57 +264,34 @@ export function voxelLogo(el, config) {
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 			gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 1, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array([0]));
-			// The shape at one pixel a cube: drawn into a square, so cubes stay cubes.
-			const cells = config.cells ?? 28;
-			drawShape({ text: config.text, font: config.font, src: config.src, padding: 0.04 }, cells, cells)
+			const { cells } = o;
+			voxelMask(config, cells)
 				.then((mask) => {
 					const bytes = Uint8Array.from(mask.alpha);
 					gl.activeTexture(gl.TEXTURE0);
 					gl.bindTexture(gl.TEXTURE_2D, texture);
 					gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 					gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, cells, cells, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, bytes);
-					grid = [cells, cells, config.depth ?? 4];
+					grid = [cells, cells, o.depth];
 					if (stage?.still) stage.redraw();
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
 			return () => markers?.destroy();
 		},
 		resize({ gl, uniform, ratio }) {
-			gl.uniform1f(uniform('uDither'), (config.dither ?? 2) * ratio);
+			gl.uniform1f(uniform('uDither'), o.dither * ratio);
 		},
 		uniforms({ gl, uniform, still }, now) {
 			const t = (now - start) / 1000;
-			const p = !still && canHover() ? pointerIn(el) : null;
-			const rock = config.rock ?? 1;
-			// A slow rock, leaning towards the pointer when there is one.
-			const goal = {
-				x: (Math.sin(t * 0.45) * 0.45 + (p?.inside ? (p.x - 0.5) * 0.9 : 0)) * rock,
-				y: (Math.sin(t * 0.31) * 0.18 + (p?.inside ? (p.y - 0.5) * 0.5 : 0)) * rock,
-			};
-			turn.x += (goal.x - turn.x) * 0.05;
-			turn.y += (goal.y - turn.y) * 0.05;
+			turn.step(t, !still && canHover() ? pointerIn(el) : null);
 			gl.uniform1f(uniform('uTime'), t);
 			gl.uniform3f(uniform('uGrid'), grid[0] || 1, grid[1] || 1, grid[2] || 1);
 			gl.uniform2f(uniform('uTurn'), turn.x, turn.y);
-			gl.uniform3fv(uniform('uInk'), parseColor(colors[0]));
-			gl.uniform3fv(uniform('uPaper'), parseColor(colors[1] ?? COLORS[1]));
+			gl.uniform3fv(uniform('uInk'), colors.ink);
+			gl.uniform3fv(uniform('uPaper'), colors.paper);
 		},
 		after({ canvas }, now) {
-			if (!markers || !grid[0]) return;
-			// Markers on a ring round the solid, turning with it.
-			const t = (now - start) / 1000;
-			const w = el.clientWidth;
-			const h = el.clientHeight;
-			const count = config.markers ?? 0;
-			const aspect = (area.width * canvas.width) / (area.height * canvas.height);
-			for (let i = 0; i < count; i++) {
-				const a = (i / count) * Math.PI * 2 + t * 0.05;
-				const ring = 0.62 * (config.size ?? 1.3);
-				const at = projectPoint([Math.cos(a) * ring, Math.sin(a) * ring, 0], turn.x * 0.8, turn.y * 0.8, aspect);
-				const x = (area.x + at.x * area.width) * w;
-				const y = (area.y + at.y * area.height) * h;
-				markers.place(i, { x: x - 14, y: y - 14, w: 28, h: 28 }, `${String(i + 1).padStart(2, '0')} · ${Math.round(40 + 50 * (0.5 + 0.5 * Math.sin(t * 0.7 + i)))}`);
-			}
+			if (grid[0]) markers?.place((now - start) / 1000, turn, canvas.width / canvas.height);
 		},
 	});
 	if (!stage) {
@@ -228,7 +300,7 @@ export function voxelLogo(el, config) {
 	}
 
 	const unwatch = watchColors(el, (next) => {
-		colors = next.colors;
+		colors = voxelColors(next.colors);
 		if (stage.still) stage.redraw();
 	});
 	return () => {

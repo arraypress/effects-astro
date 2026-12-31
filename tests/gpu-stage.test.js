@@ -8,7 +8,7 @@ import { repaint } from '../src/runtime/repaint.js';
 import { getGpu } from '../src/runtime/gpu.js';
 import { gpuBytes } from '../src/runtime/gpu-texture.js';
 
-/** The ported effects, each with settings that use all of it. A new port goes in one of the files in ./ported. */
+/** The ported effects, each with settings that use all of it, `file` for one of several in a file, and `wake(seen)` for one that sleeps until something happens. A new port goes in one of the files in ./ported. */
 const PORTED = Object.assign({}, ...(await Promise.all(readdirSync(new URL('./ported', import.meta.url)).map((file) => import(`./ported/${file}`)))).map((m) => m.default));
 
 /** One page for the file, as its device is asked for once; each test looks only at what it drew itself. */
@@ -18,7 +18,7 @@ const afresh = () => {
 	for (const list of ['shaders', 'draws', 'writes', 'warnings']) seen[list].length = 0;
 	return seen;
 };
-const effectOf = async (name) => (await import(`../src/runtime/${name}.gpu.js`))[PORTED[name].start];
+const effectOf = async (name) => (await import(`../src/runtime/${PORTED[name].file ?? name}.gpu.js`))[PORTED[name].start];
 
 test('a pass declares what it takes: bindings in order, directives first, a vertex shader only when it has none', () => {
 	const code = passCode({ code: '// why\ndiagnostic(off, derivative_uniformity);\nfn a() {}\n@fragment fn fs() {}', uniforms: { time: 'f32' }, textures: { photo: 'linear', mask: 'repeat' } });
@@ -30,12 +30,16 @@ test('a pass declares what it takes: bindings in order, directives first, a vert
 	assert.deepEqual(bindingsOf(passCode({ code: '@fragment fn fs() {}', textures: { last: 'linear' } })), [[0, 'last'], [1, 'lastSampler']]);
 });
 
-for (const [name, { config }] of Object.entries(PORTED)) {
+for (const [name, { config, wake }] of Object.entries(PORTED)) {
 	test(`${name}: every binding is filled, every setting is set and read, and stopping frees it all`, async () => {
 		const seen = afresh();
 		const el = fakeElement();
 		const hold = holdFrames(el, { ratio: 1 });
 		const stop = (await effectOf(name))(el, config);
+		if (wake) {
+			await settle();
+			wake(seen);
+		}
 		await hold.ready();
 		await settle();
 		hold.seek(0);

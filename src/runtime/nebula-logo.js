@@ -20,7 +20,7 @@
 import { createStage } from './stage.js';
 import { createPoints } from './points.js';
 import { createFeedback } from './feedback.js';
-import { drawShape, distanceField, blurField } from './shape.js';
+import { canvasShape, distanceField, blurField } from './shape.js';
 import { GLSL_NOISE, GLSL_PALETTE, paletteUniform } from './glsl.js';
 import { parseColor } from './color.js';
 import { canHover } from './device.js';
@@ -162,12 +162,95 @@ void main() {
 }
 `;
 
-/** The defaults: teal, amber and rose. */
+/** The default colours: teal, amber and rose. */
 const COLORS = ['#13cbbd', '#ffb238', '#ff4f7e'];
 /** Where the shape sits by default: the right half, so copy can sit on the left. */
 const AREA = { x: 0.46, y: 0.08, width: 0.5, height: 0.84 };
 /** The wake's size, a share of the canvas's: it is soft, so a quarter is plenty. */
-const WAKE_SCALE = 0.25;
+export const WAKE_SCALE = 0.25;
+/** A splat of the wake, a share of the canvas's height. */
+export const WAKE_DOT = 0.24;
+/** What is left of the wake after a sixtieth of a second. */
+export const WAKE_FADE = 0.98;
+/** How far into the gas's life it starts, seconds: where it has some shape (a still frame's too). */
+export const NEBULA_START = 40;
+
+/**
+ * The settings, filled with the defaults.
+ *
+ * @param {NebulaLogoConfig} config The settings given.
+ * @returns {{ colors: string[], background: string, speed: number, glow: number, stars: number, stir: number, scale: number }} All of them but the shape's own.
+ */
+export function nebulaSettings(config) {
+	return {
+		colors: pickColors(config, COLORS),
+		background: config.background ?? '#05070a',
+		speed: config.speed ?? 1,
+		glow: config.glow ?? 1,
+		stars: config.stars ?? 1,
+		stir: config.stir ?? 1,
+		scale: config.scale ?? 0.6,
+	};
+}
+
+/**
+ * The shape the gas fills.
+ *
+ * @param {NebulaLogoConfig} config The settings.
+ * @returns {import('./shape.js').ShapeSource} What to draw.
+ */
+export const nebulaShape = (config) => ({ text: config.text, font: config.font, src: config.src, area: config.area ?? AREA, padding: 0.06 });
+
+/**
+ * How far every place is from the shape's edge.
+ *
+ * @param {import('./shape.js').Mask} mask The shape.
+ * @returns {{ sdf: Uint8Array, spread: number }} The field, a byte a pixel (half at the edge, more inside), and how far from the edge it
+ *   reaches, in heights: far enough out for the halo.
+ */
+export function nebulaField(mask) {
+	const spread = Math.round(mask.height / 7);
+	// blurred a touch, so the rim is smooth
+	return { sdf: blurField(distanceField(mask, spread), mask.width, mask.height, 1), spread: spread / mask.height };
+}
+
+/**
+ * @typedef {object} NebulaTouch
+ * @property {[number, number, number]} at The light round the pointer: where it is (0–1, y up) and how strong.
+ * @property {(p: { x: number, y: number, inside: boolean } | null) => void} step Eases it on a frame towards the pointer over the element (null
+ *   for none), or out.
+ * @property {(dt: number) => Float32Array} marks The pointer's path since they were last read, `dt` seconds ago, as splats for the wake: four
+ *   numbers each, where it is (0–1, y up), its strength and nothing.
+ */
+
+/**
+ * What the pointer does to the gas: a light that follows it, and the marks it leaves.
+ *
+ * @param {HTMLElement} el The effect's element.
+ * @returns {NebulaTouch} It, before the pointer has come.
+ */
+export function nebulaTouch(el) {
+	const path = trail(el, { step: 0.012 });
+	/** @type {NebulaTouch} */
+	const touch = {
+		at: [0.5, 0.5, 0],
+		step(p) {
+			const { at } = touch;
+			if (p?.inside) {
+				at[0] += (p.x - at[0]) * 0.15;
+				at[1] += (p.y - at[1]) * 0.15;
+			}
+			at[2] += ((p?.inside ? 1 : 0) - at[2]) * 0.05;
+		},
+		marks(dt) {
+			const points = path.read(dt);
+			const marks = new Float32Array(points.length * 4);
+			points.forEach((point, i) => marks.set([point.x, point.y, Math.min(1, Math.hypot(point.dx, point.dy) * 0.5) * 0.12, 0], i * 4));
+			return marks;
+		},
+	};
+	return touch;
+}
 
 /**
  * Starts a nebula logo on an element: an opaque canvas inside it, filling it.
@@ -177,33 +260,31 @@ const WAKE_SCALE = 0.25;
  * @returns {() => void} Stops it.
  */
 export function nebulaLogo(el, config) {
-	let palette = paletteUniform(pickColors(config, COLORS));
+	const o = nebulaSettings(config);
+	let palette = paletteUniform(o.colors);
 	const start = frameNow();
-	const stir = config.stir ?? 1;
-	const ptr = { x: 0.5, y: 0.5 };
-	let active = 0;
+	const touch = nebulaTouch(el);
 	/** Bumped on each resize, so a slow shape drawn for an old size is dropped. */
 	let generation = 0;
 	/** @type {import('./points.js').Points | null} */
 	let strokes = null;
 	/** @type {import('./feedback.js').Feedback | null} */
 	let wake = null;
-	const path = trail(el, { step: 0.012 });
 
 	const { stage, stop } = createStage(el, {
 		fragment: FRAG,
 		alpha: false,
-		scale: config.scale ?? 0.6,
+		scale: o.scale,
 		setup({ gl, uniform }) {
 			strokes = createPoints(gl, STROKE, SPLAT);
 			wake = createFeedback(gl, { scale: WAKE_SCALE, precise: true });
 			if (!strokes || !wake) return false;
 			gl.uniform1i(uniform('uSdf'), 1);
 			gl.uniform1i(uniform('uStir'), 2);
-			gl.uniform1f(uniform('uGlow'), config.glow ?? 1);
-			gl.uniform1f(uniform('uStars'), config.stars ?? 1);
-			gl.uniform1f(uniform('uStirAmount'), stir);
-			gl.uniform3fv(uniform('uGround'), parseColor(config.background ?? '#05070a'));
+			gl.uniform1f(uniform('uGlow'), o.glow);
+			gl.uniform1f(uniform('uStars'), o.stars);
+			gl.uniform1f(uniform('uStirAmount'), o.stir);
+			gl.uniform3fv(uniform('uGround'), parseColor(o.background));
 			const texture = gl.createTexture();
 			gl.activeTexture(gl.TEXTURE1);
 			gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -223,50 +304,38 @@ export function nebulaLogo(el, config) {
 			wake?.resize(canvas.width, canvas.height);
 			const size = wake?.size() ?? { width: 1, height: 1 };
 			gl.uniform2f(uniform('uStirTexel'), 1 / size.width, 1 / size.height);
-			const width = Math.min(1024, canvas.width);
-			const height = Math.max(1, Math.round((width * canvas.height) / canvas.width));
 			const mine = ++generation;
-			drawShape({ text: config.text, font: config.font, src: config.src, area: config.area ?? AREA, padding: 0.06 }, width, height)
+			canvasShape(nebulaShape(config), canvas)
 				.then((mask) => {
 					if (mine !== generation) return;
-					// Reaching far enough out for the halo; blurred a touch, so the rim is smooth.
-					const spread = Math.round(height / 7);
-					const sdf = blurField(distanceField(mask, spread), width, height, 1);
+					const { sdf, spread } = nebulaField(mask);
 					gl.activeTexture(gl.TEXTURE1);
 					gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-					gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, width, height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, sdf);
+					gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, mask.width, mask.height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, sdf);
 					gl.useProgram(program);
-					gl.uniform1f(uniform('uSpread'), spread / height);
+					gl.uniform1f(uniform('uSpread'), spread);
 					if (stage?.still) stage.redraw();
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
 		},
 		update({ gl, still }, now, dt) {
 			if (!strokes || !wake) return;
-			const lines = still || stir <= 0 ? [] : path.read(dt);
-			const marks = new Float32Array(lines.length * 4);
-			lines.forEach((point, i) => marks.set([point.x, point.y, Math.min(1, Math.hypot(point.dx, point.dy) * 0.5) * 0.12, 0], i * 4));
+			const marks = still || o.stir <= 0 ? new Float32Array(0) : touch.marks(dt);
 			const { height } = wake.size();
 			const dots = strokes;
-			wake.draw(still ? 0 : 0.98 ** ((dt || 1 / 60) * 60), () => {
+			wake.draw(still ? 0 : WAKE_FADE ** ((dt || 1 / 60) * 60), () => {
 				if (!marks.length) return;
 				dots.upload(marks);
-				dots.passes(0, () => gl.uniform1f(dots.program.uniform('uSize'), height * 0.24));
+				dots.passes(0, () => gl.uniform1f(dots.program.uniform('uSize'), height * WAKE_DOT));
 			});
 			gl.activeTexture(gl.TEXTURE2);
 			gl.bindTexture(gl.TEXTURE_2D, wake.texture());
 		},
 		uniforms({ gl, uniform, ratio, still }, now) {
-			const p = !still && stir > 0 && canHover() ? pointerIn(el) : null;
-			if (p?.inside) {
-				ptr.x += (p.x - ptr.x) * 0.15;
-				ptr.y += (p.y - ptr.y) * 0.15;
-			}
-			active += ((p?.inside ? 1 : 0) - active) * 0.05;
-			// A still frame is taken a little way in, where the gas has some shape.
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000 + 40) * (config.speed ?? 1));
+			touch.step(!still && o.stir > 0 && canHover() ? pointerIn(el) : null);
+			gl.uniform1f(uniform('uTime'), ((now - start) / 1000 + NEBULA_START) * o.speed);
 			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform3f(uniform('uPtr'), ptr.x, ptr.y, active);
+			gl.uniform3f(uniform('uPtr'), ...touch.at);
 			gl.uniform3fv(uniform('uPal'), palette);
 		},
 	});

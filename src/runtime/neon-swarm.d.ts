@@ -1,4 +1,5 @@
 import type { PaletteName } from './palettes.js';
+import type { Mask, ShapeSource } from './shape.js';
 
 export interface NeonSwarmConfig {
 	/** A word (or a character) to gather the swarm into. */
@@ -26,6 +27,45 @@ export interface NeonSwarmConfig {
 	/** How hard the pointer scatters them; 0 for not at all. Default 1. */
 	scatter?: number;
 }
+
+/** How many times each particle is drawn along its path a frame. */
+export const STAMPS: number;
+
+/** The settings, filled with the defaults; `count` halved on phones. */
+export interface NeonSwarmSettings {
+	colors: string[];
+	background: string;
+	area: { x: number; y: number; width: number; height: number };
+	count: number;
+	size: number;
+	trail: number;
+	flow: number;
+	scatter: number;
+}
+
+/** Fills the settings with the defaults. */
+export function swarmSettings(config: NeonSwarmConfig): NeonSwarmSettings;
+
+/** The shape the swarm gathers into, for `drawShape`. */
+export function swarmShape(config: NeonSwarmConfig): ShapeSource;
+
+/** The faint wash behind the shape: its middle (0–1, y up) and its reach, in heights. */
+export function swarmWash(area: { x: number; y: number; width: number; height: number }, aspect: number): [number, number, number];
+
+/** The flock: its particles, their homes on the shape, and where they are now. */
+export interface NeonFlock {
+	/** Whether it has a shape to hold yet. */
+	homed: boolean;
+	/** Gives it a shape: settled on it at once for a still frame; otherwise it streams there, the first time from a loose cloud. */
+	gather(mask: Mask, aspect: number, still: boolean): void;
+	/** Moves it on by `dt` seconds, away from the pointer over the element (or null). */
+	step(dt: number, aspect: number, p: { x: number; y: number; inside: boolean } | null): void;
+	/** What to draw: each particle `STAMPS` times along the way it came in the last `dt` seconds. Four numbers each: where it is (in heights, y up), a seed and its speed. */
+	stamps(dt: number): Float32Array;
+}
+
+/** A flock with no shape yet. */
+export function neonFlock(settings: NeonSwarmSettings): NeonFlock;
 
 /** Starts a neon swarm in `el`'s canvas. Returns a function that stops it. */
 export function neonSwarm(el: HTMLElement, config: NeonSwarmConfig): () => void;

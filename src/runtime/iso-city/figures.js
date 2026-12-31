@@ -9,6 +9,7 @@
  * Pure: read off the traffic at a moment.
  */
 
+import { SLAB } from './plan.js';
 import { lanePoint } from './roads.js';
 import { CAR_SCALE, KERB, PAVEMENT } from './traffic.js';
 
@@ -18,6 +19,8 @@ export const INSTANCE = 12;
 export const PIN_SCALE = 1.9;
 /** How much larger than its model a person is drawn. */
 export const PERSON_SCALE = 1.8;
+/** An instance at rest: a mesh drawn where it was built, at its size, with no paint of its own. */
+export const REST = [0, 0, 0, 0, 1, 1, 1, -1, 0, 1, 1, 0];
 /** How long a taxi's pickup hop lasts, seconds. */
 const HOP = 1.6;
 
@@ -134,3 +137,19 @@ export function pinStates(jobs, clock) {
 	}
 	return pins;
 }
+
+/**
+ * A pin's instance.
+ *
+ * @param {PinState} pin The pin.
+ * @returns {number[]} INSTANCE floats.
+ */
+export const pinInstance = ({ job, lift, scale }) => [job.x, job.z, 0, SLAB + lift, 1, 1, 1, -1, 0, 1, scale * PIN_SCALE, 0];
+
+/**
+ * The instance of the ring on the pavement under a pin.
+ *
+ * @param {PinState} pin The pin.
+ * @returns {number[]} INSTANCE floats.
+ */
+export const ringInstance = ({ job }) => [job.x, job.z, 0, SLAB, 1, 1, 1, -1, 0, 1, PIN_SCALE, 0];

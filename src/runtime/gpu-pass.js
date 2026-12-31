@@ -26,10 +26,21 @@ const COVER = `
 }
 `;
 
-/** How drawing lands on what is there: added to it (light, fields), or laid over it (premultiplied alpha). */
+/** How drawing lands on what is there: added to it (light, fields), laid over it (premultiplied alpha), or the brighter of the two in each channel. */
 const BLENDS = {
 	add: { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } },
 	over: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
+	max: { color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' }, alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' } },
+};
+
+/** What every depth buffer is kept in. */
+export const DEPTH = 'depth24plus';
+
+/** What a pass does with its target's depth buffer: hidden by what is nearer and hiding what is behind, hidden but hiding nothing, or neither. */
+const DEPTHS = {
+	write: { depthWriteEnabled: true, depthCompare: 'less-equal' },
+	test: { depthWriteEnabled: false, depthCompare: 'less-equal' },
+	ignore: { depthWriteEnabled: false, depthCompare: 'always' },
 };
 
 /** The most bind groups a draw keeps (a pair of textures taking turns needs two): past that, textures were remade. */
@@ -61,14 +72,18 @@ function numberOf(view) {
  * @property {Record<string, SamplerKind>} [textures] The pictures it reads as `name`, each with a `nameSampler` of the kind given.
  * @property {GPUVertexBufferLayout[]} [buffers] What `vs` reads from the buffers it is drawn with.
  * @property {GPUTextureFormat} [format] The target's format; default the canvas's.
- * @property {'add' | 'over'} [blend] How it lands on what is there; default it replaces it.
+ * @property {'add' | 'over' | 'max'} [blend] How it lands on what is there; default it replaces it.
  * @property {number} [samples=1] The target's samples a pixel (4 for a multisampled one).
+ * @property {'write' | 'test' | 'ignore'} [depth] What it does with the target's depth buffer (`DEPTHS`): every pass drawn into a target
+ *   that has one says, and no other does. Clip space runs from 0, nearest, to 1.
+ * @property {GPUCullMode} [cull='none'] Faces left out: `back`, those turned away (a face's corners run anticlockwise seen from its front).
+ * @property {GPUPrimitiveTopology} [topology='triangle-list'] What its vertices make.
  *
  * @typedef {object} Pass
  * @property {(values: Record<string, import('./uniforms.js').UniformValue>) => void} set Changes some settings.
  * @property {(textures: Record<string, GPUTextureView>) => void} bind Changes some pictures.
- * @property {(render: GPURenderPassEncoder, what?: { vertices?: number, instances?: number, buffers?: GPUBuffer[] }) => void} draw
- *   Draws it into an open render pass (`onto`), with the settings and pictures as they are now.
+ * @property {(render: GPURenderPassEncoder, what?: { vertices?: number, instances?: number, first?: number, buffers?: GPUBuffer[] }) => void} draw
+ *   Draws it into an open render pass (`onto`), with the settings and pictures as they are now; `first` is the instance it starts from.
  * @property {() => string[]} unset What nothing has set or bound yet.
  * @property {() => void} destroy Frees its buffers.
  */
@@ -96,13 +111,15 @@ export function passCode({ code, uniforms, textures }) {
  *
  * @param {GPUCommandEncoder} encoder The frame's encoder.
  * @param {GPUTextureView} view What to draw into.
- * @param {{ clear?: GPUColor | null, resolve?: GPUTextureView }} [options] The colour it starts as (default transparent; null
- *   keeps what is there), and for a multisampled target where its smoothed picture goes.
+ * @param {{ clear?: GPUColor | null, resolve?: GPUTextureView, depth?: GPUTextureView }} [options] The colour it starts as (default
+ *   transparent; null keeps what is there); for a multisampled target, where its smoothed picture goes; and a depth buffer (in `DEPTH`,
+ *   with the target's samples), which starts empty and is not kept.
  * @returns {GPURenderPassEncoder} The render pass: draw into it, then `end()`.
  */
-export function onto(encoder, view, { clear = [0, 0, 0, 0], resolve } = {}) {
+export function onto(encoder, view, { clear = [0, 0, 0, 0], resolve, depth } = {}) {
 	return encoder.beginRenderPass({
 		colorAttachments: [{ view, resolveTarget: resolve, loadOp: clear ? 'clear' : 'load', clearValue: clear ?? undefined, storeOp: resolve ? 'discard' : 'store' }],
+		depthStencilAttachment: depth && { view: depth, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
 	});
 }
 
@@ -116,7 +133,7 @@ export function onto(encoder, view, { clear = [0, 0, 0, 0], resolve } = {}) {
  */
 export async function createPass(gpu, options) {
 	const { device } = gpu;
-	const { uniforms, textures = {}, buffers = [], format = gpu.format, blend, samples = 1 } = options;
+	const { uniforms, textures = {}, buffers = [], format = gpu.format, blend, samples = 1, depth, cull, topology } = options;
 	const names = Object.keys(textures);
 	const code = passCode(options);
 	const layoutKey = `${uniforms ? 'u' : ''}${names.length}`;
@@ -130,13 +147,15 @@ export async function createPass(gpu, options) {
 		return device.createBindGroupLayout({ entries });
 	});
 	/** @type {GPURenderPipeline} */
-	const pipeline = await gpu.keep('pipeline', JSON.stringify([format, blend, samples, buffers, code]), () => {
+	const pipeline = await gpu.keep('pipeline', JSON.stringify([format, blend, samples, buffers, depth, cull, topology, code]), () => {
 		const module = shaderModule(gpu, code);
 		return device.createRenderPipelineAsync({
 			layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
 			vertex: { module, entryPoint: 'vs', buffers },
 			fragment: { module, entryPoint: 'fs', targets: [{ format, blend: blend && /** @type {GPUBlendState} */ (BLENDS[blend]) }] },
 			multisample: { count: samples },
+			primitive: { topology, cullMode: cull },
+			depthStencil: depth && { format: DEPTH, .../** @type {{ depthWriteEnabled: boolean, depthCompare: GPUCompareFunction }} */ (DEPTHS[depth]) },
 		});
 	});
 
@@ -203,13 +222,13 @@ export async function createPass(gpu, options) {
 				bound[name] = view;
 			}
 		},
-		draw(render, { vertices = 3, instances = 1, buffers: from = [] } = {}) {
+		draw(render, { vertices = 3, instances = 1, first = 0, buffers: from = [] } = {}) {
 			const missing = names.find((name) => !bound[name]);
 			if (missing) throw new Error(`Nothing is bound to ${missing}`);
 			render.setPipeline(pipeline);
 			render.setBindGroup(0, groupOf(place()));
 			from.forEach((buffer, i) => render.setVertexBuffer(i, buffer));
-			render.draw(vertices, instances);
+			render.draw(vertices, instances, 0, first);
 		},
 		unset: () => [...(block?.unset() ?? []), ...names.filter((name) => !bound[name])],
 		destroy() {

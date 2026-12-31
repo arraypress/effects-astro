@@ -73,6 +73,14 @@ into.end();
 - **Drawing one pass twice in a frame is fine.** All the writes of a frame reach the GPU before any of its drawing, so two draws sharing a buffer would both see the second one's values. A pass keeps a buffer for each draw of a frame.
 - **Half floats need no asking.** `rgba16float` and `rg16float` can be drawn into, blended and read smoothly on every device, so there is no byte version to fall back to. Use `rg16float` when two channels are enough: half the memory.
 - **Geometry** is a pass with its own `vs`, `buffers` saying what it reads, and `draw(render, { vertices, buffers })`. `vertexBuffer(gpu)` holds data that changes size. Drawn on the canvas, it goes in `after`; with `antialias: true` its pass takes `samples: 4`.
+- **Particles** are `createGpuPoints` (`points.gpu.js`): the effect writes `particle(p)`, which gives each one its place, size,
+  colour and strength from four numbers, and they are drawn as soft dots that add up. `WGSL_PROJECT` turns and projects them.
+- **Depth.** `depth: true` on the stage gives the canvas a depth buffer, and each pass drawn in `after` says what it does with it
+  (`depth: 'write'`, `'test'` or `'ignore'`), and which faces it leaves out (`cull`). An effect that is all geometry gives the
+  stage no `shader`. Clip z runs from 0 to 1 here, not −1 to 1.
+- **`giveUp`** on the stage is called when the effect can't run or go on, for one with more to put away than its canvas.
+- **A late upload** (a picture or a shape that comes after a device is lost) is dropped by counting: the clean-up `setup` returns
+  moves the count on, and what comes back with an old one is thrown away.
 - **Compile in `setup`, never in a frame.** The same source is compiled once a page, so ten cards of one effect share it. Keep settings out of the source for that reason: a number written into the shader makes a new one for every value.
 
 ## What changes from GLSL to WGSL
@@ -113,6 +121,9 @@ Checked on Chrome 161 and WebKit 27.2.
 - **Grain.** A hash of a pixel's place magnifies the last rounding of it, so a place that isn't in whole pixels gives each browser
   its own specks. Hash whole pixels: `floor(pos.xy)`, and whole steps from one frame to the next.
 - **A `smoothstep` that runs backwards** (its first edge the higher) isn't defined: write `1.0 - smoothstep(lo, hi, x)`.
+- **Two differences that aren't mistakes** when comparing: antialiased edges, as WebGL keeps its canvas bottom row first and its
+  four samples a pixel come out mirrored; and soft dots by a level or few, as WebGL steps `gl_PointCoord` in sixteenths of a
+  pixel. Compare a see-through canvas over black and over white: the colour of an almost clear pixel means nothing.
 - **Mipmaps by derivative** compare each pixel with its neighbour in a block of 2 × 2. WebGL counts those blocks from the bottom and WebGPU from the top, so with an odd number of rows they pair up differently, and where a coordinate jumps, the hairline along the jump can fall on its other side. It is no error in the port.
 - **No points with a size.** `gl.POINTS` draws one pixel. A particle is a quad: four vertices (`triangle-strip`), or six, and an instance each, its size worked out in `vs` and `gl_PointCoord` passed on as a corner.
 - **Nothing is shared but the device**, so the state one effect leaves behind can't reach another, `shareContexts` has no part in it, and there is no limit of sixteen.
@@ -140,13 +151,13 @@ When every effect has moved, each `<name>.gpu.js` becomes `<name>.js` and the We
   slot empty. `fluted-bokeh`: its `f()` number helper goes. `tests/shader-background.test.js`: its GLSL checks go.
 - The grain of the `grain-gradient` preset steps in whole pixels, so every browser draws the same specks; the same for `silk` and
   `mesh-gradient`.
+- `isoCamera` gives z from 0 to 1 itself, and the city's shader stops converting it. Which of its windows are lit is taken `flat`,
+  so every device lights the same ones.
 - The stage gets an option for an effect that sizes its own canvas, in place of `dotCanvas().fit` clearing its ratio.
 
 ## Not built yet
 
 What the rest need that these three did not:
 
-- **Points**: a pass that draws soft particles as quads, for dot-surface, nebula-logo, neon-swarm, particle-logo and point-cloud.
-- **Depth**: a depth option on `createPass` and the stage, and geometry by instance, for iso-city.
 - **A sampler that repeats and is not smoothed**, for topography's lattice.
 - **Simulations**: the fluid (ink, light-field), ink-field's own and the height field (image-ripple, liquid-metal). `createPass` and `createGpuFeedback` with a fade of 0 cover what they do; each wants its module ported once.
