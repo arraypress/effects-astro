@@ -18,8 +18,8 @@ test('every shader background name has a shader, a file and nothing else', () =>
 	const names = [...union.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
 	assert.equal(names.length, 6);
 	assert.deepEqual(Object.keys(SHADER_BACKGROUNDS).sort(), [...names].sort());
-	const files = readdirSync(new URL('../src/runtime/shader-backgrounds/', import.meta.url)).filter((f) => f !== 'common.js');
-	assert.deepEqual(files.map((f) => f.replace(/\.js$/, '')).sort(), [...names].sort());
+	const files = readdirSync(new URL('../src/runtime/shader-backgrounds/', import.meta.url)).filter((f) => !f.startsWith('common.'));
+	assert.deepEqual(files.sort(), names.flatMap((name) => [`${name}.gpu.js`, `${name}.js`]).sort());
 });
 
 test('every shader starts from the shared header and premultiplies what it writes', () => {

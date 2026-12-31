@@ -201,6 +201,93 @@ const SHAPES = {
 	circle: [0, 1],
 };
 
+/** Where the lights' clock starts, seconds: they sit well there, and a still frame stays there. */
+export const RADIANT_START = 8;
+
+/**
+ * The settings as the shader takes them, filled with the defaults.
+ *
+ * @param {RadiantGlassConfig} config The settings.
+ * @returns {{ ground: string, tiles: number[][], count: number, flip: number, angle: number, round: number, frost: number, glow: number, rim: number, size: number, speed: number }}
+ *   The settings: four tiles (x, y and size; the last ones empty), how many there are, and `flip`, -1 when everything
+ *   mirrors because the cluster is on the right.
+ */
+export function radiantSettings(config) {
+	const tiles = LAYOUTS[config.layout ?? 'cross'] ?? LAYOUTS.cross;
+	const [angle, round] = SHAPES[config.shape ?? 'diamond'] ?? SHAPES.diamond;
+	const flip = config.side === 'right' ? -1 : 1;
+	return {
+		ground: config.background ?? '#060818',
+		tiles: [0, 1, 2, 3].map((i) => (tiles[i] ? [tiles[i][0] * flip, tiles[i][1], tiles[i][2]] : [0, 0, 0])),
+		count: tiles.length,
+		flip,
+		angle,
+		round,
+		frost: config.frost ?? 1,
+		glow: config.glow ?? 1,
+		rim: config.rim ?? 1,
+		size: config.size ?? 1,
+		speed: config.speed ?? 1,
+	};
+}
+
+/**
+ * The effect's colours, the hot one last.
+ *
+ * @param {RadiantGlassConfig} config The settings (`colors`, `palette`).
+ * @returns {string[]} The colours.
+ */
+export function radiantColors(config) {
+	return pickColors(config, COLORS, (p) => [...p.colors, p.glint]);
+}
+
+/**
+ * The lights and the hot colour as the shader takes them, in Oklab: up
+ * to four lights (repeated to fill), then the hot colour.
+ *
+ * @param {string[]} list The colours, the hot one last.
+ * @returns {{ lights: number[][], hot: number[] }} Four lights, and the hot colour.
+ */
+export function radiantLights(list) {
+	const lights = list.length > 1 ? list.slice(0, -1) : list;
+	return {
+		lights: [0, 1, 2, 3].map((i) => toOklab(parseColor(lights[i % lights.length]))),
+		hot: toOklab(parseColor(list[list.length - 1])),
+	};
+}
+
+/**
+ * Where the cluster sits: it fills the height on a wide screen and shrinks on a narrow one, its middle a little in from
+ * the edge so the outer tile is cropped.
+ *
+ * @param {{ size: number, flip: number }} o The settings (`radiantSettings`).
+ * @param {number} aspect The canvas's width over its height.
+ * @returns {{ center: [number, number], unit: number }} Its middle (centred, in heights) and its size.
+ */
+export function radiantPlace(o, aspect) {
+	const unit = o.size * Math.min(1, Math.max(0.5, aspect / 1.68));
+	const x = 0.385 * unit - aspect / 2;
+	return { center: [x * o.flip, 0], unit };
+}
+
+/**
+ * How far the lights have shifted with the pointer.
+ *
+ * @param {HTMLElement} el The element.
+ * @returns {(still: boolean) => [number, number]} Eases it on a frame, and gives the shift (x right, y up; a still
+ *   never shifts).
+ */
+export function radiantPointer(el) {
+	const ptr = { x: 0, y: 0 };
+	return (still) => {
+		const p = !still && canHover() ? pointerIn(el) : null;
+		const goal = p?.inside ? { x: (p.x - 0.5) * 0.3, y: (p.y - 0.5) * 0.3 } : { x: 0, y: 0 };
+		ptr.x += (goal.x - ptr.x) * 0.03;
+		ptr.y += (goal.y - ptr.y) * 0.03;
+		return [ptr.x, ptr.y];
+	};
+}
+
 /**
  * Starts radiant glass on an element: an opaque canvas inside it, filling it.
  *
@@ -209,71 +296,41 @@ const SHAPES = {
  * @returns {() => void} Stops it.
  */
 export function radiantGlass(el, config) {
-	const colors = pickColors(config, COLORS, (p) => [...p.colors, p.glint]);
+	const o = radiantSettings(config);
 	const start = frameNow();
-	const speed = config.speed ?? 1;
-	const ptr = { x: 0, y: 0 };
-	const tiles = LAYOUTS[config.layout ?? 'cross'] ?? LAYOUTS.cross;
-	const [angle, round] = SHAPES[config.shape ?? 'diamond'] ?? SHAPES.diamond;
-	// Everything mirrors when the cluster is on the right.
-	const flip = config.side === 'right' ? -1 : 1;
-
-	/**
-	 * The lights and the hot colour as the shader takes them, in Oklab: up
-	 * to four lights (repeated to fill), then the hot colour.
-	 *
-	 * @param {string[]} list The colours, the hot one last.
-	 * @returns {{ lights: Float32Array, hot: Float32Array }} The uniforms' values.
-	 */
-	const toUniforms = (list) => {
-		const lights = list.length > 1 ? list.slice(0, -1) : list;
-		return {
-			lights: new Float32Array([0, 1, 2, 3].flatMap((i) => toOklab(parseColor(lights[i % lights.length])))),
-			hot: new Float32Array(toOklab(parseColor(list[list.length - 1]))),
-		};
-	};
-	let lab = toUniforms(colors);
+	const shifting = radiantPointer(el);
+	let lab = radiantLights(radiantColors(config));
 
 	const { stage, stop } = createStage(el, {
 		fragment: FRAG,
 		alpha: false,
 		setup({ gl, uniform }) {
-			gl.uniform3fv(uniform('uGround'), parseColor(config.background ?? '#060818'));
-			gl.uniform3fv(uniform('uTiles'), new Float32Array([0, 1, 2, 3].flatMap((i) => (tiles[i] ? [tiles[i][0] * flip, tiles[i][1], tiles[i][2]] : [0, 0, 0]))));
-			gl.uniform1f(uniform('uCount'), tiles.length);
-			gl.uniform1f(uniform('uFlip'), flip);
-			gl.uniform1f(uniform('uAngle'), angle);
-			gl.uniform1f(uniform('uRound'), round);
-			gl.uniform1f(uniform('uFrost'), config.frost ?? 1);
-			gl.uniform1f(uniform('uGlow'), config.glow ?? 1);
-			gl.uniform1f(uniform('uRim'), config.rim ?? 1);
+			gl.uniform3fv(uniform('uGround'), parseColor(o.ground));
+			gl.uniform3fv(uniform('uTiles'), new Float32Array(o.tiles.flat()));
+			gl.uniform1f(uniform('uCount'), o.count);
+			gl.uniform1f(uniform('uFlip'), o.flip);
+			gl.uniform1f(uniform('uAngle'), o.angle);
+			gl.uniform1f(uniform('uRound'), o.round);
+			gl.uniform1f(uniform('uFrost'), o.frost);
+			gl.uniform1f(uniform('uGlow'), o.glow);
+			gl.uniform1f(uniform('uRim'), o.rim);
 		},
 		resize({ gl, uniform, canvas }) {
-			// The cluster fills the height on a wide screen and shrinks on a narrow one,
-			// its middle a little in from the edge so the outer tile is cropped.
-			const aspect = canvas.width / canvas.height;
-			const unit = (config.size ?? 1) * Math.min(1, Math.max(0.5, aspect / 1.68));
-			const x = 0.385 * unit - aspect / 2;
-			gl.uniform2f(uniform('uCenter'), x * flip, 0);
+			const { center, unit } = radiantPlace(o, canvas.width / canvas.height);
+			gl.uniform2f(uniform('uCenter'), ...center);
 			gl.uniform1f(uniform('uUnit'), unit);
 		},
 		uniforms({ gl, uniform, still }, now) {
-			// Started a little way in, where the lights sit well; a still frame stays there.
-			const t = 8 + (still ? 0 : ((now - start) / 1000) * speed);
-			const p = !still && canHover() ? pointerIn(el) : null;
-			const goal = p?.inside ? { x: (p.x - 0.5) * 0.3, y: (p.y - 0.5) * 0.3 } : { x: 0, y: 0 };
-			ptr.x += (goal.x - ptr.x) * 0.03;
-			ptr.y += (goal.y - ptr.y) * 0.03;
-			gl.uniform1f(uniform('uTime'), t);
-			gl.uniform2f(uniform('uPtr'), ptr.x, ptr.y);
-			gl.uniform3fv(uniform('uLights'), lab.lights);
+			gl.uniform1f(uniform('uTime'), RADIANT_START + (still ? 0 : ((now - start) / 1000) * o.speed));
+			gl.uniform2f(uniform('uPtr'), ...shifting(still));
+			gl.uniform3fv(uniform('uLights'), new Float32Array(lab.lights.flat()));
 			gl.uniform3fv(uniform('uHot'), lab.hot);
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		lab = toUniforms(next.glint ? [...next.colors, next.glint] : next.colors);
+		lab = radiantLights(next.glint ? [...next.colors, next.glint] : next.colors);
 		if (stage.still) stage.redraw();
 	});
 	return () => {

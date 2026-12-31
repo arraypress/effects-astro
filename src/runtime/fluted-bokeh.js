@@ -102,7 +102,7 @@ const STAGE = ['#ff4a2a', '#ffb347', '#4fc3ff'];
  * @param {FlutedBokehConfig} config The settings.
  * @returns {typeof BOKEH_DEFAULTS & { modeIndex: number, speed: number, count: number }} The settings.
  */
-function settings(config) {
+export function bokehSettings(config) {
 	const o = { ...BOKEH_DEFAULTS, speed: 1, ...config };
 	return { ...o, modeIndex: Math.max(0, BOKEH_GLASS.indexOf(o.mode)), count: Math.max(1, Math.min(MAX_LIGHTS, Math.round(o.lights))) };
 }
@@ -116,7 +116,7 @@ function settings(config) {
  * @returns {{ x: number, y: number, r: number, color: number, phase: number }[]} The lights.
  */
 export function bokehLights(config) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	const n = pickColors(config, STAGE).length;
 	return Array.from({ length: o.count }, (_, i) => {
 		const h = hash33(i * 7.13 + o.seed, o.seed * 3.1 + 1.7, i * 1.31);
@@ -138,7 +138,7 @@ export function bokehLights(config) {
  * `round` the corners' radius, `border` the solid band inside the edge
  * where a block's two halves are fused.
  */
-const BLOCK = { slice: 1.6, reach: 7, flat: 0.2, joint: 0.045, round: 0.08, border: 0.16 };
+export const BOKEH_BLOCK = { slice: 1.6, reach: 7, flat: 0.2, joint: 0.045, round: 0.08, border: 0.16 };
 
 /**
  * The light's tone, for the blocks: `core` is how much brighter than a
@@ -146,7 +146,7 @@ const BLOCK = { slice: 1.6, reach: 7, flat: 0.2, joint: 0.045, round: 0.08, bord
  * brings it back (1 − exp(−(gain × light)^toe): the toe keeps dim light
  * deep, the exponential is the shoulder).
  */
-const TONE = { core: 1.5, gain: 1.1, toe: 1.6 };
+export const BOKEH_TONE = { core: 1.5, gain: 1.1, toe: 1.6 };
 
 /**
  * A number as GLSL takes it: always with a decimal point.
@@ -161,7 +161,7 @@ const f = (n) => (Number.isInteger(n) ? `${n}.0` : `${n}`);
  * across and one down, so the three colours and the three upright taps of
  * the smear cost a handful of falloffs a light and not one a tap.
  * `reedsAt` is the same sum as `bokehAt` below; `blocksAt` is that sum with
- * each light's heart lifted (TONE.core), for the tone curve to bring back.
+ * each light's heart lifted (BOKEH_TONE.core), for the tone curve to bring back.
  */
 const GLSL_LIGHTS = `
 uniform vec4 uLightAt[${MAX_LIGHTS}];
@@ -222,9 +222,9 @@ uniform float uStreak;
 uniform float uSeams;
 uniform float uGrain;
 uniform vec3 uBg;
-#define CORE ${f(TONE.core)}
-#define GAIN ${f(TONE.gain)}
-#define TOE ${f(TONE.toe)}
+#define CORE ${f(BOKEH_TONE.core)}
+#define GAIN ${f(BOKEH_TONE.gain)}
+#define TOE ${f(BOKEH_TONE.toe)}
 ${GLSL_QUIET}
 ${GLSL_HASH33}
 ${GLSL_LIGHTS}
@@ -285,15 +285,15 @@ void main() {
 		vec2 k2 = k * k;
 		float e = sqrt(sqrt(dot(k2, k2)));
 		vec2 dir = k * k2 / max(e * e * e, 1e-4);
-		float roll = max(e - ${f(BLOCK.flat)}, 0.0) / ${f(1 - BLOCK.flat)};
+		float roll = max(e - ${f(BOKEH_BLOCK.flat)}, 0.0) / ${f(1 - BOKEH_BLOCK.flat)};
 		roll *= roll;
-		vec2 bend = k * (uSqueeze * ${f(BLOCK.slice)}) + dir * (uSqueeze * ${f(BLOCK.reach)} * roll);
+		vec2 bend = k * (uSqueeze * ${f(BOKEH_BLOCK.slice)}) + dir * (uSqueeze * ${f(BOKEH_BLOCK.reach)} * roll);
 
 		// the block's edge, rounded at the corners, a thin joint between it and the next
-		vec2 qd = abs(k) - ${f(1 - BLOCK.joint - BLOCK.round)};
-		float sd = length(max(qd, 0.0)) + min(max(qd.x, qd.y), 0.0) - ${f(BLOCK.round)};
+		vec2 qd = abs(k) - ${f(1 - BOKEH_BLOCK.joint - BOKEH_BLOCK.round)};
+		float sd = length(max(qd, 0.0)) + min(max(qd.x, qd.y), 0.0) - ${f(BOKEH_BLOCK.round)};
 		float glass = 1.0 - smoothstep(-aa, aa, sd);
-		float rim = smoothstep(-${f(BLOCK.border)} - aa, -${f(BLOCK.border)} + aa, sd); // the solid border where the two halves are fused
+		float rim = smoothstep(-${f(BOKEH_BLOCK.border)} - aa, -${f(BOKEH_BLOCK.border)} + aa, sd); // the solid border where the two halves are fused
 
 		// pressed glass is never flat: two crossed waves, their slope bending the view, their crests gathering light
 		vec2 ph = rnd.xy * 6.2831853;
@@ -334,6 +334,21 @@ void main() {
 `;
 
 /**
+ * Where a light is at a moment (it wanders on a slow loop) and how fast its glow falls off.
+ *
+ * @param {ReturnType<typeof bokehSettings>} o The settings.
+ * @param {ReturnType<typeof bokehLights>[number]} light The light.
+ * @param {number} time Seconds (already at its speed).
+ * @param {number} aspect The element's width over its height.
+ * @returns {[number, number, number]} Its centre (shares of the width and height), and 1.4 over its radius squared.
+ */
+export function bokehLightAt(o, light, time, aspect) {
+	const ph = 2 * Math.PI * time * o.rate + light.phase;
+	const r = o.size * light.r;
+	return [light.x + (o.drift * Math.sin(ph * 0.9)) / aspect, light.y + o.drift * Math.cos(ph * 0.71), 1.4 / (r * r)];
+}
+
+/**
  * The light behind the glass at a point, before the glass (the sum the
  * shader makes at each place the glass looks): red, green and blue, 0 and
  * up.
@@ -346,17 +361,14 @@ void main() {
  * @returns {[number, number, number]} The light.
  */
 export function bokehAt(config, x, y, aspect, time = 0) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	const cols = bokehColors(config).map((c) => parseColor(c));
 	const c = [0, 0, 0];
 	for (const l of bokehLights(config)) {
-		const ph = 2 * Math.PI * time * o.rate + l.phase;
-		const ax = l.x + (o.drift * Math.sin(ph * 0.9)) / aspect;
-		const ay = l.y + o.drift * Math.cos(ph * 0.71);
+		const [ax, ay, fall] = bokehLightAt(o, l, time, aspect);
 		const dx = (x - ax) * aspect;
 		const dy = y - ay;
-		const r = o.size * l.r;
-		const k = Math.exp(((-(dx * dx + dy * dy)) / (r * r)) * 1.4) * o.glow;
+		const k = Math.exp(-(dx * dx + dy * dy) * fall) * o.glow;
 		const col = cols[l.color];
 		for (let j = 0; j < 3; j++) c[j] += col[j] * k;
 	}
@@ -414,11 +426,11 @@ export function blockSample(x, y, across, down, squeeze) {
 	const ky = cy.local;
 	// a squircle's level sets: 0 at the centre, 1 at the middle of each side, smooth all the way round
 	const e = Math.sqrt(Math.sqrt(kx ** 4 + ky ** 4));
-	const roll = (Math.max(e - BLOCK.flat, 0) / (1 - BLOCK.flat)) ** 2;
-	const out = (squeeze * BLOCK.reach * roll) / Math.max(e ** 3, 1e-4);
+	const roll = (Math.max(e - BOKEH_BLOCK.flat, 0) / (1 - BOKEH_BLOCK.flat)) ** 2;
+	const out = (squeeze * BOKEH_BLOCK.reach * roll) / Math.max(e ** 3, 1e-4);
 	return {
-		x: cx.x + (0.5 / across) * (kx * squeeze * BLOCK.slice + kx ** 3 * out),
-		y: cy.x + (0.5 / down) * (ky * squeeze * BLOCK.slice + ky ** 3 * out),
+		x: cx.x + (0.5 / across) * (kx * squeeze * BOKEH_BLOCK.slice + kx ** 3 * out),
+		y: cy.x + (0.5 / down) * (ky * squeeze * BOKEH_BLOCK.slice + ky ** 3 * out),
 		localX: kx,
 		localY: ky,
 	};
@@ -434,7 +446,7 @@ export function blockSample(x, y, across, down, squeeze) {
  * @returns {number} The share of the lights' brightness kept, 0–1.
  */
 export function blockExposure(config, aspect = 0.8) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	if (o.modeIndex !== 1) return 1;
 	const cover = bokehLights(config).reduce((n, l) => n + Math.PI * (o.size * l.r) ** 2, 0) / Math.max(0.1, aspect);
 	return Math.min(1, 1.15 / (0.45 + cover));
@@ -461,7 +473,7 @@ export function bokehColors(config) {
  * @returns {string} The CSS background.
  */
 export function bokehStill(config, aspect = 0.8) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	const cols = bokehColors(config);
 	const ground = toHex(parseColor(o.background));
 	const lights = bokehLights(config).map((l) => {
@@ -483,8 +495,8 @@ export function bokehStill(config, aspect = 0.8) {
 	 * @returns {string} The repeating gradient.
 	 */
 	const joints = (angle, cell) => {
-		// BLOCK's sizes are in half-blocks: half of each is its share of a cell
-		const [j, b, bEnd, jEnd, end] = [BLOCK.joint / 2, (BLOCK.joint + BLOCK.border) / 2, 1 - (BLOCK.joint + BLOCK.border) / 2, 1 - BLOCK.joint / 2, 1].map((share) => `${(cell * share).toFixed(2)}%`);
+		// BOKEH_BLOCK's sizes are in half-blocks: half of each is its share of a cell
+		const [j, b, bEnd, jEnd, end] = [BOKEH_BLOCK.joint / 2, (BOKEH_BLOCK.joint + BOKEH_BLOCK.border) / 2, 1 - (BOKEH_BLOCK.joint + BOKEH_BLOCK.border) / 2, 1 - BOKEH_BLOCK.joint / 2, 1].map((share) => `${(cell * share).toFixed(2)}%`);
 		return `repeating-linear-gradient(${angle}deg, rgba(0,0,0,0.6) 0, rgba(0,0,0,0.6) ${j}, rgba(0,0,0,0.14) ${j}, transparent ${b}, transparent ${bEnd}, rgba(0,0,0,0.14) ${jEnd}, rgba(0,0,0,0.6) ${jEnd}, rgba(0,0,0,0.6) ${end})`;
 	};
 	return [joints(90, w), joints(180, 100 / blockRows(Math.max(1, o.flutes), aspect)), ...lights, ground].join(', ');
@@ -499,7 +511,7 @@ export function bokehStill(config, aspect = 0.8) {
  * @returns {() => void} Stops it.
  */
 export function flutedBokeh(el, config) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	const lights = bokehLights(config);
 	const rgb = (/** @type {string[]} */ cs) => lights.map((l) => parseColor(cs[l.color % cs.length]));
 	let colours = rgb(bokehColors(config));
@@ -537,14 +549,7 @@ export function flutedBokeh(el, config) {
 		uniforms({ gl, uniform }, now) {
 			const t = ((now - start) / 1000) * Math.max(0, o.speed);
 			gl.uniform1f(uniform('uTime'), t);
-			// where each light is this frame (it wanders on a slow loop), and how fast its glow falls off
-			lights.forEach((l, i) => {
-				const ph = 2 * Math.PI * t * o.rate + l.phase;
-				const r = o.size * l.r;
-				at[i * 4] = l.x + (o.drift * Math.sin(ph * 0.9)) / aspect;
-				at[i * 4 + 1] = l.y + o.drift * Math.cos(ph * 0.71);
-				at[i * 4 + 2] = 1.4 / (r * r);
-			});
+			lights.forEach((l, i) => at.set(bokehLightAt(o, l, t, aspect), i * 4));
 			gl.uniform4fv(uniform('uLightAt[0]'), at);
 			colours.forEach((c, i) => flat.set(c, i * 3));
 			gl.uniform3fv(uniform('uLightCol[0]'), flat);

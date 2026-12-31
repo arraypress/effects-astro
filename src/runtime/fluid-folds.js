@@ -164,7 +164,7 @@ void main() {
  * @param {FluidFoldsConfig} config The settings.
  * @returns {typeof FOLD_DEFAULTS & { styleIndex: number, speed: number }} The settings.
  */
-function settings(config) {
+export function foldSettings(config) {
 	const o = { ...FOLD_DEFAULTS, speed: 1, ...config };
 	return { ...o, styleIndex: Math.max(0, FOLD_STYLES.indexOf(o.style)) };
 }
@@ -190,7 +190,7 @@ const smooth = (/** @type {number} */ e0, /** @type {number} */ e1, /** @type {n
  * @returns {number} 0–1.
  */
 export function foldHeight(config, x, y, time = 0) {
-	const o = settings(config);
+	const o = foldSettings(config);
 	const ph = time * o.rate;
 	const qx = x * o.scale + o.seed;
 	const qy = y * o.scale + o.seed * 0.7;
@@ -216,7 +216,7 @@ export function foldHeight(config, x, y, time = 0) {
  * @returns {number} 0–1.
  */
 export function foldHue(config, x, y, time = 0) {
-	const o = settings(config);
+	const o = foldSettings(config);
 	const v = gnoise(x * o.hue * 1.7 + o.seed * 1.3 + time * o.rate * 0.6, y * o.hue * 1.7 + o.seed) * 1.4 + x * 0.18;
 	return v - Math.floor(v);
 }
@@ -241,7 +241,7 @@ export function foldColors(config) {
  * @returns {string} The CSS background.
  */
 export function foldsStill(config) {
-	const o = settings(config);
+	const o = foldSettings(config);
 	const [deep, mid, hot] = foldColors(config).map((c) => toHex(parseColor(c)));
 	const ground = toHex(parseColor(o.background));
 	const dim = (/** @type {string} */ c) => toHex(mixOklab(parseColor(ground), parseColor(c), 0.55));
@@ -271,7 +271,7 @@ export function foldsStill(config) {
  * @returns {() => void} Stops it.
  */
 export function fluidFolds(el, config) {
-	const o = settings(config);
+	const o = foldSettings(config);
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let ramp = foldColors(config).map(lab);
 	const ground = lab(o.background);

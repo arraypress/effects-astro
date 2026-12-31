@@ -64,10 +64,10 @@ import { seededRandom } from './random.js';
  * @property {'dusk' | 'teal' | 'night' | 'golden' | 'ink'} [look='dusk'] The light and the water: dusk blue-grey, deep
  *   teal, night under the moon, golden hour, black ink.
  * @property {Partial<WaterLook>} [colors] Overrides for the look's colours and light.
- * @property {number} [waves=1] The sea state: 0.5 a calm ripple, 1 a breeze, 1.6 choppy.
+ * @property {number} [waves=1.15] The sea state: 0.5 a calm ripple, 1 a breeze, 1.6 choppy.
  * @property {number} [wind=180] Where the waves run, degrees: 180 towards the camera (crests across the frame), 90 across.
- * @property {number} [pitch=26] How far the camera looks down, degrees (18–40).
- * @property {number} [sun=-22] Where the sun is, degrees left (−) or right (+) of straight ahead.
+ * @property {number} [pitch=21] How far the camera looks down, degrees (18–40).
+ * @property {number} [sun=-20] Where the sun is, degrees left (−) or right (+) of straight ahead.
  * @property {number} [focus=0.5] Where the sharp band is, 0 the top of the frame to 1 the bottom.
  * @property {number} [aperture=1] How shallow the focus is: 0 all sharp, 1 the reference's, 2 very soft.
  * @property {number} [sparkle=1] How many tiny glints flash on the crests in focus.
@@ -79,7 +79,7 @@ import { seededRandom } from './random.js';
  * @property {number} [foam=1] How much foam the breaking crests leave: 0 none, 1 patches of lace on the tallest crests
  *   that trail behind and dissolve, 2 a rough day.
  * @property {number} [speed=1] Plays the clock faster or slower; 0 for one still frame.
- * @property {number} [grain=0.03] Fine grain; 0 for none.
+ * @property {number} [grain=0.022] Fine grain; 0 for none.
  * @property {number} [seed=0] Picks the waves.
  * @property {{ x?: number, y?: number, radius?: number, depth?: number } | null} [quiet=null] An area dimmed behind copy.
  */
@@ -111,16 +111,18 @@ export const WATER_DEFAULTS = {
 	seed: 0,
 };
 
-/** The most waves the shader sums, and how many of the longest also lift the surface. */
+/** The most waves the shader sums. */
 export const MAX_WAVES = 24;
+/** How many of the longest waves also lift the surface. */
 export const GEOMETRY_WAVES = 6;
-/** The camera: height above the water (metres) and the vertical field of view (degrees). */
-const EYE = 0.62;
-const FOV = 26; // a moderate lens on a patch of water, the horizon just out of frame
+/** The camera's height above the water, metres. */
+export const WATER_EYE = 0.62;
+/** The camera's vertical field of view, degrees: a moderate lens on a patch of water, the horizon just out of frame. */
+export const WATER_FOV = 26;
 /** Gravity, for the dispersion relation. */
 const G = 9.81;
 /** How far a ripple is dragged along the slope of the waves under it, metres a unit of slope. */
-const DRAG = 0.045;
+export const WATER_DRAG = 0.045;
 
 /**
  * The settings filled with the defaults, and the look with its overrides.
@@ -140,7 +142,8 @@ export function waterSettings(config = {}) {
  *
  * @param {WaterSurfaceConfig} config The settings.
  * @param {number} [count=MAX_WAVES] How many.
- * @returns {{ dir: [number, number], k: number, amp: number, omega: number, phase: number }[]} The waves.
+ * @returns {{ dir: [number, number], k: number, amp: number, peaked: number, omega: number, phase: number }[]} The waves
+ *   (`peaked` is the crest's shape: 0 a rounded mound, 1 a ripple's peak).
  */
 export function waterWaves(config = {}, count = MAX_WAVES) {
 	const o = waterSettings(config);
@@ -209,7 +212,7 @@ export function waterHeight(config, x, z, t) {
 		pz = 0;
 	waterWaves(config).forEach((w, i) => {
 		// a ripple sits where the waves under it have pushed it: a little way along their slope
-		const at = i < GEOMETRY_WAVES ? [x, z] : [x + DRAG * px, z + DRAG * pz];
+		const at = i < GEOMETRY_WAVES ? [x, z] : [x + WATER_DRAG * px, z + WATER_DRAG * pz];
 		const ph = w.k * (w.dir[0] * at[0] + w.dir[1] * at[1]) - w.omega * t + w.phase;
 		h += w.amp * (profile(ph, w.peaked) - 0.4658);
 		const slope = w.amp * w.k * profileSlope(ph, w.peaked);
@@ -480,7 +483,7 @@ void main() {
 		float f = exp(-0.5 * kr * kr);
 		// a ripple sits where the waves under it have pushed it (a little way along their slope), which bends its crest
 		// and bunches ripples on the faces: without it they are ruled lines
-		vec3 hs = wave(w, uWaveT[i], i < ${GEOMETRY_WAVES} ? xz : xz + ${DRAG.toFixed(4)} * pull);
+		vec3 hs = wave(w, uWaveT[i], i < ${GEOMETRY_WAVES} ? xz : xz + ${WATER_DRAG.toFixed(4)} * pull);
 		pull += hs.yz * f;
 		if (i < ${GEOMETRY_WAVES}) swellSlope += hs.yz * f;
 		slope += hs.yz * f * ride;
@@ -626,12 +629,12 @@ export function ringOf(o) {
  * @returns {number} Metres.
  */
 export function focusDistance(o) {
-	const tanH = Math.tan(((FOV / 2) * Math.PI) / 180);
+	const tanH = Math.tan(((WATER_FOV / 2) * Math.PI) / 180);
 	const y = (0.5 - Math.min(1, Math.max(0, o.focus))) * 2 * tanH;
 	const len = Math.hypot(y, 1);
 	const pitch = (o.pitch * Math.PI) / 180;
 	const dy = (y * Math.cos(pitch) - Math.sin(pitch)) / len;
-	return EYE / Math.max(-dy, 0.02);
+	return WATER_EYE / Math.max(-dy, 0.02);
 }
 
 /**
@@ -729,6 +732,35 @@ export function waterStillSvg(config = {}, id = 'water') {
 	);
 }
 
+/**
+ * The budget the water is drawn with here: the full one, or a phone's.
+ *
+ * @returns {{ waves: number, discs: number, march: number, ratio: number }} How many waves, layers of glints out of
+ *   focus and steps down to the surface, and the most pixels per CSS pixel drawn.
+ */
+export function waterQuality() {
+	return isMobileGpu() ? { waves: 16, discs: 3, march: 6, ratio: 1 } : { waves: MAX_WAVES, discs: 6, march: 9, ratio: 1.5 };
+}
+
+/**
+ * Where the clock starts in the loop, so two cards on the same settings differ.
+ *
+ * @param {ReturnType<typeof waterSettings>} o The settings.
+ * @returns {number} Seconds.
+ */
+export function waterOffset(o) {
+	return (o.seed * 7.31) % o.loop;
+}
+
+/**
+ * A colour as light: the shader works in linear light and puts the screen's curve back at the end.
+ *
+ * @param {string} color A CSS hex colour.
+ * @returns {number[]} Its light, 0–1 a channel.
+ */
+export function waterLight(color) {
+	return parseColor(color).map((v) => Math.pow(v, 2.2));
+}
 
 /**
  * Starts the water on an element (its first canvas is drawn into).
@@ -739,21 +771,17 @@ export function waterStillSvg(config = {}, id = 'water') {
  */
 export function waterSurface(el, config = {}) {
 	const o = waterSettings(config);
-	const mobile = isMobileGpu();
-	const count = mobile ? 16 : MAX_WAVES;
+	const quality = waterQuality();
 	const waves = waterWaves(config, MAX_WAVES);
 	const phases = new Float32Array(MAX_WAVES * 2);
 	const start = frameNow();
-	// where the clock starts in the loop, so two cards on the same settings differ
-	const offset = (o.seed * 7.31) % o.loop;
-	// the colours as light (the shader works in linear light and puts the screen's curve back at the end)
-	const rgb = (/** @type {string} */ c) => parseColor(c).map((v) => Math.pow(v, 2.2));
+	const offset = waterOffset(o);
 	const glint = glintGrid(o);
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG(count, mobile ? 3 : 6, mobile ? 6 : 9),
+		fragment: FRAG(quality.waves, quality.discs, quality.march),
 		alpha: false,
-		scale: Math.min(1, (mobile ? 1 : 1.5) / pixelRatio()),
+		scale: Math.min(1, quality.ratio / pixelRatio()),
 		still: o.speed <= 0,
 		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
 		setup({ gl, uniform: u }) {
@@ -763,22 +791,22 @@ export function waterSurface(el, config = {}) {
 				phases[i * 2 + 1] = w.peaked;
 			});
 			gl.uniform4fv(u('uWave[0]'), a);
-			gl.uniform1f(u('uCount'), count);
+			gl.uniform1f(u('uCount'), quality.waves);
 			gl.uniform1f(u('uLoop'), o.loop);
 			gl.uniform2f(u('uPitch'), Math.cos((o.pitch * Math.PI) / 180), Math.sin((o.pitch * Math.PI) / 180));
-			gl.uniform1f(u('uTanH'), Math.tan(((FOV / 2) * Math.PI) / 180));
-			gl.uniform1f(u('uEye'), EYE);
+			gl.uniform1f(u('uTanH'), Math.tan(((WATER_FOV / 2) * Math.PI) / 180));
+			gl.uniform1f(u('uEye'), WATER_EYE);
 			gl.uniform1f(u('uFocusD'), focusDistance(o));
 			gl.uniform1f(u('uAperture'), Math.max(0, o.aperture));
 			gl.uniform1f(u('uSparkle'), Math.max(0, o.sparkle));
 			gl.uniform1f(u('uGrain'), o.grain);
 			gl.uniform3fv(u('uSunDir'), sunDirection(o));
 			const l = o.lookColors;
-			gl.uniform3fv(u('uDeep'), rgb(l.deep));
-			gl.uniform3fv(u('uScatter'), rgb(l.scatter));
-			gl.uniform3fv(u('uHorizonC'), rgb(l.horizon));
-			gl.uniform3fv(u('uZenithC'), rgb(l.zenith));
-			gl.uniform3fv(u('uSunC'), rgb(l.sun));
+			gl.uniform3fv(u('uDeep'), waterLight(l.deep));
+			gl.uniform3fv(u('uScatter'), waterLight(l.scatter));
+			gl.uniform3fv(u('uHorizonC'), waterLight(l.horizon));
+			gl.uniform3fv(u('uZenithC'), waterLight(l.zenith));
+			gl.uniform3fv(u('uSunC'), waterLight(l.sun));
 			gl.uniform1f(u('uPower'), l.power);
 			gl.uniform1f(u('uExposure'), l.exposure * 1.3);
 			gl.uniform1f(u('uRough'), glint.rough);

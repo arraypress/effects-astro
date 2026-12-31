@@ -177,7 +177,7 @@ void main() {
  * @param {SunWallConfig} config The settings.
  * @returns {typeof SUN_DEFAULTS & { modeIndex: number, speed: number }} The settings.
  */
-function settings(config) {
+export function sunSettings(config) {
 	const o = { ...SUN_DEFAULTS, speed: 1, ...config };
 	return { ...o, modeIndex: Math.max(0, SUN_MODES.indexOf(o.mode)) };
 }
@@ -215,7 +215,7 @@ export function spectrumRgb(x) {
  * @returns {number} 0 in shade, 1 in a bar's full light.
  */
 export function blindsAt(config, x, y, aspect, time = 0) {
-	const o = settings(config);
+	const o = sunSettings(config);
 	const ph = 2 * Math.PI * time * o.rate;
 	const cx = o.patch[0] * aspect + o.drift * Math.sin(ph + o.seed);
 	const cy = o.patch[1] + o.drift * 0.6 * Math.cos(ph * 0.8 + o.seed);
@@ -249,7 +249,7 @@ export function blindsAt(config, x, y, aspect, time = 0) {
  * @returns {string} The CSS background.
  */
 export function sunWallStill(config) {
-	const o = settings(config);
+	const o = sunSettings(config);
 	const shade = toHex(mixOklab(parseColor('#000000'), parseColor(o.wall), 0.55));
 	const lit = toHex(mixOklab(parseColor(o.wall), parseColor(o.sun), 0.55));
 	const wall = `radial-gradient(ellipse at 50% 45%, ${toHex(mixOklab(parseColor(shade), parseColor(o.wall), 0.55))} 0%, ${shade} 100%)`;
@@ -272,7 +272,7 @@ export function sunWallStill(config) {
  * @returns {() => void} Stops it.
  */
 export function sunWall(el, config) {
-	const o = settings(config);
+	const o = sunSettings(config);
 	const start = frameNow();
 	const { stop } = createStage(el, {
 		fragment: FRAG,

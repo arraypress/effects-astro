@@ -42,6 +42,9 @@ export declare const FOLD_STYLES: readonly ['liquid', 'dunes'];
 /** The settings' defaults, shared by the shader and the JS twin. */
 export declare const FOLD_DEFAULTS: Required<Omit<FluidFoldsConfig, 'colors' | 'palette' | 'speed' | 'quiet'>>;
 
+/** The settings, filled with the defaults, with the style's number. */
+export declare function foldSettings(config: FluidFoldsConfig): typeof FOLD_DEFAULTS & { styleIndex: number; speed: number };
+
 /** The folds' height at a point (heights from the top left), 0–1: a crest near 1, the hollow behind it near 0. */
 export declare function foldHeight(config: FluidFoldsConfig, x: number, y: number, time?: number): number;
 

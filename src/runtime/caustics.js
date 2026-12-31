@@ -53,11 +53,11 @@ import { pickColors } from './palettes.js';
 /** The default water and light: aqua, deep teal, sun. */
 const COLORS = ['#2cc3d0', '#0b7ea8', '#f2fff9'];
 /** Cells of the first layer across the height, at `scale` 1. */
-const DENSITY = 3.4;
+export const CAUSTIC_DENSITY = 3.4;
 /** Tiles across the height, at `scale` 1. */
-const TILES = 7;
+export const CAUSTIC_TILES = 7;
 /** Where the water's clock starts, seconds: the still frame shows this moment. */
-const START = 24;
+export const CAUSTIC_START = 24;
 
 const FRAG = `
 precision highp float;
@@ -193,18 +193,24 @@ export function causticTones(config) {
 }
 
 /**
- * Starts the caustics on an element: an opaque canvas inside it, filling it.
- *
- * @param {HTMLElement} el The element (its first canvas is drawn into).
- * @param {CausticsConfig} config The settings.
- * @returns {() => void} Stops it.
+ * @typedef {object} CausticStir
+ * @property {number} tx Where the disturbance is heading, across: centred, in heights.
+ * @property {number} ty The same, upward.
+ * @property {number} x Where it is, across: centred, in heights.
+ * @property {number} y The same, upward.
+ * @property {number} on How present it is, 0–1.
+ * @property {number} stir How stirred the water is, 0–1.
  */
-export function caustics(el, config) {
-	let tones = causticTones(config);
-	const speed = config.speed ?? 1;
-	const interactive = config.interactive !== false;
-	let time = START;
-	/** The pointer's disturbance: where it is heading, where it is (centred, height units), how present (0–1) and how stirred (0–1). */
+
+/**
+ * The pointer's disturbance of the water.
+ *
+ * @param {HTMLElement} el The element.
+ * @returns {{ ptr: CausticStir, follow: (aspect: number, dt: number) => void }} Where it is now, and what moves it on
+ *   each frame.
+ */
+export function causticPointer(el) {
+	/** @type {CausticStir} */
 	const ptr = { tx: 0, ty: 0, x: 0, y: 0, on: 0, stir: 0 };
 
 	/**
@@ -232,6 +238,22 @@ export function caustics(el, config) {
 		const goal = dt > 0 ? Math.min(1, moved / dt / 1.5) : 0;
 		ptr.stir += (goal - ptr.stir) * (1 - Math.exp(-dt * (goal > ptr.stir ? 8 : 1.5)));
 	};
+	return { ptr, follow };
+}
+
+/**
+ * Starts the caustics on an element: an opaque canvas inside it, filling it.
+ *
+ * @param {HTMLElement} el The element (its first canvas is drawn into).
+ * @param {CausticsConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function caustics(el, config) {
+	let tones = causticTones(config);
+	const speed = config.speed ?? 1;
+	const interactive = config.interactive !== false;
+	let time = CAUSTIC_START;
+	const { ptr, follow } = causticPointer(el);
 
 	/**
 	 * Sets the colour uniforms from the current tones.
@@ -253,8 +275,8 @@ export function caustics(el, config) {
 		setup(stage) {
 			const { gl, uniform } = stage;
 			const scale = Math.max(0.1, config.scale ?? 1);
-			gl.uniform1f(uniform('uDensity'), DENSITY / scale);
-			gl.uniform1f(uniform('uTiles'), config.tiles ? TILES / scale : 0);
+			gl.uniform1f(uniform('uDensity'), CAUSTIC_DENSITY / scale);
+			gl.uniform1f(uniform('uTiles'), config.tiles ? CAUSTIC_TILES / scale : 0);
 			gl.uniform1f(uniform('uIntensity'), config.intensity ?? 1);
 			paint(stage);
 		},

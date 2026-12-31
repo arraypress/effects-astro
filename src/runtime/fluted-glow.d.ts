@@ -63,6 +63,9 @@ export declare const GLOW_DEFAULTS: {
 	seed: number;
 };
 
+/** The settings, filled with the defaults, with the shape's number. */
+export declare function glowSettings(config: FlutedGlowConfig): typeof GLOW_DEFAULTS & { shapeIndex: number; speed: number };
+
 /** How bright the light behind the glass is at a point (heights from the top left; `aspect` width over height), before the flutes and the quiet area. */
 export declare function glowAt(config: FlutedGlowConfig, x: number, y: number, aspect: number, time?: number): number;
 

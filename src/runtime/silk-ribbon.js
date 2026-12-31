@@ -141,7 +141,10 @@ void main() {
 /** The default satin: hot pink, coral, peach. */
 const COLORS = ['#e2357a', '#f0906a', '#f5d0a4'];
 
-/** Where each `side` puts the ribbon, for `uSide`. */
+/** Where the ribbon's clock starts, seconds: the first (and the still) frame shows a twist. */
+export const RIBBON_START = 8;
+
+/** Where each `side` puts the ribbon, as the shader counts it. */
 const SIDES = { right: 1, left: -1, center: 0 };
 
 /**
@@ -156,6 +159,54 @@ const byLightness = (colors) =>
 		.sort((a, b) => toOklab(parseColor(a))[0] - toOklab(parseColor(b))[0]);
 
 /**
+ * The satin's three colours as the shader takes them, darkest first.
+ *
+ * @param {SilkRibbonConfig} config The settings (`colors`, `palette`).
+ * @returns {Float32Array} Nine channels, in Oklab.
+ */
+export function ribbonPalette(config) {
+	return paletteUniform(byLightness(pickColors(config, COLORS)));
+}
+
+/**
+ * The settings, filled with the defaults, with the side's number.
+ *
+ * @param {SilkRibbonConfig} config The settings.
+ * @returns {{ background: string, side: number, twist: number, folds: number, glow: number, speed: number }} The
+ *   settings; `side` is 1 for the right, -1 for the left and 0 for the middle.
+ */
+export function ribbonSettings(config) {
+	return {
+		background: config.background ?? '#f6f4f1',
+		side: SIDES[config.side ?? 'right'] ?? 1,
+		twist: config.twist ?? 1,
+		folds: config.folds ?? 1,
+		glow: config.glow ?? 1,
+		speed: config.speed ?? 1,
+	};
+}
+
+/**
+ * How the folds lean towards the pointer, easing back when it leaves.
+ *
+ * @param {HTMLElement} el The element.
+ * @param {number} side The side's number (`ribbonSettings`).
+ * @returns {(still: boolean) => [number, number]} Eases it on a frame, and gives how far the folds lean and where along
+ *   the ribbon (a still never leans).
+ */
+export function ribbonLean(el, side) {
+	const lean = { x: 0, at: 0 };
+	return (still) => {
+		const p = !still && canHover() ? pointerIn(el) : null;
+		const goal = p?.inside ? { x: p.x - 0.5, at: p.y - 0.5 } : { x: 0, at: lean.at };
+		lean.x += (goal.x - lean.x) * 0.03;
+		lean.at += (goal.at - lean.at) * 0.03;
+		// The shader mirrors a left-hand ribbon, so the lean is mirrored with it.
+		return [side < 0 ? -lean.x : lean.x, lean.at];
+	};
+}
+
+/**
  * Starts a silk ribbon on an element: an opaque canvas inside it, filling it.
  *
  * @param {HTMLElement} el The element (its first canvas is drawn into).
@@ -163,41 +214,33 @@ const byLightness = (colors) =>
  * @returns {() => void} Stops it.
  */
 export function silkRibbon(el, config) {
-	let pal = paletteUniform(byLightness(pickColors(config, COLORS)));
+	const o = ribbonSettings(config);
+	let pal = ribbonPalette(config);
 	const start = frameNow();
-	const speed = config.speed ?? 1;
-	const side = SIDES[config.side ?? 'right'] ?? 1;
-	const lean = { x: 0, at: 0 };
+	const leaning = ribbonLean(el, o.side);
 
 	const { stage, stop } = createStage(el, {
 		fragment: FRAG,
 		alpha: false,
 		setup({ gl, uniform }) {
-			gl.uniform3fv(uniform('uGround'), parseColor(config.background ?? '#f6f4f1'));
-			gl.uniform1f(uniform('uSide'), side);
-			gl.uniform1f(uniform('uTwist'), config.twist ?? 1);
-			gl.uniform1f(uniform('uFolds'), config.folds ?? 1);
-			gl.uniform1f(uniform('uGlow'), config.glow ?? 1);
+			gl.uniform3fv(uniform('uGround'), parseColor(o.background));
+			gl.uniform1f(uniform('uSide'), o.side);
+			gl.uniform1f(uniform('uTwist'), o.twist);
+			gl.uniform1f(uniform('uFolds'), o.folds);
+			gl.uniform1f(uniform('uGlow'), o.glow);
 		},
 		uniforms({ gl, uniform, still }, now) {
-			const t = ((now - start) / 1000) * speed;
-			const p = !still && canHover() ? pointerIn(el) : null;
-			// The folds lean towards the pointer, easing back when it leaves.
-			const goal = p?.inside ? { x: p.x - 0.5, at: p.y - 0.5 } : { x: 0, at: lean.at };
-			lean.x += (goal.x - lean.x) * 0.03;
-			lean.at += (goal.at - lean.at) * 0.03;
-			// Eight seconds in, where the first (and the still) frame shows a twist.
-			gl.uniform1f(uniform('uTime'), t + 8);
-			// The shader mirrors a left-hand ribbon, so the lean is mirrored with it.
-			gl.uniform1f(uniform('uLean'), side < 0 ? -lean.x : lean.x);
-			gl.uniform1f(uniform('uLeanAt'), lean.at);
+			const [lean, at] = leaning(still);
+			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * o.speed + RIBBON_START);
+			gl.uniform1f(uniform('uLean'), lean);
+			gl.uniform1f(uniform('uLeanAt'), at);
 			gl.uniform3fv(uniform('uPal'), pal);
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		pal = paletteUniform(byLightness(next.colors));
+		pal = ribbonPalette({ colors: next.colors });
 		if (stage.still) stage.redraw();
 	});
 	return () => {

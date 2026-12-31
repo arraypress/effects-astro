@@ -51,20 +51,93 @@ import { wavePhases, waveSet } from './ocean/waves.js';
  *   share of the height) and depth (0–1). The middle with `{}`.
  */
 
-/** The full budget, and a phone's: waves, those that shape the surface, march and false-position steps, and the most pixels per CSS pixel drawn. */
+/** The full budget: waves, those that shape the surface, march and false-position steps, and the most pixels per CSS pixel drawn. */
 const DESKTOP = { waves: 28, geometry: 8, steps: 14, refine: 6, ratio: 1.5 };
+/** A phone's budget, the same settings. */
 const MOBILE = { waves: 18, geometry: 6, steps: 10, refine: 3, ratio: 1.05 };
-/** How far the camera moves with the pointer at the frame's edge: metres sideways and up. */
+/** How far the camera moves sideways with the pointer at the frame's edge, m. */
 const SWAY = 6;
+/** How far it moves up, m. */
 const RISE = 0.7;
 /** How quickly the camera follows the pointer, per second. */
 const EASE = 1.4;
 /** Where the sea's clock starts, seconds: the waves already built up (the still frame too). */
-const START = 40;
+export const OCEAN_START = 40;
 /** How fast the clouds drift with the wind, sky units a second. */
 const DRIFT = 0.004;
 /** How much high cloud there is with `clouds`, 0–1. */
 const COVER = 0.8;
+
+/**
+ * The budget the sea is drawn with here: the full one, or a phone's.
+ *
+ * @returns {import('./ocean/shader.js').OceanQuality & { ratio: number }} The budget, with the most pixels per CSS pixel.
+ */
+export function oceanQuality() {
+	return isMobileGpu() ? MOBILE : DESKTOP;
+}
+
+/**
+ * @typedef {object} OceanSea
+ * @property {import('./ocean/waves.js').WaveSet} waves The waves.
+ * @property {number} foam How many whitecaps break, 0–1.
+ * @property {number} clouds How much high cloud there is, 0–1.
+ * @property {number} horizon Where the horizon sits, 0–1 up the frame.
+ * @property {number} height How high the camera is above the water, metres: clear of the waves.
+ */
+
+/**
+ * The sea and where it is seen from, worked out from the settings.
+ *
+ * @param {OceanConfig} config The settings.
+ * @param {import('./ocean/shader.js').OceanQuality} quality The budget (`oceanQuality`).
+ * @returns {OceanSea} The sea.
+ */
+export function oceanSea(config, quality) {
+	const sea = Math.min(2, Math.max(0, config.waves ?? 1));
+	const waves = waveSet(sea, config.wind ?? 30, quality.waves, quality.geometry);
+	return {
+		waves,
+		foam: Math.min(1, Math.max(0, (sea - 0.8) / 1.2)),
+		clouds: config.clouds === false ? 0 : COVER,
+		horizon: Math.min(0.95, Math.max(0.05, config.horizon ?? 0.3)),
+		height: Math.max(config.height ?? 4, waves.crest * 2 + 0.6),
+	};
+}
+
+/**
+ * How far the clouds have drifted with the wind.
+ *
+ * @param {OceanSea} sea The sea.
+ * @param {number} time The sea's clock, seconds.
+ * @returns {[number, number]} The drift (x, z), in sky units.
+ */
+export function cloudDrift({ waves }, time) {
+	return [waves.wind[0] * time * DRIFT, waves.wind[1] * time * DRIFT];
+}
+
+/**
+ * The camera, moved by the pointer.
+ *
+ * @param {HTMLElement} el The element.
+ * @param {OceanSea} sea The sea it looks at.
+ * @returns {{ follow: (dt: number) => void, view: (aspect: number) => import('./ocean/view.js').OceanView }}
+ *   `follow` eases it towards where the pointer is taking it (seconds since the last frame), and back to the middle when
+ *   the pointer leaves; `view` is where it is now, for the frame's width over its height.
+ */
+export function oceanCamera(el, { height, horizon }) {
+	/** Where the pointer has moved the camera, -1–1 each way. */
+	const pan = { x: 0, y: 0 };
+	return {
+		follow(dt) {
+			const p = pointerIn(el);
+			const k = 1 - Math.exp(-dt * EASE);
+			pan.x += ((p.inside ? p.x * 2 - 1 : 0) - pan.x) * k;
+			pan.y += ((p.inside ? p.y * 2 - 1 : 0) - pan.y) * k;
+		},
+		view: (aspect) => oceanView({ height, horizon, aspect, x: pan.x * SWAY, lift: pan.y * RISE }),
+	};
+}
 
 /**
  * Starts the ocean on an element (its first canvas is drawn into).
@@ -74,18 +147,15 @@ const COVER = 0.8;
  * @returns {() => void} Stops it.
  */
 export function ocean(el, config) {
-	const quality = isMobileGpu() ? MOBILE : DESKTOP;
-	const sea = Math.min(2, Math.max(0, config.waves ?? 1));
-	const waves = waveSet(sea, config.wind ?? 30, quality.waves, quality.geometry);
-	const horizon = Math.min(0.95, Math.max(0.05, config.horizon ?? 0.3));
-	const height = Math.max(config.height ?? 4, waves.crest * 2 + 0.6);
+	const quality = oceanQuality();
+	const sea = oceanSea(config, quality);
+	const { waves, horizon, height } = sea;
+	const camera = oceanCamera(el, sea);
 	const speed = config.speed ?? 1;
 	const interactive = config.interactive !== false;
 	let look = oceanLook(config);
 	let aspect = 1;
-	let time = START;
-	/** Where the pointer has moved the camera, -1–1 each way. */
-	const pan = { x: 0, y: 0 };
+	let time = OCEAN_START;
 
 	/**
 	 * Sets the uniforms that only change with the colours or the frame's shape.
@@ -112,18 +182,6 @@ export function ocean(el, config) {
 		gl.uniform3fv(u('uSun'), sunDirection(oceanView({ height, horizon, aspect }), horizon, look, config.sun));
 	};
 
-	/**
-	 * Eases the camera towards where the pointer is taking it, and back to the middle when it leaves.
-	 *
-	 * @param {number} dt Seconds since the last frame.
-	 */
-	const follow = (dt) => {
-		const p = pointerIn(el);
-		const k = 1 - Math.exp(-dt * EASE);
-		pan.x += ((p.inside ? p.x * 2 - 1 : 0) - pan.x) * k;
-		pan.y += ((p.inside ? p.y * 2 - 1 : 0) - pan.y) * k;
-	};
-
 	const { stage, stop } = createStage(el, {
 		fragment: oceanShader(quality),
 		alpha: false,
@@ -133,8 +191,8 @@ export function ocean(el, config) {
 			gl.uniform4fv(u('uShape'), waves.shape);
 			gl.uniform1f(u('uCrest'), waves.crest);
 			gl.uniform1f(u('uSlope'), waves.slope);
-			gl.uniform1f(u('uClouds'), config.clouds === false ? 0 : COVER);
-			gl.uniform1f(u('uFoam'), Math.min(1, Math.max(0, (sea - 0.8) / 1.2)));
+			gl.uniform1f(u('uClouds'), sea.clouds);
+			gl.uniform1f(u('uFoam'), sea.foam);
 			gl.uniform2fv(u('uWind'), waves.wind);
 		},
 		resize(stage) {
@@ -145,9 +203,9 @@ export function ocean(el, config) {
 		uniforms({ gl, uniform: u, still }, _now, dt) {
 			if (!still) {
 				time += dt * speed;
-				if (interactive && canHover()) follow(dt);
+				if (interactive && canHover()) camera.follow(dt);
 			}
-			const view = oceanView({ height, horizon, aspect, x: pan.x * SWAY, lift: pan.y * RISE });
+			const view = camera.view(aspect);
 			gl.uniform3fv(u('uEye'), view.eye);
 			gl.uniform3fv(u('uRight'), view.right);
 			gl.uniform3fv(u('uUp'), view.up);
@@ -155,7 +213,7 @@ export function ocean(el, config) {
 			gl.uniform2f(u('uLens'), view.focal, view.shift);
 			gl.uniform2fv(u('uMotion'), wavePhases(waves, time));
 			gl.uniform1f(u('uTime'), time);
-			gl.uniform2f(u('uDrift'), waves.wind[0] * time * DRIFT, waves.wind[1] * time * DRIFT);
+			gl.uniform2f(u('uDrift'), ...cloudDrift(sea, time));
 		},
 	});
 	if (!stage) return stop;

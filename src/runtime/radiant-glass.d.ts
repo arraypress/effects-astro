@@ -25,5 +25,35 @@ export interface RadiantGlassConfig {
 	speed?: number;
 }
 
+/** Where the lights' clock starts, seconds: they sit well there, and a still frame stays there. */
+export const RADIANT_START: number;
+
+/** The settings as the shader takes them, filled with the defaults: four tiles (x, y, size), their count, and `flip` (-1 with the cluster on the right). */
+export function radiantSettings(config: RadiantGlassConfig): {
+	ground: string;
+	tiles: number[][];
+	count: number;
+	flip: number;
+	angle: number;
+	round: number;
+	frost: number;
+	glow: number;
+	rim: number;
+	size: number;
+	speed: number;
+};
+
+/** The effect's colours, the hot one last. */
+export function radiantColors(config: RadiantGlassConfig): string[];
+
+/** The lights (four, repeated to fill) and the hot colour in Oklab, from the colours, the hot one last. */
+export function radiantLights(list: string[]): { lights: number[][]; hot: number[] };
+
+/** Where the cluster sits in a frame: its middle (centred, in heights) and its size. */
+export function radiantPlace(o: { size: number; flip: number }, aspect: number): { center: [number, number]; unit: number };
+
+/** How far the lights have shifted with the pointer: call it once a frame (x right, y up). */
+export function radiantPointer(el: HTMLElement): (still: boolean) => [number, number];
+
 /** Starts radiant glass in `el`'s canvas. Returns a function that stops it. */
 export function radiantGlass(el: HTMLElement, config: RadiantGlassConfig): () => void;

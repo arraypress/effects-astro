@@ -51,6 +51,24 @@ export declare const MAX_LIGHTS: 8;
 /** The settings' defaults, shared by the shader and the JS twin. */
 export declare const BOKEH_DEFAULTS: Required<Omit<FlutedBokehConfig, 'colors' | 'palette' | 'speed' | 'quiet'>>;
 
+/** The glass block, in half-blocks: its lens (`slice`, `reach`, `flat`) and its edge (`joint`, `round`, `border`). */
+export declare const BOKEH_BLOCK: { slice: number; reach: number; flat: number; joint: number; round: number; border: number };
+/** The blocks' tone curve: how much brighter than white a light's heart is, and the curve that brings it back. */
+export declare const BOKEH_TONE: { core: number; gain: number; toe: number };
+/** The settings, filled with the defaults, with the glass's number and the count of lights. */
+export declare function bokehSettings(config: FlutedBokehConfig): typeof BOKEH_DEFAULTS & { modeIndex: number; speed: number; count: number };
+
+/** One light: where it sits (shares of the width and height), its size (a share of `size`), its colour (an index into the colours) and its phase. */
+export interface BokehLight {
+	x: number;
+	y: number;
+	r: number;
+	color: number;
+	phase: number;
+}
+/** Where a light is at a moment (seconds, already at its speed) and how fast its glow falls off: its centre (shares of the width and height), and 1.4 over its radius squared. */
+export declare function bokehLightAt(o: ReturnType<typeof bokehSettings>, light: BokehLight, time: number, aspect: number): [number, number, number];
+
 /** The lights: where each sits (shares of the width and height), its size (a share of `size`), its colour's index and its phase. */
 export declare function bokehLights(config: FlutedBokehConfig): { x: number; y: number; r: number; color: number; phase: number }[];
 

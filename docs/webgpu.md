@@ -49,7 +49,7 @@ if (!stage) return stop;                             // no WebGPU: the canvas is
 - **`setup` runs again on a new device** when one is lost. Whatever belongs to the device is made there, and given to `keep`, which destroys it at the end. Load a photo outside the device's life (`photo ??= loadImage(src)`), so it isn't fetched twice. Return a clean-up if there is something else to undo, or `false` when the effect can't run.
 - **The still shows until the first frame**, and comes back if anything fails. The canvas is not touched until there is a frame to draw, so an opaque one doesn't cover the still.
 - **`set` keeps values.** Set what never changes in `setup`, what depends on the size in `resize`, and only what moves in `frame`. A wrong name or the wrong number of values throws; something never set warns when it is first drawn.
-- **`dt` is 0 when a frame is drawn again** (after a resize, a colour, or before the canvas is read). Such a frame must not move anything on.
+- **`dt` is 0 when a frame is drawn again** (after a resize, a colour, or before the canvas is read). Such a frame must not move anything on. Ease after the pointer only when `dt > 0`, and once on the first frame.
 - **`setup` may wait** for a font or a picture: return the clean-up as usual, from an `async` one.
 - **An effect that sizes its own canvas** (`resize`) uses `dotCanvas` from `dot-canvas.js` where it draws in square dots. The
   stage skips a resize that leaves its ratio and the canvas's size alone, so such an effect has to clear `stage.ratio`, as
@@ -99,7 +99,7 @@ Checked on Chrome 161 and WebKit 27.2.
 | `const` arrays, `for` | The same; `for (var i = 0; i < 3; i++)` | |
 | `precision highp float;` | Gone | Everything is 32 bits |
 | `#define`, `#if` | Gone | A `const`, or the JavaScript that writes the source |
-| Names such as `ref`, `target`, `smooth`, `final`, `macro`, `active` | Reserved | The compiler says so. A local called `u` would hide the uniforms |
+| Names such as `ref`, `target`, `smooth`, `final`, `macro`, `active`, `loop`, `patch` | Reserved | The compiler says so. A local called `u` would hide the uniforms |
 | `v.xy = …` | Works here, but only lately (`swizzle_assignment`) | An older browser refuses the shader: set the components, or the whole vector |
 
 **Settings (uniforms).** A `vec3f` starts on a multiple of 16 bytes and takes 12, so an `f32` after it falls in the gap; items of an array are 16 bytes apart. The packer does this from the types, so order doesn't matter. `array<f32, n>` and `array<vec2f, n>` are refused: newer browsers take them and older ones don't, so pack them in `vec4f`s (`u.omega[i / 4][i % 4]`). The effects' `uniform float x[n]` and `vec2 x[n]` need this: moire-lines, water-surface, ocean, topography, halo-ring. A `vec3f` array is given as a list of lists.
@@ -110,6 +110,9 @@ Checked on Chrome 161 and WebKit 27.2.
 - **Colours.** The canvas is `bgra8unorm`, or whatever `gpu.format` says, and never an `-srgb` one: shaders give out the sRGB numbers CSS uses, as before. An `-srgb` target would brighten everything.
 - **Alpha.** Premultiplied, as before: return `vec4f(colour * a, a)`. `blend: 'over'` expects it too.
 - **Pictures** come in as the browser decoded them, unflipped and not premultiplied. There is no `generateMipmap`: `gpuImage` makes the smaller sizes by halving.
+- **Grain.** A hash of a pixel's place magnifies the last rounding of it, so a place that isn't in whole pixels gives each browser
+  its own specks. Hash whole pixels: `floor(pos.xy)`, and whole steps from one frame to the next.
+- **A `smoothstep` that runs backwards** (its first edge the higher) isn't defined: write `1.0 - smoothstep(lo, hi, x)`.
 - **Mipmaps by derivative** compare each pixel with its neighbour in a block of 2 × 2. WebGL counts those blocks from the bottom and WebGPU from the top, so with an odd number of rows they pair up differently, and where a coordinate jumps, the hairline along the jump can fall on its other side. It is no error in the port.
 - **No points with a size.** `gl.POINTS` draws one pixel. A particle is a quad: four vertices (`triangle-strip`), or six, and an instance each, its size worked out in `vs` and `gl_PointCoord` passed on as a corner.
 - **Nothing is shared but the device**, so the state one effect leaves behind can't reach another, `shareContexts` has no part in it, and there is no limit of sixteen.
@@ -126,6 +129,18 @@ Checked on Chrome 161 and WebKit 27.2.
 7. **Try it as it lives**: stopped before it has started; stopped and started on one element; its device lost (`(await getGpu()).device.destroy()`); `navigator.gpu` missing; reduced motion; a colour changed live; a snapshot and a recording.
 
 Headless Chromium uses the real GPU with `--use-angle=metal --enable-gpu --ignore-gpu-blocklist --enable-unsafe-webgpu` (on a Mac). Playwright's WebKit has WebGPU as well: try both, their compilers refuse different things.
+
+## At the switch-over
+
+When every effect has moved, each `<name>.gpu.js` becomes `<name>.js` and the WebGL goes. Then:
+
+- What was exported only for the two versions to share goes private again (`COLORS`, `BACKGROUND`, `COOL` and the like), and the
+  headers stop saying "drawn with WebGPU: the same settings, the same picture".
+- `glyphs`: `createGlyphs` and `GLSL_GLYPHS` go. `water-surface`: `wavePhases` no longer leaves every other
+  slot empty. `fluted-bokeh`: its `f()` number helper goes. `tests/shader-background.test.js`: its GLSL checks go.
+- The grain of the `grain-gradient` preset steps in whole pixels, so every browser draws the same specks; the same for `silk` and
+  `mesh-gradient`.
+- The stage gets an option for an effect that sizes its own canvas, in place of `dotCanvas().fit` clearing its ratio.
 
 ## Not built yet
 

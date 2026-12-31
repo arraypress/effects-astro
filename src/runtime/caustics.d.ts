@@ -36,5 +36,31 @@ export interface CausticTones {
 /** The tones from `colors` (or `palette`) in any order: darkest the deep water, lightest the light, the median the floor; `background` defaults to the deep, darkened. Throws a TypeError for a colour that is not hex. */
 export function causticTones(config: CausticsConfig): CausticTones;
 
+/** Cells of the first layer across the height, at `scale` 1. */
+export const CAUSTIC_DENSITY: number;
+/** Tiles across the height, at `scale` 1. */
+export const CAUSTIC_TILES: number;
+/** Where the water's clock starts, seconds: the still frame shows this moment. */
+export const CAUSTIC_START: number;
+
+/** The pointer's disturbance of the water (centred, in heights, y up). */
+export interface CausticStir {
+	/** Where it is heading, across. */
+	tx: number;
+	/** Where it is heading, upward. */
+	ty: number;
+	/** Where it is, across. */
+	x: number;
+	/** Where it is, upward. */
+	y: number;
+	/** How present it is, 0–1. */
+	on: number;
+	/** How stirred the water is, 0–1. */
+	stir: number;
+}
+
+/** The pointer's disturbance of the water: where it is now, and what moves it on each frame (the canvas's width over height, seconds). */
+export function causticPointer(el: HTMLElement): { ptr: CausticStir; follow: (aspect: number, dt: number) => void };
+
 /** Starts the caustics in `el`'s canvas. Returns a function that stops it. */
 export function caustics(el: HTMLElement, config: CausticsConfig): () => void;

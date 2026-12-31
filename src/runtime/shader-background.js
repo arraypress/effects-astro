@@ -187,16 +187,38 @@ export function shaderBackgroundFallback(palette) {
  * them (so a section can set its own), under the colours given.
  *
  * @param {HTMLElement} el The shader background's element.
- * @param {string[] | undefined} colors Colours given.
+ * @param {{ colors?: string[], palette?: string }} config The settings (`colors`, `palette`).
  * @returns {[Rgb, Rgb, Rgb, Rgb]} The four colours.
  */
-function livePalette(el, colors) {
+export function livePalette(el, config) {
+	const colors = pickColors(config, [], (p) => [...p.colors, p.glint]);
 	const styles = getComputedStyle(el);
 	return shaderBackgroundPalette({
 		accent: styles.getPropertyValue('--color-accent'),
 		background: styles.getPropertyValue('--color-bg'),
 		colors,
 	});
+}
+
+/**
+ * How a shader background leans towards the pointer: smoothed, back to the middle when it leaves.
+ *
+ * @param {HTMLElement} el The shader background's element.
+ * @param {boolean} interactive Whether it leans at all.
+ * @returns {(still: boolean) => { mouse: [number, number], pointer: number }} Eases it on a frame, and gives where the
+ *   smoothed pointer is (0–1 from the bottom left) and how present it is (0–1); a still stays in the middle.
+ */
+export function backgroundPointer(el, interactive) {
+	const mouse = { x: 0.5, y: 0.5, on: 0 };
+	return (still) => {
+		if (!still && interactive && canHover()) {
+			const p = pointerIn(el);
+			mouse.x += ((p.inside ? p.x : 0.5) - mouse.x) * EASE;
+			mouse.y += ((p.inside ? p.y : 0.5) - mouse.y) * EASE;
+			mouse.on += ((p.inside ? 1 : 0) - mouse.on) * EASE;
+		}
+		return { mouse: [mouse.x, mouse.y], pointer: mouse.on };
+	};
 }
 
 /**
@@ -214,9 +236,9 @@ export function shaderBackground(el, config) {
 	}
 	const { speed, intensity, frame } = shaderBackgroundSettings(config);
 	const reduced = prefersReducedMotion();
-	let palette = livePalette(el, pickColors(config, [], (p) => [...p.colors, p.glint]));
+	let palette = livePalette(el, config);
 	const start = frameNow();
-	const mouse = { x: 0.5, y: 0.5, on: 0 };
+	const leaning = backgroundPointer(el, config.interactive === true);
 
 	/**
 	 * The shader's clock at a moment.
@@ -226,21 +248,15 @@ export function shaderBackground(el, config) {
 	 */
 	const clock = (now) => ((now - start) / 1000) * speed;
 
-
 	const { stage, stop } = createStage(el, {
 		fragment,
 		still: config.static === true,
 		uniforms({ gl, uniform, still }, now) {
-			if (!still && config.interactive && canHover()) {
-				const p = pointerIn(el);
-				mouse.x += ((p.inside ? p.x : 0.5) - mouse.x) * EASE;
-				mouse.y += ((p.inside ? p.y : 0.5) - mouse.y) * EASE;
-				mouse.on += ((p.inside ? 1 : 0) - mouse.on) * EASE;
-			}
+			const { mouse, pointer } = leaning(still);
 			gl.uniform1f(uniform('uTime'), reduced ? 0 : still ? frame : clock(now));
 			gl.uniform1f(uniform('uClock'), reduced || still ? 0 : (now - start) / 1000);
-			gl.uniform2f(uniform('uMouse'), still ? 0.5 : mouse.x, still ? 0.5 : mouse.y);
-			gl.uniform1f(uniform('uPointer'), still ? 0 : mouse.on);
+			gl.uniform2f(uniform('uMouse'), ...mouse);
+			gl.uniform1f(uniform('uPointer'), pointer);
 			gl.uniform1f(uniform('uIntensity'), intensity);
 			palette.forEach((c, i) => gl.uniform3fv(uniform(`uColor${i + 1}`), c));
 		},
@@ -250,9 +266,8 @@ export function shaderBackground(el, config) {
 		return stop;
 	}
 
-
 	const unwatch = watchColors(el, (next) => {
-		palette = livePalette(el, next.colors);
+		palette = livePalette(el, { colors: next.colors });
 		if (stage.still) stage.redraw();
 	});
 	return () => {

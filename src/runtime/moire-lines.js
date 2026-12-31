@@ -77,7 +77,7 @@ export const MOIRE_DEFAULTS = {
 const COBALT = ['#5b7bff', '#a9b8ff', '#ffffff'];
 
 /** The most fans the shader draws. */
-const MAX_FANS = 3;
+export const MAX_FANS = 3;
 
 const FRAG = `
 precision highp float;
@@ -145,7 +145,7 @@ void main() {
  * @param {MoireLinesConfig} config The settings.
  * @returns {typeof MOIRE_DEFAULTS & { speed: number }} The settings.
  */
-function settings(config) {
+export function moireSettings(config) {
 	const o = { ...MOIRE_DEFAULTS, speed: 1, ...config };
 	const fans = (o.fans?.length ? o.fans : FANS).slice(0, MAX_FANS);
 	return { ...o, fans: fans.length < 2 ? [...fans, FANS[1]] : fans };
@@ -159,7 +159,7 @@ function settings(config) {
  * @returns {{ x: number, y: number, reach: number }[]} One a fan.
  */
 export function fansIn(config, aspect) {
-	return settings(config).fans.map((f) => {
+	return moireSettings(config).fans.map((f) => {
 		const x = (f.at[0] - 0.5) * aspect;
 		const y = f.at[1] - 0.5;
 		return { x, y, reach: Math.hypot(x, y) };
@@ -177,7 +177,7 @@ export function fansIn(config, aspect) {
  * @returns {number[]} One a fan, in radians (0 to the right, down positive).
  */
 export function turnsAt(config, aspect, time = 0) {
-	const o = settings(config);
+	const o = moireSettings(config);
 	const swing = (o.drift * Math.PI) / 180;
 	const at = fansIn(o, aspect);
 	const phase = 2 * Math.PI * (time / Math.max(1, o.loop) + o.seed * 0.137);
@@ -198,7 +198,7 @@ export function turnsAt(config, aspect, time = 0) {
  * @returns {number} 0–1.
  */
 export function fanAt(config, index, x, y, view) {
-	const o = settings(config);
+	const o = moireSettings(config);
 	const f = o.fans[index];
 	if (!f) return 0;
 	const turn = turnsAt(o, view.aspect, view.time ?? 0)[index];
@@ -246,7 +246,7 @@ export function moireColors(config) {
  * @returns {string} The CSS background.
  */
 export function moireStill(config, aspect = 0.8) {
-	const o = settings(config);
+	const o = moireSettings(config);
 	const inks = moireColors(config).map((c) => toHex(parseColor(c)));
 	const step = o.spread / Math.max(1, o.lines);
 	const turns = turnsAt(o, aspect, 0);
@@ -267,7 +267,7 @@ export function moireStill(config, aspect = 0.8) {
  * @returns {() => void} Stops it.
  */
 export function moireLines(el, config) {
-	const o = settings(config);
+	const o = moireSettings(config);
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let inks = moireColors(config).map(lab);
 	const ground = lab(o.background);

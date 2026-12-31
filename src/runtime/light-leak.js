@@ -69,11 +69,12 @@ export const LEAK_DEFAULTS = {
 /** The sketch's maroon ramp around #A40F27, darkest first. */
 export const LEAK_COLORS = ['#0a0306', '#780c1c', '#a40f27', '#d65464'];
 
-/** The breath: its depth (a share of the brightness) and its rate (radians a second). */
-const BREATH = 0.03;
-const BREATH_RATE = 0.03;
+/** How deep the breath is: a share of the brightness. */
+export const LEAK_BREATH = 0.03;
+/** How quickly it breathes, radians a second. */
+export const LEAK_BREATH_RATE = 0.03;
 /** The share of the pixel ratio it draws at: the field has no hard edges. */
-const RESOLUTION = 0.5;
+export const LEAK_RESOLUTION = 0.5;
 
 /**
  * GLSL (ES 1.00): `leakHash`, `leakNoise` and `leakFbm(p, octaves)`, the
@@ -150,7 +151,7 @@ void main() {
 	n2 = mix(uTone, n2, open);
 	n3 = mix(uTone, n3, open);
 	vec3 col = fromOklab(mix(mix(uC0, uC1, n1), mix(uC2, uC3, n2), n3));
-	col *= 1.0 - ${BREATH.toFixed(3)} * (0.5 - 0.5 * sin(uTime * ${BREATH_RATE.toFixed(3)}));
+	col *= 1.0 - ${LEAK_BREATH.toFixed(3)} * (0.5 - 0.5 * sin(uTime * ${LEAK_BREATH_RATE.toFixed(3)}));
 	col += (leakHash(gl_FragCoord.xy) - 0.5) / 255.0;
 	gl_FragColor = vec4(col, 1.0);
 }
@@ -377,7 +378,7 @@ export function lightLeak(el, config) {
 	const { stage, stop } = createStage(el, {
 		fragment: FRAG,
 		alpha: false,
-		scale: RESOLUTION,
+		scale: LEAK_RESOLUTION,
 		still: speed <= 0,
 		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
 		setup({ gl, uniform }) {

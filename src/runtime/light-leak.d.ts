@@ -35,6 +35,12 @@ export declare const LEAK_DEFAULTS: {
 	drift: number;
 };
 
+/** The breath: its depth (a share of the brightness) and its rate (radians a second). */
+export declare const LEAK_BREATH: number;
+export declare const LEAK_BREATH_RATE: number;
+/** The share of the pixel ratio it draws at. */
+export declare const LEAK_RESOLUTION: number;
+
 /** The sketch's maroon ramp around #A40F27, darkest first. */
 export declare const LEAK_COLORS: string[];
 

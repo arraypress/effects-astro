@@ -59,6 +59,11 @@ export declare const MOIRE_DEFAULTS: {
 	seed: number;
 };
 
+/** The most fans the shader draws. */
+export declare const MAX_FANS: number;
+/** The settings, filled with the defaults, with two or three fans. */
+export declare function moireSettings(config: MoireLinesConfig): typeof MOIRE_DEFAULTS & { speed: number };
+
 /** Each fan's point and how far it is from the canvas's middle, in heights from the middle (x right, y down). */
 export declare function fansIn(config: MoireLinesConfig, aspect: number): { x: number; y: number; reach: number }[];
 

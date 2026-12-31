@@ -69,7 +69,7 @@ export const MAX_GHOSTS = 6;
 
 /** Each ghost: where it lies on the line from the source through the centre (0 the source, 1 the centre, 2 the mirror),
  * its radius (a share of the height), how bright, and which tint (0 the main, 1 the streak's, 2 green). */
-const GHOSTS = [
+export const FLARE_GHOSTS = [
 	[1.35, 0.05, 0.22, 0],
 	[1.75, 0.11, 0.1, 1],
 	[0.55, 0.022, 0.3, 2],
@@ -164,7 +164,7 @@ void main() {
  * @param {LensFlareConfig} config The settings.
  * @returns {typeof FLARE_DEFAULTS & { haze: string, speed: number }} The settings.
  */
-function settings(config) {
+export function flareSettings(config) {
 	const o = { ...FLARE_DEFAULTS, speed: 1, ...config };
 	const haze = o.haze ?? toHex(mixOklab(parseColor(o.background), parseColor(o.streak), 0.55));
 	return { ...o, haze };
@@ -179,7 +179,7 @@ function settings(config) {
  * @returns {[number, number]} The source.
  */
 export function flareSource(config, aspect, time = 0) {
-	const o = settings(config);
+	const o = flareSettings(config);
 	const ph = 2 * Math.PI * time * o.rate;
 	return [o.source[0] * aspect + o.drift * Math.sin(ph + o.seed), o.source[1] + o.drift * 0.55 * Math.sin(ph * 0.71 + o.seed * 1.7)];
 }
@@ -193,11 +193,11 @@ export function flareSource(config, aspect, time = 0) {
  * @returns {{ x: number, y: number, radius: number }[]} Each ghost's centre (heights) and radius.
  */
 export function flareGhosts(config, aspect, time = 0) {
-	const o = settings(config);
+	const o = flareSettings(config);
 	const [sx, sy] = flareSource(config, aspect, time);
 	const ax = 0.5 * aspect - sx,
 		ay = 0.5 - sy;
-	return GHOSTS.slice(0, Math.max(0, Math.min(MAX_GHOSTS, o.ghosts))).map(([t, radius]) => ({ x: sx + ax * t, y: sy + ay * t, radius }));
+	return FLARE_GHOSTS.slice(0, Math.max(0, Math.min(MAX_GHOSTS, o.ghosts))).map(([t, radius]) => ({ x: sx + ax * t, y: sy + ay * t, radius }));
 }
 
 /**
@@ -211,7 +211,7 @@ export function flareGhosts(config, aspect, time = 0) {
  * @returns {number} 0–1.
  */
 export function streakAt(config, x, y, aspect, time = 0) {
-	const o = settings(config);
+	const o = flareSettings(config);
 	const [sx, sy] = flareSource(config, aspect, time);
 	const along = Math.abs(x - sx) / (o.length * aspect);
 	const t = Math.min(1, Math.max(0, (1 - along) / 0.85));
@@ -228,7 +228,7 @@ export function streakAt(config, x, y, aspect, time = 0) {
  * @returns {string} The CSS background.
  */
 export function flareStill(config) {
-	const o = settings(config);
+	const o = flareSettings(config);
 	const [x, y] = o.source.map((v) => Math.round(v * 100));
 	const streak = toHex(parseColor(o.streak));
 	const band = `linear-gradient(180deg, transparent ${y - 1.2}%, ${streak}66 ${y - 0.4}%, #ffffffcc ${y}%, ${streak}66 ${y + 0.4}%, transparent ${y + 1.2}%)`;
@@ -244,11 +244,11 @@ export function flareStill(config) {
  * @returns {() => void} Stops it.
  */
 export function lensFlare(el, config) {
-	const o = settings(config);
+	const o = flareSettings(config);
 	const rgb = (/** @type {string} */ c) => parseColor(c);
 	const start = frameNow();
 	const ghostTints = [rgb(o.ghost), rgb(o.streak), [0.35, 0.95, 0.6]];
-	const ghosts = new Float32Array(GHOSTS.flat());
+	const ghosts = new Float32Array(FLARE_GHOSTS.flat());
 
 	const { stage, stop } = createStage(el, {
 		fragment: FRAG,

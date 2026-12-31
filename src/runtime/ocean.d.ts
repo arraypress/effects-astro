@@ -1,4 +1,7 @@
 import type { PaletteName } from './palettes.js';
+import type { OceanQuality } from './ocean/shader.js';
+import type { OceanView } from './ocean/view.js';
+import type { WaveSet } from './ocean/waves.js';
 
 export interface OceanConfig {
 	/** The time of day: the sun, the sky's colours and the water's (`night` has a moon and stars). Default `sunset`. */
@@ -26,6 +29,35 @@ export interface OceanConfig {
 	/** An area dimmed behind copy: centre (0–1 from the top left), radius (a share of the height), depth (0–1). Default none; `{}` for the middle. */
 	quiet?: { x?: number; y?: number; radius?: number; depth?: number } | null;
 }
+
+/** Where the sea's clock starts, seconds: the waves already built up (the still frame too). */
+export const OCEAN_START: number;
+
+/** The budget the sea is drawn with here (the full one, or a phone's), with the most pixels per CSS pixel. */
+export function oceanQuality(): OceanQuality & { ratio: number };
+
+/** The sea and where it is seen from. */
+export interface OceanSea {
+	/** The waves. */
+	waves: WaveSet;
+	/** How many whitecaps break, 0–1. */
+	foam: number;
+	/** How much high cloud there is, 0–1. */
+	clouds: number;
+	/** Where the horizon sits, 0–1 up the frame. */
+	horizon: number;
+	/** How high the camera is above the water, metres: clear of the waves. */
+	height: number;
+}
+
+/** The sea and where it is seen from, worked out from the settings. */
+export function oceanSea(config: OceanConfig, quality: OceanQuality): OceanSea;
+
+/** How far the clouds have drifted with the wind at a time (seconds): x and z, in sky units. */
+export function cloudDrift(sea: OceanSea, time: number): [number, number];
+
+/** The camera: `follow` eases it towards where the pointer is taking it (seconds since the last frame), `view` is where it is now (the frame's width over its height). */
+export function oceanCamera(el: HTMLElement, sea: OceanSea): { follow(dt: number): void; view(aspect: number): OceanView };
 
 /** Starts the ocean in `el`'s canvas. Returns a function that stops it. */
 export function ocean(el: HTMLElement, config: OceanConfig): () => void;

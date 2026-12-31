@@ -29,7 +29,7 @@ import { frameNow } from './loop.js';
 
 /**
  * @typedef {object} FlutedGlassConfig
- * @property {string[]} [colors] The blooms' colours: the one that follows the pointer first (default indigo, violet, pink).
+ * @property {string[]} [colors] The blooms' colours: the one that follows the pointer first (default blue, cyan, amber).
  * @property {string} [palette] A shared palette by name (PALETTES; any case), when there are no `colors`.
  * @property {string} [background='#f4f4f5'] The ground behind the glass.
  * @property {number} [angle=-35] The flutes' slant, in degrees from vertical.
@@ -104,6 +104,56 @@ void main() {
 const COLORS = ['#2563eb', '#06b6d4', '#f59e0b'];
 
 /**
+ * The settings as the shader takes them, filled with the defaults.
+ *
+ * @param {FlutedGlassConfig} config The settings.
+ * @returns {{ ground: string, ribDir: [number, number], frequency: number, strength: number, refraction: number, dispersion: number, softness: number, highlight: number }}
+ *   The settings; `ribDir` is the direction across the flutes (the flutes themselves run at `angle` from vertical).
+ */
+export function flutedSettings(config) {
+	const angle = ((config.angle ?? -35) * Math.PI) / 180;
+	return {
+		ground: config.background ?? '#f4f4f5',
+		ribDir: [Math.cos(angle), Math.sin(angle)],
+		frequency: config.frequency ?? 9,
+		strength: config.bloom ?? 1,
+		refraction: config.refraction ?? 1.5,
+		dispersion: config.dispersion ?? 0.6,
+		softness: config.softness ?? 0.5,
+		highlight: config.highlight ?? 0.35,
+	};
+}
+
+/**
+ * The three blooms' colours, the one that follows the pointer first (fewer repeat).
+ *
+ * @param {FlutedGlassConfig} config The settings (`colors`, `palette`).
+ * @returns {number[][]} Three colours, 0–1.
+ */
+export function flutedBlooms(config) {
+	const colors = pickColors(config, COLORS);
+	return [0, 1, 2].map((i) => parseColor(colors[i % colors.length]));
+}
+
+/**
+ * Where the main bloom is: easing towards the pointer, or round a slow loop of its own.
+ *
+ * @param {HTMLElement} el The element.
+ * @returns {(t: number, still: boolean) => [number, number]} Eases it on a frame, at a time (seconds), and gives where
+ *   it is: 0–1 from the bottom left.
+ */
+export function flutedPointer(el) {
+	const ptr = { x: 0.62, y: 0.55 };
+	return (t, still) => {
+		const p = !still && canHover() ? pointerIn(el) : null;
+		const goal = p?.inside ? p : { x: 0.62 + Math.sin(t * 0.2) * 0.1, y: 0.55 + Math.cos(t * 0.17) * 0.1 };
+		ptr.x += (goal.x - ptr.x) * 0.04;
+		ptr.y += (goal.y - ptr.y) * 0.04;
+		return [ptr.x, ptr.y];
+	};
+}
+
+/**
  * Starts fluted glass on an element: an opaque canvas inside it, filling it.
  *
  * @param {HTMLElement} el The element (its first canvas is drawn into).
@@ -111,44 +161,39 @@ const COLORS = ['#2563eb', '#06b6d4', '#f59e0b'];
  * @returns {() => void} Stops it.
  */
 export function flutedGlass(el, config) {
-	let colors = pickColors(config, COLORS);
+	const o = flutedSettings(config);
+	let blooms = flutedBlooms(config);
 	const start = frameNow();
-	const ptr = { x: 0.62, y: 0.55 };
+	const following = flutedPointer(el);
 
 	const { stage, stop } = createStage(el, {
 		fragment: FRAG,
 		alpha: false,
 		setup({ gl, uniform }) {
-			const angle = ((config.angle ?? -35) * Math.PI) / 180;
-			// The direction across the flutes: the flutes themselves run at `angle` from vertical.
-			gl.uniform2f(uniform('uRibDir'), Math.cos(angle), Math.sin(angle));
-			gl.uniform3fv(uniform('uGround'), parseColor(config.background ?? '#f4f4f5'));
-			gl.uniform1f(uniform('uStrength'), config.bloom ?? 1);
-			gl.uniform1f(uniform('uRefraction'), config.refraction ?? 1.5);
-			gl.uniform1f(uniform('uDispersion'), config.dispersion ?? 0.6);
-			gl.uniform1f(uniform('uSoftness'), config.softness ?? 0.5);
-			gl.uniform1f(uniform('uHighlight'), config.highlight ?? 0.35);
+			gl.uniform2f(uniform('uRibDir'), ...o.ribDir);
+			gl.uniform3fv(uniform('uGround'), parseColor(o.ground));
+			gl.uniform1f(uniform('uStrength'), o.strength);
+			gl.uniform1f(uniform('uRefraction'), o.refraction);
+			gl.uniform1f(uniform('uDispersion'), o.dispersion);
+			gl.uniform1f(uniform('uSoftness'), o.softness);
+			gl.uniform1f(uniform('uHighlight'), o.highlight);
 		},
 		resize({ gl, uniform, canvas }) {
 			// Flutes across the longer side, measured in the square frame the shader works in.
 			const longer = Math.max(canvas.width, canvas.height) / canvas.height;
-			gl.uniform1f(uniform('uFrequency'), (config.frequency ?? 9) / longer);
+			gl.uniform1f(uniform('uFrequency'), o.frequency / longer);
 		},
 		uniforms({ gl, uniform, still }, now) {
 			const t = (now - start) / 1000;
-			const p = !still && canHover() ? pointerIn(el) : null;
-			const goal = p?.inside ? p : { x: 0.62 + Math.sin(t * 0.2) * 0.1, y: 0.55 + Math.cos(t * 0.17) * 0.1 };
-			ptr.x += (goal.x - ptr.x) * 0.04;
-			ptr.y += (goal.y - ptr.y) * 0.04;
 			gl.uniform1f(uniform('uTime'), t);
-			gl.uniform2f(uniform('uPtr'), ptr.x, ptr.y);
-			gl.uniform3fv(uniform('uBloom'), new Float32Array([0, 1, 2].flatMap((i) => parseColor(colors[i % colors.length]))));
+			gl.uniform2f(uniform('uPtr'), ...following(t, still));
+			gl.uniform3fv(uniform('uBloom'), new Float32Array(blooms.flat()));
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		colors = next.colors;
+		blooms = flutedBlooms({ colors: next.colors });
 		if (stage.still) stage.redraw();
 	});
 	return () => {

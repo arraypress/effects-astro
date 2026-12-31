@@ -38,6 +38,10 @@ export interface LensFlareConfig {
 
 export declare const FLARE_DEFAULTS: Required<Omit<LensFlareConfig, 'haze' | 'speed' | 'quiet'>>;
 export declare const MAX_GHOSTS: number;
+/** Each ghost: its place on the line from the source through the centre, its radius, how bright, and its tint (0 the main, 1 the streak's, 2 green). */
+export declare const FLARE_GHOSTS: number[][];
+/** The settings, filled with the defaults. */
+export declare function flareSettings(config: LensFlareConfig): typeof FLARE_DEFAULTS & { haze: string; speed: number };
 export declare function flareSource(config: LensFlareConfig, aspect: number, time?: number): [number, number];
 export declare function flareGhosts(config: LensFlareConfig, aspect: number, time?: number): { x: number; y: number; radius: number }[];
 export declare function streakAt(config: LensFlareConfig, x: number, y: number, aspect: number, time?: number): number;

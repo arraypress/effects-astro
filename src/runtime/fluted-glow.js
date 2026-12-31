@@ -162,7 +162,7 @@ void main() {
  * @param {FlutedGlowConfig} config The settings.
  * @returns {typeof GLOW_DEFAULTS & { shapeIndex: number, speed: number }} The settings.
  */
-function settings(config) {
+export function glowSettings(config) {
 	const o = { ...GLOW_DEFAULTS, speed: 1, ...config };
 	return { ...o, shapeIndex: Math.max(0, GLOW_SHAPES.indexOf(o.shape)) };
 }
@@ -179,7 +179,7 @@ function settings(config) {
  * @returns {number} 0 and up; about `glow` at its hottest.
  */
 export function glowAt(config, x, y, aspect, time = 0) {
-	const o = settings(config);
+	const o = glowSettings(config);
 	const ph = 2 * Math.PI * time * o.rate;
 	const grow = 1 + o.breathe * Math.sin(ph + o.seed);
 	const cx = o.centre[0] * aspect + o.drift * Math.sin(ph * 0.7 + o.seed * 1.3);
@@ -235,7 +235,7 @@ export function glowColors(config) {
  * @returns {string} The CSS background.
  */
 export function glowStill(config, aspect = 0.8) {
-	const o = settings(config);
+	const o = glowSettings(config);
 	// A circle's stops run along the ray to the farthest corner; the shader measures in heights.
 	const [cx, cy] = o.centre;
 	const ray = Math.hypot(Math.max(cx, 1 - cx) * aspect, Math.max(cy, 1 - cy));
@@ -264,7 +264,7 @@ export function glowStill(config, aspect = 0.8) {
  * @returns {() => void} Stops it.
  */
 export function flutedGlow(el, config) {
-	const o = settings(config);
+	const o = glowSettings(config);
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let ramp = glowColors(config).map(lab);
 	const ground = lab(o.background);
