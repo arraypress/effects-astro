@@ -70,17 +70,17 @@ test("claimCanvas draws in the element's own canvas when it can", () => {
 	assert.deepEqual(el.children, [own]);
 });
 
-test('claimCanvas swaps a canvas claimed for WebGL for a 2D one, and puts it back', () => {
-	const webgl = fakeCanvas('webgl2');
-	webgl.setAttribute('class', 'stage-canvas');
-	const el = fakeElement([webgl]);
+test('claimCanvas swaps a canvas claimed for WebGPU for a 2D one, and puts it back', () => {
+	const claimed = fakeCanvas('webgpu');
+	claimed.setAttribute('class', 'stage-canvas');
+	const el = fakeElement([claimed]);
 	const { canvas, ctx, release } = claimCanvas(el);
-	assert.notEqual(canvas, webgl);
+	assert.notEqual(canvas, claimed);
 	assert.deepEqual(ctx, { kind: '2d' });
 	assert.equal(canvas.getAttribute('class'), 'stage-canvas', 'its attributes come too');
 	assert.deepEqual(el.children, [canvas], 'in its place');
 	release();
-	assert.deepEqual(el.children, [webgl], 'the host canvas is back');
+	assert.deepEqual(el.children, [claimed], 'the host canvas is back');
 });
 
 test('claimCanvas adds a canvas to an element with none, and takes it out again', () => {

@@ -9,7 +9,7 @@ const TILT = (42 * Math.PI) / 180;
 test('sheetAt undoes the projection the shader uses', () => {
 	const aspect = 16 / 9;
 	for (const [x, z] of [[0, 0], [0.8, -0.6], [-1.4, 0.5], [2.1, 1.1]]) {
-		// GLSL_PROJECT with the sheet turned towards the camera: y down from the top, as projectPoint gives it.
+		// The shader's own projection, with the sheet turned towards the camera: y down from the top, as projectPoint gives it.
 		const p = projectPoint([x, 0, z], 0, -TILT, aspect);
 		const back = sheetAt(p.x, 1 - p.y, TILT, aspect);
 		assert.ok(back && Math.abs(back.x - x) < 1e-9 && Math.abs(back.z - z) < 1e-9, `${x}, ${z}`);

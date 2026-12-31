@@ -3,63 +3,75 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {} from "../shader-sizing.js";
-import { declarePI, simplexNoise } from "../shader-utils.js";
-const dotGridFragmentShader = `#version 300 es
-precision mediump float;
+/*
+ * A WGSL translation of Paper's dot grid shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform vec4 u_colorBack;
-uniform vec4 u_colorFill;
-uniform vec4 u_colorStroke;
-uniform float u_dotSize;
-uniform float u_gapX;
-uniform float u_gapY;
-uniform float u_strokeWidth;
-uniform float u_sizeRange;
-uniform float u_opacityRange;
-uniform float u_shape;
+import { declarePI, simplexNoise } from '../wgsl.js';
 
-in vec2 v_patternUV;
-
-out vec4 fragColor;
-
+/**
+ * Dot grid: rows of circles, diamonds, squares or triangles, each its own size and strength if wanted. It stands still.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const dotGrid = {
+	uniforms: {
+		/** Where a pixel is in the pattern (../sizing.js). */
+		patternUV: 'mat3x2f',
+		/** The ground, the dots, and the line round them. */
+		colorBack: 'vec4f',
+		colorFill: 'vec4f',
+		colorStroke: 'vec4f',
+		/** A dot's size from its middle, CSS pixels. */
+		dotSize: 'f32',
+		/** From one dot to the next, across and down, CSS pixels. */
+		gapX: 'f32',
+		gapY: 'f32',
+		/** The line's width, CSS pixels: it is drawn outside the dot. */
+		strokeWidth: 'f32',
+		/** How much the dots differ in size, 0–1, and in strength. */
+		sizeRange: 'f32',
+		opacityRange: 'f32',
+		/** The shape: 0 circle, 1 diamond, 2 square, 3 triangle. */
+		shape: 'f32',
+	},
+	shader: `
 ${declarePI}
 ${simplexNoise}
 
-float polygon(vec2 p, float N, float rot) {
-  float a = atan(p.x, p.y) + rot;
-  float r = TWO_PI / float(N);
+fn polygon(p: vec2f, N: f32, rot: f32) -> f32 {
+  let a = atan2(p.x, p.y) + rot;
+  let r = TWO_PI / N;
 
   return cos(floor(.5 + a / r) * r - a) * length(p);
 }
 
-void main() {
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  // the pattern's coordinates are in hundredths of a CSS pixel
+  let shape_uv = 100. * (u.patternUV * vec3f(pos.xy, 1.));
 
-  // x100 is a default multiplier between vertex and fragmant shaders
-  // we use it to avoid UV presision issues
-  vec2 shape_uv = 100. * v_patternUV;
+  let gap = max(abs(vec2f(u.gapX, u.gapY)), vec2f(1e-6));
+  let grid = fract(shape_uv / gap) + 1e-4;
+  let grid_idx = floor(shape_uv / gap);
+  let sizeRandomizer = .5 + .8 * snoise(2. * vec2f(grid_idx.x * 100., grid_idx.y));
+  let opacity_randomizer = .5 + .7 * snoise(2. * vec2f(grid_idx.y, grid_idx.x));
 
-  vec2 gap = max(abs(vec2(u_gapX, u_gapY)), vec2(1e-6));
-  vec2 grid = fract(shape_uv / gap) + 1e-4;
-  vec2 grid_idx = floor(shape_uv / gap);
-  float sizeRandomizer = .5 + .8 * snoise(2. * vec2(grid_idx.x * 100., grid_idx.y));
-  float opacity_randomizer = .5 + .7 * snoise(2. * vec2(grid_idx.y, grid_idx.x));
+  let center = vec2f(0.5) - 1e-3;
+  var p = (grid - center) * vec2f(u.gapX, u.gapY);
 
-  vec2 center = vec2(0.5) - 1e-3;
-  vec2 p = (grid - center) * vec2(u_gapX, u_gapY);
+  let baseSize = u.dotSize * (1. - sizeRandomizer * u.sizeRange);
+  var strokeWidth = u.strokeWidth * (1. - sizeRandomizer * u.sizeRange);
 
-  float baseSize = u_dotSize * (1. - sizeRandomizer * u_sizeRange);
-  float strokeWidth = u_strokeWidth * (1. - sizeRandomizer * u_sizeRange);
-
-  float dist;
-  if (u_shape < 0.5) {
+  var dist = 0.;
+  if (u.shape < 0.5) {
     // Circle
     dist = length(p);
-  } else if (u_shape < 1.5) {
+  } else if (u.shape < 1.5) {
     // Diamond
     strokeWidth *= 1.5;
     dist = polygon(1.5 * p, 4., .25 * PI);
-  } else if (u_shape < 2.5) {
+  } else if (u.shape < 2.5) {
     // Square
     dist = polygon(1.03 * p, 4., 1e-3);
   } else {
@@ -72,38 +84,29 @@ void main() {
     dist = polygon(p, 3., 1e-3);
   }
 
-  float edgeWidth = fwidth(dist);
-  float shapeOuter = 1. - smoothstep(baseSize - edgeWidth, baseSize + edgeWidth, dist - strokeWidth);
-  float shapeInner = 1. - smoothstep(baseSize - edgeWidth, baseSize + edgeWidth, dist);
-  float stroke = shapeOuter - shapeInner;
+  let edgeWidth = fwidth(dist);
+  let shapeOuter = 1. - smoothstep(baseSize - edgeWidth, baseSize + edgeWidth, dist - strokeWidth);
+  var shapeInner = 1. - smoothstep(baseSize - edgeWidth, baseSize + edgeWidth, dist);
+  var stroke = shapeOuter - shapeInner;
 
-  float dotOpacity = max(0., 1. - opacity_randomizer * u_opacityRange);
+  let dotOpacity = max(0., 1. - opacity_randomizer * u.opacityRange);
   stroke *= dotOpacity;
   shapeInner *= dotOpacity;
 
-  stroke *= u_colorStroke.a;
-  shapeInner *= u_colorFill.a;
+  stroke *= u.colorStroke.a;
+  shapeInner *= u.colorFill.a;
 
-  vec3 color = vec3(0.);
-  color += stroke * u_colorStroke.rgb;
-  color += shapeInner * u_colorFill.rgb;
-  color += (1. - shapeInner - stroke) * u_colorBack.rgb * u_colorBack.a;
+  var color = vec3f(0.);
+  color += stroke * u.colorStroke.rgb;
+  color += shapeInner * u.colorFill.rgb;
+  color += (1. - shapeInner - stroke) * u.colorBack.rgb * u.colorBack.a;
 
-  float opacity = 0.;
+  var opacity = 0.;
   opacity += stroke;
   opacity += shapeInner;
-  opacity += (1. - opacity) * u_colorBack.a;
+  opacity += (1. - opacity) * u.colorBack.a;
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-const DotGridShapes = {
-  circle: 0,
-  diamond: 1,
-  square: 2,
-  triangle: 3
-};
-export {
-  DotGridShapes,
-  dotGridFragmentShader
+`,
 };

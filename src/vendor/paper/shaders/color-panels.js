@@ -3,115 +3,134 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {} from "../shader-sizing.js";
-import { declarePI, colorBandingFix } from "../shader-utils.js";
-const colorPanelsMeta = {
-  maxColorCount: 7
-};
-const colorPanelsFragmentShader = `#version 300 es
-precision lowp float;
+/*
+ * A WGSL translation of Paper's color panels shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform float u_time;
-uniform mediump float u_scale;
+import { declarePI, premultiply, colorBandingFix } from '../wgsl.js';
 
-uniform vec4 u_colors[${colorPanelsMeta.maxColorCount}];
-uniform float u_colorsCount;
-uniform vec4 u_colorBack;
-uniform float u_density;
-uniform float u_angle1;
-uniform float u_angle2;
-uniform float u_length;
-uniform bool u_edges;
-uniform float u_blur;
-uniform float u_fadeIn;
-uniform float u_fadeOut;
-uniform float u_gradient;
+/** The most colours it takes. */
+const maxColorCount = 7;
 
-in vec2 v_objectUV;
+/** The most panes it draws either side of the axis. */
+const maxPanels = 20;
 
-out vec4 fragColor;
-
+/**
+ * Color panels: see-through panes of colour turning round one axis, like the pages of a book.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const colorPanels = {
+	uniforms: {
+		/** Where a pixel is in the object (../sizing.js), and how large that is drawn. */
+		objectUV: 'mat3x2f',
+		scale: 'f32',
+		/** Seconds. */
+		time: 'f32',
+		/** The panes' colours, and how many there are. */
+		colors: `array<vec4f, ${maxColorCount}>`,
+		colorsCount: 'f32',
+		/** The ground. */
+		colorBack: 'vec4f',
+		/** How close together the panes are. */
+		density: 'f32',
+		/** How far their two sides lean, -1 to 1. */
+		angle1: 'f32',
+		angle2: 'f32',
+		/** How long they are, along the axis. */
+		length: 'f32',
+		/** 1 for a bright line along their edges. */
+		edges: 'f32',
+		/** How soft their sides are: 0 sharp. */
+		blur: 'f32',
+		/** How far each is seen through near the axis, and at its far edge, 0–1. */
+		fadeIn: 'f32',
+		fadeOut: 'f32',
+		/** How far each runs into the next one's colour, 0–1. */
+		gradient: 'f32',
+	},
+	shader: `
 ${declarePI}
+${premultiply}
+${colorBandingFix}
 
-const float zLimit = .5;
+const zLimit = .5;
 
-vec2 getPanel(float angle, vec2 uv, float invLength, float aa) {
-  float sinA = sin(angle);
-  float cosA = cos(angle);
+// One pane turned to an angle: how much of it covers the point, and how far from the axis that is (1 there, 0 at its far edge).
+fn getPanel(angle: f32, uv: vec2f, invLength: f32, aa: f32) -> vec2f {
+  let sinA = sin(angle);
+  let cosA = cos(angle);
 
-  float denom = sinA - uv.y * cosA;
-  if (abs(denom) < .01) return vec2(0.);
+  let denom = sinA - uv.y * cosA;
+  if (abs(denom) < .01) { return vec2f(0.); }
 
-  float z = uv.y / denom;
+  let z = uv.y / denom;
 
-  if (z <= 0. || z > zLimit) return vec2(0.);
+  if (z <= 0. || z > zLimit) { return vec2f(0.); }
 
-  float zRatio = z / zLimit;
-  float panelMap = 1. - zRatio;
-  float x = uv.x * (cosA * z + 1.) * invLength;
+  let zRatio = z / zLimit;
+  var panelMap = 1. - zRatio;
+  let x = uv.x * (cosA * z + 1.) * invLength;
 
-  float zOffset = zRatio - .5;
-  float left = -.5 + zOffset * u_angle1;
-  float right = .5 - zOffset * u_angle2;
-  float blurX = aa + 2. * panelMap * u_blur;
+  let zOffset = zRatio - .5;
+  let left = -.5 + zOffset * u.angle1;
+  let right = .5 - zOffset * u.angle2;
+  let blurX = aa + 2. * panelMap * u.blur;
 
-  float leftEdge1 = left - blurX;
-  float leftEdge2 = left + .25 * blurX;
-  float rightEdge1 = right - .25 * blurX;
-  float rightEdge2 = right + blurX;
+  let leftEdge1 = left - blurX;
+  let leftEdge2 = left + .25 * blurX;
+  let rightEdge1 = right - .25 * blurX;
+  let rightEdge2 = right + blurX;
 
-  float panel = smoothstep(leftEdge1, leftEdge2, x) * (1.0 - smoothstep(rightEdge1, rightEdge2, x));
-  panel *= mix(0., panel, smoothstep(0., .01 / u_scale, panelMap));
+  var panel = smoothstep(leftEdge1, leftEdge2, x) * (1.0 - smoothstep(rightEdge1, rightEdge2, x));
+  panel *= mix(0., panel, smoothstep(0., .01 / u.scale, panelMap));
 
-  float midScreen = abs(sinA);
-  if (u_edges == true) {
+  let midScreen = abs(sinA);
+  if (u.edges > .5) {
     panelMap = mix(.99, panelMap, panel * clamp(panelMap / (.15 * (1. - pow(midScreen, .1))), 0.0, 1.0));
   } else if (midScreen < .07) {
     panel *= (midScreen * 15.);
   }
 
-  return vec2(panel, panelMap);
+  return vec2f(panel, panelMap);
 }
 
-vec4 blendColor(vec4 colorA, float panelMask, float panelMap) {
-  float fade = 1. - smoothstep(.97 - .97 * u_fadeIn, 1., panelMap);
+fn blendColor(colorA: vec4f, panelMask: f32, panelMap: f32) -> vec4f {
+  var fade = 1. - smoothstep(.97 - .97 * u.fadeIn, 1., panelMap);
 
-  fade *= smoothstep(-.2 * (1. - u_fadeOut), u_fadeOut, panelMap);
+  fade *= smoothstep(-.2 * (1. - u.fadeOut), u.fadeOut, panelMap);
 
-  vec3 blendedRGB = mix(vec3(0.), colorA.rgb, fade);
-  float blendedAlpha = mix(0., colorA.a, fade);
-
-  return vec4(blendedRGB, blendedAlpha) * panelMask;
+  return colorA * fade * panelMask;
 }
 
-void main() {
-  vec2 uv = v_objectUV;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  var uv = u.objectUV * vec3f(pos.xy, 1.);
   uv *= 1.25;
 
-  float t = .02 * u_time;
+  var t = .02 * u.time;
   t = fract(t);
-  bool reverseTime = (t < 0.5);
+  // the panes on one side of the axis are half a turn on from those on the other: which they are changes half way round
+  let nearShift = select(0., .5, t < .5);
+  let farShift = .5 - nearShift;
 
-  vec3 color = vec3(0.);
-  float opacity = 0.;
+  var color = vec3f(0.);
+  var opacity = 0.;
 
-  float aa = .005 / u_scale;
-  int colorsCount = int(u_colorsCount);
+  let aa = .005 / u.scale;
+  let colorsCount = i32(u.colorsCount);
 
-  vec4 premultipliedColors[${colorPanelsMeta.maxColorCount}];
-  for (int i = 0; i < ${colorPanelsMeta.maxColorCount}; i++) {
-    if (i >= colorsCount) break;
-    vec4 c = u_colors[i];
-    c.rgb *= c.a;
-    premultipliedColors[i] = c;
+  var premultipliedColors: array<vec4f, ${maxColorCount}>;
+  for (var i = 0; i < ${maxColorCount}; i++) {
+    if (i >= colorsCount) { break; }
+    premultipliedColors[i] = premultiply(u.colors[i]);
   }
 
-  float invLength = 1.5 / max(u_length, .001);
+  let invLength = 1.5 / max(u.length, .001);
 
-  float totalColorWeight = 0.;
-  int panelsNumber = 12;
+  var panelsNumber = 12;
 
-  float densityNormalizer = 1.;
+  var densityNormalizer = 1.;
   if (colorsCount == 4) {
     panelsNumber = 16;
     densityNormalizer = 1.34;
@@ -123,101 +142,83 @@ void main() {
     densityNormalizer = 1.17;
   }
 
-  float fPanelsNumber = float(panelsNumber);
+  let fPanelsNumber = f32(panelsNumber);
 
-  float totalPanelsShape = 0.;
-  float panelGrad = 1. - clamp(u_gradient, 0., 1.);
+  let panelGrad = 1. - clamp(u.gradient, 0., 1.);
 
-  for (int set = 0; set < 2; set++) {
-    bool isForward = (set == 0 && !reverseTime) || (set == 1 && reverseTime);
-    if (!isForward) continue;
+  // the panes on one side, from the back to the front
+  for (var i = 0; i < ${maxPanels}; i++) {
+    if (i >= panelsNumber) { break; }
 
-    for (int i = 0; i <= 20; i++) {
-      if (i >= panelsNumber) break;
+    let idx = panelsNumber - 1 - i;
 
-      int idx = panelsNumber - 1 - i;
+    let offset = f32(idx) / fPanelsNumber + nearShift;
 
-      float offset = float(idx) / fPanelsNumber;
-      if (set == 1) {
-        offset += .5;
-      }
+    let densityFract = densityNormalizer * fract(t + offset);
+    let angleNorm = densityFract / u.density;
+    if (densityFract >= .5 || angleNorm >= .3) { continue; }
 
-      float densityFract = densityNormalizer * fract(t + offset);
-      float angleNorm = densityFract / u_density;
-      if (densityFract >= .5 || angleNorm >= .3) continue;
+    let smoothDensity = clamp((.5 - densityFract) / .1, 0., 1.) * clamp(densityFract / .01, 0., 1.);
+    let smoothAngle = clamp((.3 - angleNorm) / .05, 0., 1.);
+    if (smoothDensity * smoothAngle < .001) { continue; }
 
-      float smoothDensity = clamp((.5 - densityFract) / .1, 0., 1.) * clamp(densityFract / .01, 0., 1.);
-      float smoothAngle = clamp((.3 - angleNorm) / .05, 0., 1.);
-      if (smoothDensity * smoothAngle < .001) continue;
+    let panel = getPanel(angleNorm * TWO_PI + PI, uv, invLength, aa);
+    if (panel[0] <= .001) { continue; }
+    let panelMask = panel[0] * smoothDensity * smoothAngle;
+    let panelMap = panel[1];
 
-      if (angleNorm > .5) {
-        angleNorm = 0.5;
-      }
-      vec2 panel = getPanel(angleNorm * TWO_PI + PI, uv, invLength, aa);
-      if (panel[0] <= .001) continue;
-      float panelMask = panel[0] * smoothDensity * smoothAngle;
-      float panelMap = panel[1];
+    let colorIdx = idx % colorsCount;
+    let nextColorIdx = (idx + 1) % colorsCount;
 
-      int colorIdx = idx % colorsCount;
-      int nextColorIdx = (idx + 1) % colorsCount;
+    var colorA = premultipliedColors[colorIdx];
+    let colorB = premultipliedColors[nextColorIdx];
 
-      vec4 colorA = premultipliedColors[colorIdx];
-      vec4 colorB = premultipliedColors[nextColorIdx];
-
-      colorA = mix(colorA, colorB, max(0., smoothstep(.0, .45, panelMap) - panelGrad));
-      vec4 blended = blendColor(colorA, panelMask, panelMap);
-      color = blended.rgb + color * (1. - blended.a);
-      opacity = blended.a + opacity * (1. - blended.a);
-    }
-
-
-    for (int i = 0; i <= 20; i++) {
-      if (i >= panelsNumber) break;
-
-      int idx = panelsNumber - 1 - i;
-
-      float offset = float(idx) / fPanelsNumber;
-      if (set == 0) {
-        offset += .5;
-      }
-
-      float densityFract = densityNormalizer * fract(-t + offset);
-      float angleNorm = -densityFract / u_density;
-      if (densityFract >= .5 || angleNorm < -.3) continue;
-
-      float smoothDensity = clamp((.5 - densityFract) / .1, 0., 1.) * clamp(densityFract / .01, 0., 1.);
-      float smoothAngle = clamp((angleNorm + .3) / .05, 0., 1.);
-      if (smoothDensity * smoothAngle < .001) continue;
-
-      vec2 panel = getPanel(angleNorm * TWO_PI + PI, uv, invLength, aa);
-      float panelMask = panel[0] * smoothDensity * smoothAngle;
-      if (panelMask <= .001) continue;
-      float panelMap = panel[1];
-
-      int colorIdx = (colorsCount - (idx % colorsCount)) % colorsCount;
-      if (colorIdx < 0) colorIdx += colorsCount;
-      int nextColorIdx = (colorIdx + 1) % colorsCount;
-
-      vec4 colorA = premultipliedColors[colorIdx];
-      vec4 colorB = premultipliedColors[nextColorIdx];
-
-      colorA = mix(colorA, colorB, max(0., smoothstep(.0, .45, panelMap) - panelGrad));
-      vec4 blended = blendColor(colorA, panelMask, panelMap);
-      color = blended.rgb + color * (1. - blended.a);
-      opacity = blended.a + opacity * (1. - blended.a);
-    }
+    colorA = mix(colorA, colorB, max(0., smoothstep(.0, .45, panelMap) - panelGrad));
+    let blended = blendColor(colorA, panelMask, panelMap);
+    color = blended.rgb + color * (1. - blended.a);
+    opacity = blended.a + opacity * (1. - blended.a);
   }
 
-  vec3 bgColor = u_colorBack.rgb * u_colorBack.a;
+  // and those on the other
+  for (var i = 0; i < ${maxPanels}; i++) {
+    if (i >= panelsNumber) { break; }
+
+    let idx = panelsNumber - 1 - i;
+
+    let offset = f32(idx) / fPanelsNumber + farShift;
+
+    let densityFract = densityNormalizer * fract(-t + offset);
+    let angleNorm = -densityFract / u.density;
+    if (densityFract >= .5 || angleNorm < -.3) { continue; }
+
+    let smoothDensity = clamp((.5 - densityFract) / .1, 0., 1.) * clamp(densityFract / .01, 0., 1.);
+    let smoothAngle = clamp((angleNorm + .3) / .05, 0., 1.);
+    if (smoothDensity * smoothAngle < .001) { continue; }
+
+    let panel = getPanel(angleNorm * TWO_PI + PI, uv, invLength, aa);
+    let panelMask = panel[0] * smoothDensity * smoothAngle;
+    if (panelMask <= .001) { continue; }
+    let panelMap = panel[1];
+
+    let colorIdx = (colorsCount - (idx % colorsCount)) % colorsCount;
+    let nextColorIdx = (colorIdx + 1) % colorsCount;
+
+    var colorA = premultipliedColors[colorIdx];
+    let colorB = premultipliedColors[nextColorIdx];
+
+    colorA = mix(colorA, colorB, max(0., smoothstep(.0, .45, panelMap) - panelGrad));
+    let blended = blendColor(colorA, panelMask, panelMap);
+    color = blended.rgb + color * (1. - blended.a);
+    opacity = blended.a + opacity * (1. - blended.a);
+  }
+
+  let bgColor = u.colorBack.rgb * u.colorBack.a;
   color = color + bgColor * (1.0 - opacity);
-  opacity = opacity + u_colorBack.a * (1.0 - opacity);
+  opacity = opacity + u.colorBack.a * (1.0 - opacity);
 
-  ${colorBandingFix}
+  color += colorBandingFix(pos);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-export {
-  colorPanelsFragmentShader,
-  colorPanelsMeta
+`,
 };

@@ -3,80 +3,94 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {} from "../shader-sizing.js";
-import { simplexNoise, declarePI, colorBandingFix } from "../shader-utils.js";
-const spiralFragmentShader = `#version 300 es
-precision mediump float;
+/*
+ * A WGSL translation of Paper's spiral shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform float u_time;
+import { simplexNoise, declarePI, colorBandingFix } from '../wgsl.js';
 
-uniform vec4 u_colorBack;
-uniform vec4 u_colorFront;
-uniform float u_density;
-uniform float u_distortion;
-uniform float u_strokeWidth;
-uniform float u_strokeCap;
-uniform float u_strokeTaper;
-uniform float u_noise;
-uniform float u_noiseFrequency;
-uniform float u_softness;
-
-in vec2 v_patternUV;
-
-out vec4 fragColor;
-
+/**
+ * Spiral: two colours winding out from a point side by side, clean or bent, one of them tapered or roughened.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const spiral = {
+	uniforms: {
+		/** Where a pixel is in the pattern (../sizing.js). */
+		patternUV: 'mat3x2f',
+		/** Seconds. */
+		time: 'f32',
+		/** The two colours. */
+		colorBack: 'vec4f',
+		colorFront: 'vec4f',
+		/** How the turns are spaced, 0–1: even at 1, wider further out below it. */
+		density: 'f32',
+		/** How far waves bend them, 0–1. */
+		distortion: 'f32',
+		/** How much of a turn the front colour takes, 0–1: the back one's line has the rest. */
+		strokeWidth: 'f32',
+		/** How round that line's inner end is, 0–1. */
+		strokeCap: 'f32',
+		/** How far it thins on its way out, 0–1. */
+		strokeTaper: 'f32',
+		/** How far noise moves the edges, 0–1, and how fine that noise is. */
+		noise: 'f32',
+		noiseFrequency: 'f32',
+		/** How soft the edges are, 0–1. */
+		softness: 'f32',
+	},
+	shader: `
 ${declarePI}
 ${simplexNoise}
+${colorBandingFix}
 
-void main() {
-  vec2 uv = 2. * v_patternUV;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let uv = 2. * (u.patternUV * vec3f(pos.xy, 1.));
 
-  float t = u_time;
-  float l = length(uv);
-  float density = clamp(u_density, 0., 1.);
+  let t = u.time;
+  var l = length(uv);
+  let density = clamp(u.density, 0., 1.);
   l = pow(max(l, 1e-6), density);
-  float angle = atan(uv.y, uv.x) - t;
-  float angleNormalised = angle / TWO_PI;
+  let angle = atan2(uv.y, uv.x) - t;
+  var angleNormalised = angle / TWO_PI;
 
-  if (u_noise > 0.) {
-    angleNormalised += .125 * u_noise * snoise(16. * pow(u_noiseFrequency, 3.) * uv);
+  if (u.noise > 0.) {
+    angleNormalised += .125 * u.noise * snoise(16. * pow(u.noiseFrequency, 3.) * uv);
   }
 
-  float offset = l + angleNormalised;
-  offset -= u_distortion * (sin(4. * l - .5 * t) * cos(PI + l + .5 * t));
-  float stripe = fract(offset);
+  var offset = l + angleNormalised;
+  offset -= u.distortion * (sin(4. * l - .5 * t) * cos(PI + l + .5 * t));
+  let stripe = fract(offset);
 
-  float shape = 2. * abs(stripe - .5);
-  float width = 1. - clamp(u_strokeWidth, .005 * u_strokeTaper, 1.);
+  let shape = 2. * abs(stripe - .5);
+  var width = 1. - clamp(u.strokeWidth, .005 * u.strokeTaper, 1.);
 
+  let wCap = mix(width, (1. - stripe) * (1. - step(.5, stripe)), (1. - clamp(l, 0., 1.)));
+  width = mix(width, wCap, u.strokeCap);
+  width *= (1. - clamp(u.strokeTaper, 0., 1.) * l);
 
-  float wCap = mix(width, (1. - stripe) * (1. - step(.5, stripe)), (1. - clamp(l, 0., 1.)));
-  width = mix(width, wCap, u_strokeCap);
-  width *= (1. - clamp(u_strokeTaper, 0., 1.) * l);
+  let fw = fwidth(offset);
+  let fwMult = 4. - 3. * (smoothstep(.05, .4, 2. * u.strokeWidth) * smoothstep(.05, .4, 2. * (1. - u.strokeWidth)));
+  var pixelSize = mix(fwMult * fw, fwidth(shape), clamp(fw, 0., 1.));
+  pixelSize = mix(pixelSize, .002, u.strokeCap * (1. - clamp(l, 0., 1.)));
 
-  float fw = fwidth(offset);
-  float fwMult = 4. - 3. * (smoothstep(.05, .4, 2. * u_strokeWidth) * smoothstep(.05, .4, 2. * (1. - u_strokeWidth)));
-  float pixelSize = mix(fwMult * fw, fwidth(shape), clamp(fw, 0., 1.));
-  pixelSize = mix(pixelSize, .002, u_strokeCap * (1. - clamp(l, 0., 1.)));
+  let res = smoothstep(width - pixelSize - u.softness, width + pixelSize + u.softness, shape);
 
-  float res = smoothstep(width - pixelSize - u_softness, width + pixelSize + u_softness, shape);
+  let fgColor = u.colorFront.rgb * u.colorFront.a;
+  let fgOpacity = u.colorFront.a;
+  let bgColor = u.colorBack.rgb * u.colorBack.a;
+  let bgOpacity = u.colorBack.a;
 
-  vec3 fgColor = u_colorFront.rgb * u_colorFront.a;
-  float fgOpacity = u_colorFront.a;
-  vec3 bgColor = u_colorBack.rgb * u_colorBack.a;
-  float bgOpacity = u_colorBack.a;
-
-  vec3 color = fgColor * res;
-  float opacity = fgOpacity * res;
+  var color = fgColor * res;
+  var opacity = fgOpacity * res;
 
   color += bgColor * (1. - opacity);
   opacity += bgOpacity * (1. - opacity);
 
-  ${colorBandingFix}
+  color += colorBandingFix(pos);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-export {
-  spiralFragmentShader
+`,
 };

@@ -4,15 +4,14 @@
  * The Paper Shaders catalogue on our stage: thirty shaders (mesh and grain
  * gradients, god rays, liquid metal, water, warp, dithering, halftones,
  * metaballs, voronoi and more), each with the presets Paper ships, run
- * without React and without the npm package. The shader sources are
- * vendored unchanged in src/vendor/paper (Apache-2.0; see its LICENSE and
- * NOTICE); this is the host that feeds them.
+ * without React and without the npm package. The shaders are
+ * our WGSL translations of Paper's, in src/vendor/paper (Apache-2.0; see its
+ * LICENSE and NOTICE); this is the host that feeds them.
  *
  * Settings are Paper's own names (`distortion`, `swirl`, `colorBack`…),
- * each becoming its `u_` uniform: colours from CSS strings, `colors` as an
+ * each read as `u.<name>`: colours from CSS strings, `colors` as an
  * array (and its count), named options (`shape: 'wave'`) as their numbers,
- * and the sizing uniforms every shader needs (without them the shaders
- * draw one flat colour). A `preset` is the starting point; settings
+ * and the sizing every shader draws by. A `preset` is the starting point; settings
  * override it. `image` feeds the shaders that bend or trace a picture
  * (fluted glass, water, lens distortion, liquid metal, halftones…), and
  * `gradient` makes one from colours when there is no picture.
@@ -47,9 +46,6 @@ import { PRESETS, ENUMS, RENAMES, FITS } from '../vendor/paper/presets.js';
 
 /** The shaders that sample their picture blurred (mip levels), as Paper's React components set up. */
 const MIPMAPPED = new Set(['fluted-glass', 'gem-smoke', 'heatmap', 'liquid-metal', 'lens-distortion', 'paper-texture', 'water']);
-
-/** The shaders whose picture preparation reads a dark shape: given a black silhouette, so a white or coloured logo works. */
-const SILHOUETTE = new Set(['heatmap']);
 
 /** Settings that are not uniforms: they steer the host. */
 const HOST = new Set(['speed', 'frame']);
@@ -110,46 +106,11 @@ export function paperValues(shader, settings) {
 }
 
 /**
- * A picture as a black silhouette: wherever it is opaque, black.
- *
- * @param {string} src The picture's URL.
- * @returns {Promise<string>} A URL of the silhouette (PNG).
- */
-async function silhouette(src) {
-	const img = await loadImage(src);
-	const canvas = document.createElement('canvas');
-	canvas.width = img.naturalWidth || 512;
-	canvas.height = img.naturalHeight || 512;
-	const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
-	ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-	ctx.globalCompositeOperation = 'source-in';
-	ctx.fillStyle = '#000';
-	ctx.fillRect(0, 0, canvas.width, canvas.height);
-	return canvas.toDataURL();
-}
-
-/**
- * Reads a Blob as a data: URL.
- *
- * @param {Blob} blob The blob (a prepared picture).
- * @returns {Promise<string>} Its contents as a data: URL.
- * @throws {DOMException} When the blob cannot be read.
- */
-function dataUrl(blob) {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve(String(reader.result));
-		reader.onerror = () => reject(reader.error);
-		reader.readAsDataURL(blob);
-	});
-}
-
-/**
  * A picture made from colours: a linear gradient, square.
  *
  * @param {string[]} colors The colours.
  * @param {number} angle Degrees.
- * @returns {Promise<HTMLImageElement>} The picture.
+ * @returns {HTMLCanvasElement} The picture.
  */
 function gradientImage(colors, angle) {
 	const size = 512;
@@ -163,7 +124,7 @@ function gradientImage(colors, angle) {
 	colors.forEach((c, i) => g.addColorStop(colors.length === 1 ? 0 : i / (colors.length - 1), c));
 	ctx.fillStyle = g;
 	ctx.fillRect(0, 0, size, size);
-	return loadImage(canvas.toDataURL());
+	return canvas;
 }
 
 /**
@@ -171,28 +132,20 @@ function gradientImage(colors, angle) {
  * is none), and the noise picture some of them sample.
  *
  * @param {PaperConfig} config The settings.
- * @param {{ image: boolean, noiseTexture: boolean, prepare?: (src: string) => Promise<{ pngBlob?: Blob, blob?: Blob }> }} reads Which of the two
- *   the shader reads, and what makes its image from the person's.
- * @returns {Promise<{ image?: HTMLImageElement, noiseTexture?: HTMLImageElement }>} Those there are, loaded.
+ * @param {import('../vendor/paper/wgsl.js').PaperShader} shader The shader.
+ * @returns {Promise<{ image?: HTMLImageElement | HTMLCanvasElement, noiseTexture?: HTMLImageElement }>} Those there are, loaded.
  * @throws {Error} When the image can't be loaded.
  */
-async function paperPictures(config, { image, noiseTexture, prepare }) {
-	/** @type {{ image?: HTMLImageElement, noiseTexture?: HTMLImageElement }} */
+async function paperPictures(config, { textures = {}, prepare }) {
+	/** @type {{ image?: HTMLImageElement | HTMLCanvasElement, noiseTexture?: HTMLImageElement }} */
 	const pictures = {};
-	if (image) {
-		let src = config.image;
-		if (src && prepare) {
-			if (SILHOUETTE.has(config.shader)) src = await silhouette(src);
-			const result = await prepare(src);
-			// The helpers name their result differently: `pngBlob` (liquid metal, gem smoke) or `blob` (heatmap).
-			// Read as a data: URL, not a blob: one, so it loads under a CSP that allows data: images
-			// but not blob: (a common default), and there is no object URL left to revoke.
-			src = await dataUrl(/** @type {Blob} */ (result.pngBlob ?? result.blob));
-		}
-		if (src) pictures.image = await loadImage(src);
-		else if (config.gradient?.length) pictures.image = await gradientImage(config.gradient, config.gradientAngle ?? 135);
+	if ('image' in textures) {
+		if (config.image) {
+			const image = await loadImage(config.image);
+			pictures.image = prepare ? await prepare(image) : image;
+		} else if (config.gradient?.length) pictures.image = gradientImage(config.gradient, config.gradientAngle ?? 135);
 	}
-	if (noiseTexture) {
+	if ('noiseTexture' in textures) {
 		const noise = getShaderNoiseTexture();
 		if (noise) pictures.noiseTexture = await noise.decode().then(() => noise);
 	}
@@ -230,16 +183,36 @@ function stoppable(starting) {
  * @type {Record<string, () => Promise<PaperShader>>}
  */
 const LOADERS = {
+	'color-panels': () => import('../vendor/paper/shaders/color-panels.js').then((m) => m.colorPanels),
 	dithering: () => import('../vendor/paper/shaders/dithering.js').then((m) => m.dithering),
+	'dot-grid': () => import('../vendor/paper/shaders/dot-grid.js').then((m) => m.dotGrid),
+	'dot-orbit': () => import('../vendor/paper/shaders/dot-orbit.js').then((m) => m.dotOrbit),
 	'fluted-glass': () => import('../vendor/paper/shaders/fluted-glass.js').then((m) => m.flutedGlass),
 	'gem-smoke': () => import('../vendor/paper/shaders/gem-smoke.js').then((m) => m.gemSmoke),
 	'god-rays': () => import('../vendor/paper/shaders/god-rays.js').then((m) => m.godRays),
 	'grain-gradient': () => import('../vendor/paper/shaders/grain-gradient.js').then((m) => m.grainGradient),
+	'halftone-cmyk': () => import('../vendor/paper/shaders/halftone-cmyk.js').then((m) => m.halftoneCmyk),
+	'halftone-dots': () => import('../vendor/paper/shaders/halftone-dots.js').then((m) => m.halftoneDots),
+	heatmap: () => import('../vendor/paper/shaders/heatmap.js').then((m) => m.heatmap),
+	'image-dithering': () => import('../vendor/paper/shaders/image-dithering.js').then((m) => m.imageDithering),
+	'lens-distortion': () => import('../vendor/paper/shaders/lens-distortion.js').then((m) => m.lensDistortion),
+	'liquid-metal': () => import('../vendor/paper/shaders/liquid-metal.js').then((m) => m.liquidMetal),
 	'mesh-gradient': () => import('../vendor/paper/shaders/mesh-gradient.js').then((m) => m.meshGradient),
+	metaballs: () => import('../vendor/paper/shaders/metaballs.js').then((m) => m.metaballs),
 	'neuro-noise': () => import('../vendor/paper/shaders/neuro-noise.js').then((m) => m.neuroNoise),
 	'paper-texture': () => import('../vendor/paper/shaders/paper-texture.js').then((m) => m.paperTexture),
+	'perlin-noise': () => import('../vendor/paper/shaders/perlin-noise.js').then((m) => m.perlinNoise),
 	'pulsing-border': () => import('../vendor/paper/shaders/pulsing-border.js').then((m) => m.pulsingBorder),
+	'simplex-noise': () => import('../vendor/paper/shaders/simplex-noise.js').then((m) => m.simplexNoise),
+	'smoke-ring': () => import('../vendor/paper/shaders/smoke-ring.js').then((m) => m.smokeRing),
+	spiral: () => import('../vendor/paper/shaders/spiral.js').then((m) => m.spiral),
+	'static-mesh-gradient': () => import('../vendor/paper/shaders/static-mesh-gradient.js').then((m) => m.staticMeshGradient),
+	'static-radial-gradient': () => import('../vendor/paper/shaders/static-radial-gradient.js').then((m) => m.staticRadialGradient),
+	swirl: () => import('../vendor/paper/shaders/swirl.js').then((m) => m.swirl),
+	voronoi: () => import('../vendor/paper/shaders/voronoi.js').then((m) => m.voronoi),
 	warp: () => import('../vendor/paper/shaders/warp.js').then((m) => m.warp),
+	water: () => import('../vendor/paper/shaders/water.js').then((m) => m.water),
+	waves: () => import('../vendor/paper/shaders/waves.js').then((m) => m.waves),
 };
 
 /** The settings a shader reads under another name, as WGSL keeps theirs for itself. */
@@ -300,7 +273,8 @@ export function paperShader(el, config) {
  * @returns {Promise<() => void>} Stops it.
  */
 async function start(el, config) {
-	const { shader, uniforms, textures = {}, prepare } = await loadPaperShader(config.shader);
+	const paper = await loadPaperShader(config.shader);
+	const { shader, uniforms, textures = {} } = paper;
 	const read = valuesFor(uniforms);
 	const settings = paperSettings(config);
 	const values = paperValues(config.shader, settings);
@@ -323,11 +297,13 @@ async function start(el, config) {
 		scale: config.scale ?? 1,
 		still,
 		async setup({ gpu, set, bind, keep }) {
-			const { image, noiseTexture } = await (pictures ??= paperPictures(config, { image: 'image' in textures, noiseTexture: 'noiseTexture' in textures, prepare }));
-			// without a picture, one clear pixel
-			if ('image' in textures) bind({ image: keep(image ? await gpuImage(gpu, image, { mipmap: MIPMAPPED.has(config.shader) }) : gpuBytes(gpu)).view });
+			const { image, noiseTexture } = await (pictures ??= paperPictures(config, paper));
+			if ('image' in textures) {
+				const picture = keep(image ? await gpuImage(gpu, image, { mipmap: MIPMAPPED.has(config.shader) }) : gpuBytes(gpu));
+				bind({ image: picture.view });
+				if ('width' in picture) imageAspectRatio = picture.width / picture.height;
+			}
 			if ('noiseTexture' in textures) bind({ noiseTexture: keep(noiseTexture ? await gpuImage(gpu, noiseTexture) : gpuBytes(gpu)).view });
-			if (image) imageAspectRatio = image.naturalWidth / image.naturalHeight;
 			set(read({ ...values, isImage: !!image }));
 		},
 		resize({ set, canvas: { width, height }, ratio }) {

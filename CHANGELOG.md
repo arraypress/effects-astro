@@ -30,7 +30,9 @@ WebGPU keeps the still each effect has under its canvas.
 - **Breaking: `isoCamera`'s depth** runs from 0, nearest, to 1.
 - **A picture set still can be recorded** (`speed: 0`, and Paper's shaders that don't move): an export holds it like any other.
   Those of Paper's shaders are drawn once, not every frame.
-- The grain of `<ShaderBackground preset="grain-gradient">` steps in whole pixels, so every browser draws the same specks.
+- **A logo in gem smoke and liquid metal starts in about half the time**: its picture goes straight to the GPU, no longer by way
+  of a PNG. Heatmap traces an SVG at full size, so a small one has a sharper edge.
+- The grain of `<ShaderBackground preset="grain-gradient">` and of Paper's grain gradient and heatmap steps in whole pixels, so every browser draws the same specks.
 - `holdFrames`' `ready()` gives an effect that is still loading as long again before it says none started.
 - `<Scene>` needs `@logomarks/shaders` 0.2, and draws with the page's device. `lazy` is when it gets ready.
 

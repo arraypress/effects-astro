@@ -3,185 +3,161 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {
-} from "../shader-sizing.js";
-import { declarePI, rotation2, proceduralHash21 } from "../shader-utils.js";
-const staticRadialGradientMeta = {
-  maxColorCount: 10
-};
-const staticRadialGradientFragmentShader = `#version 300 es
-precision mediump float;
+/*
+ * A WGSL translation of Paper's static radial gradient shader, changed by this package (@arraypress/effects-astro),
+ * under the Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform vec4 u_colorBack;
-uniform vec4 u_colors[${staticRadialGradientMeta.maxColorCount}];
-uniform float u_colorsCount;
+import { declarePI, rotation2, proceduralHash21, valueNoise, grainOverlay, premultiply } from '../wgsl.js';
 
-uniform float u_radius;
-uniform float u_focalDistance;
-uniform float u_focalAngle;
-uniform float u_falloff;
-uniform float u_mixing;
-uniform float u_distortion;
-uniform float u_distortionShift;
-uniform float u_distortionFreq;
-uniform float u_grainMixer;
-uniform float u_grainOverlay;
+/** The most colours it takes. */
+const maxColorCount = 10;
 
-in vec2 v_objectUV;
-out vec4 fragColor;
-
+/**
+ * Static radial gradient: rings of colour round a point that need not be the middle, like light on a ball.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const staticRadialGradient = {
+	uniforms: {
+		/** Where a pixel is in the object (../sizing.js). */
+		objectUV: 'mat3x2f',
+		/** The ground. */
+		colorBack: 'vec4f',
+		/** The rings' colours, from the outside in, and how many there are. */
+		colors: `array<vec4f, ${maxColorCount}>`,
+		colorsCount: 'f32',
+		/** How large the circle is; 1 touches the sides of the object's box. */
+		radius: 'f32',
+		/** How far from its centre the rings are drawn to, as `radius` is measured, and which way, degrees. */
+		focalDistance: 'f32',
+		focalAngle: 'f32',
+		/** How the colours are spread: below 0 the inner ones take more room, above 0 the outer ones. */
+		falloff: 'f32',
+		/** How soft the steps between them are: 0 hard, .5 straight, 1 smooth. */
+		mixing: 'f32',
+		/** How far the rings are pulled into petals, 0–1, how far out, and how many. */
+		distortion: 'f32',
+		distortionShift: 'f32',
+		distortionFreq: 'f32',
+		/** How much grain roughens the edges between them, 0–1. */
+		grainMixer: 'f32',
+		/** How much black and white grain lies over it, 0–1. */
+		grainOverlay: 'f32',
+	},
+	shader: `
 ${declarePI}
 ${rotation2}
 ${proceduralHash21}
+${valueNoise('hash21')}
+${grainOverlay}
+${premultiply}
 
-float valueNoise(vec2 st) {
-  vec2 i = floor(st);
-  vec2 f = fract(st);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float x1 = mix(a, b, u.x);
-  float x2 = mix(c, d, u.x);
-  return mix(x1, x2, u.y);
-}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let uv = 2. * (u.objectUV * vec3f(pos.xy, 1.));
+  let grainUV = uv * 1000.;
 
-float noise(vec2 n, vec2 seedOffset) {
-  return valueNoise(n + seedOffset);
-}
+  let center = vec2f(0.);
+  let angleRad = -radians(u.focalAngle + 90.);
+  let focalPoint = vec2f(cos(angleRad), sin(angleRad)) * u.focalDistance;
+  let radius = u.radius;
 
-vec2 getPosition(int i, float t) {
-  float a = float(i) * .37;
-  float b = .6 + mod(float(i), 3.) * .3;
-  float c = .8 + mod(float(i + 1), 4.) * 0.25;
+  let c_to_uv = uv - center;
+  let f_to_uv = uv - focalPoint;
+  let f_to_c = center - focalPoint;
+  let r = length(c_to_uv);
 
-  float x = sin(t * b + a);
-  float y = cos(t * c + a * 1.5);
+  let fragAngle = atan2(c_to_uv.y, c_to_uv.x);
+  let angleDiff = fract((fragAngle - angleRad + PI) / TWO_PI) * TWO_PI - PI;
 
-  return .5 + .5 * vec2(x, y);
-}
+  let halfAngle = acos(clamp(radius / max(u.focalDistance, 1e-4), 0.0, 1.0));
+  let e0 = 0.6 * PI;
+  let e1 = halfAngle;
+  let lo = min(e0, e1);
+  let hi = max(e0, e1);
+  let s = smoothstep(lo, hi, abs(angleDiff));
+  let isInSector = select(s, 1.0 - s, e1 >= e0);
 
-void main() {
-  vec2 uv = 2. * v_objectUV;
-  vec2 grainUV = uv * 1000.;
+  let a = dot(f_to_uv, f_to_uv);
+  let b = -2.0 * dot(f_to_uv, f_to_c);
+  let c = dot(f_to_c, f_to_c) - radius * radius;
 
-  vec2 center = vec2(0.);
-  float angleRad = -radians(u_focalAngle + 90.);
-  vec2 focalPoint = vec2(cos(angleRad), sin(angleRad)) * u_focalDistance;
-  float radius = u_radius;
-
-  vec2 c_to_uv = uv - center;
-  vec2 f_to_uv = uv - focalPoint;
-  vec2 f_to_c = center - focalPoint;
-  float r = length(c_to_uv);
-
-  float fragAngle = atan(c_to_uv.y, c_to_uv.x);
-  float angleDiff = fract((fragAngle - angleRad + PI) / TWO_PI) * TWO_PI - PI;
-
-  float halfAngle = acos(clamp(radius / max(u_focalDistance, 1e-4), 0.0, 1.0));
-  float e0 = 0.6 * PI, e1 = halfAngle;
-  float lo = min(e0, e1), hi = max(e0, e1);
-  float s  = smoothstep(lo, hi, abs(angleDiff));
-  float isInSector = (e1 >= e0) ? (1.0 - s) : s;
-
-  float a = dot(f_to_uv, f_to_uv);
-  float b = -2.0 * dot(f_to_uv, f_to_c);
-  float c = dot(f_to_c, f_to_c) - radius * radius;
-
-  float discriminant = b * b - 4.0 * a * c;
-  float t = 1.0;
+  let discriminant = b * b - 4.0 * a * c;
+  var t = 1.0;
 
   if (discriminant >= 0.0) {
-    float sqrtD = sqrt(discriminant);
-    float div = max(1e-4, 2.0 * a);
-    float t0 = (-b - sqrtD) / div;
-    float t1 = (-b + sqrtD) / div;
+    let sqrtD = sqrt(discriminant);
+    let div = max(1e-4, 2.0 * a);
+    let t0 = (-b - sqrtD) / div;
+    let t1 = (-b + sqrtD) / div;
     t = max(t0, t1);
-    if (t < 0.0) t = 0.0;
+    if (t < 0.0) { t = 0.0; }
   }
 
-  float dist = length(f_to_uv);
-  float normalized = dist / max(1e-4, length(f_to_uv * t));
-  float shape = clamp(normalized, 0.0, 1.0);
+  let dist = length(f_to_uv);
+  let normalized = dist / max(1e-4, length(f_to_uv * t));
+  var shape = clamp(normalized, 0.0, 1.0);
 
-  float falloffMapped = mix(.2 + .8 * max(0., u_falloff + 1.), mix(1., 15., u_falloff * u_falloff), step(.0, u_falloff));
+  let falloffMapped = mix(.2 + .8 * max(0., u.falloff + 1.), mix(1., 15., u.falloff * u.falloff), step(.0, u.falloff));
 
-  float falloffExp = mix(falloffMapped, 1., shape);
+  let falloffExp = mix(falloffMapped, 1., shape);
   shape = pow(shape, falloffExp);
   shape = 1. - clamp(shape, 0., 1.);
 
-
-  float outerMask = .002;
-  float outer = 1.0 - smoothstep(radius - outerMask, radius + outerMask, r);
+  let outerMask = .002;
+  var outer = 1.0 - smoothstep(radius - outerMask, radius + outerMask, r);
   outer = mix(outer, 1., isInSector);
 
   shape = mix(0., shape, outer);
   shape *= 1. - smoothstep(radius - .01, radius, r);
 
-  float angle = atan(f_to_uv.y, f_to_uv.x);
-  shape -= pow(u_distortion, 2.) * shape * pow(abs(sin(PI * clamp(length(f_to_uv) - 0.2 + u_distortionShift, 0.0, 1.0))), 4.0) * (sin(u_distortionFreq * angle) + cos(floor(0.65 * u_distortionFreq) * angle));
+  let angle = atan2(f_to_uv.y, f_to_uv.x);
+  shape -= u.distortion * u.distortion * shape * pow(abs(sin(PI * clamp(length(f_to_uv) - 0.2 + u.distortionShift, 0.0, 1.0))), 4.0) * (sin(u.distortionFreq * angle) + cos(floor(0.65 * u.distortionFreq) * angle));
 
-  float mixerGrain = 0.;
-  if (u_grainMixer > 0.) {
-    mixerGrain = .4 * u_grainMixer * (noise(grainUV, vec2(0.)) - .5);
+  var mixerGrain = 0.;
+  if (u.grainMixer > 0.) {
+    mixerGrain = .4 * u.grainMixer * (valueNoise(grainUV) - .5);
   }
 
-  float mixer = shape * u_colorsCount + mixerGrain;
-  vec4 gradient = u_colors[0];
-  gradient.rgb *= gradient.a;
+  let mixer = shape * u.colorsCount + mixerGrain;
+  var gradient = premultiply(u.colors[0]);
 
-  float outerShape = 0.;
-  for (int i = 1; i < ${staticRadialGradientMeta.maxColorCount + 1}; i++) {
-    if (i > int(u_colorsCount)) break;
-    float mLinear = clamp(mixer - float(i - 1), 0.0, 1.0);
+  var outerShape = 0.;
+  for (var i = 1; i < ${maxColorCount + 1}; i++) {
+    if (i > i32(u.colorsCount)) { break; }
+    let mLinear = clamp(mixer - f32(i - 1), 0.0, 1.0);
 
-    float aa = fwidth(mLinear);
-    float width = min(u_mixing, 0.5);
-    float t = clamp((mLinear - (0.5 - width - aa)) / (2. * width + 2. * aa), 0., 1.);
-    float p = mix(2., 1., clamp((u_mixing - 0.5) * 2., 0., 1.));
-    float m = t < 0.5
-      ? 0.5 * pow(2. * t, p)
-      : 1. - 0.5 * pow(2. * (1. - t), p);
+    let aa = fwidth(mLinear);
+    let width = min(u.mixing, 0.5);
+    let t = clamp((mLinear - (0.5 - width - aa)) / (2. * width + 2. * aa), 0., 1.);
+    let quadBlend = clamp((u.mixing - 0.5) * 2., 0., 1.);
+    let p = mix(2., 1., quadBlend);
+    var m = select(1. - 0.5 * pow(2. * (1. - t), p), 0.5 * pow(2. * t, p), t < 0.5);
 
-    float quadBlend = clamp((u_mixing - 0.5) * 2., 0., 1.);
     m = mix(m, m * m, 0.5 * quadBlend);
-    
+
     if (i == 1) {
       outerShape = m;
     }
 
-    vec4 c = u_colors[i - 1];
-    c.rgb *= c.a;
-    gradient = mix(gradient, c, m);
+    gradient = mix(gradient, premultiply(u.colors[i - 1]), m);
   }
 
-  vec3 color = gradient.rgb * outerShape;
-  float opacity = gradient.a * outerShape;
+  var color = gradient.rgb * outerShape;
+  var opacity = gradient.a * outerShape;
 
-  vec3 bgColor = u_colorBack.rgb * u_colorBack.a;
+  let bgColor = u.colorBack.rgb * u.colorBack.a;
   color = color + bgColor * (1.0 - opacity);
-  opacity = opacity + u_colorBack.a * (1.0 - opacity);
+  opacity = opacity + u.colorBack.a * (1.0 - opacity);
 
-  if (u_grainOverlay > 0.) {
-    float grainOverlay = valueNoise(rotate(grainUV, 1.) + vec2(3.));
-    grainOverlay = mix(grainOverlay, valueNoise(rotate(grainUV, 2.) + vec2(-1.)), .5);
-    grainOverlay = pow(grainOverlay, 1.3);
-
-    float grainOverlayV = grainOverlay * 2. - 1.;
-    vec3 grainOverlayColor = vec3(step(0., grainOverlayV));
-    float grainOverlayStrength = u_grainOverlay * abs(grainOverlayV);
-    grainOverlayStrength = pow(grainOverlayStrength, .8);
-    color = mix(color, grainOverlayColor, .35 * grainOverlayStrength);
-
-    opacity += .5 * grainOverlayStrength;
+  if (u.grainOverlay > 0.) {
+    let grain = getGrainOverlay(grainUV, u.grainOverlay);
+    color = mix(color, vec3f(grain.x), .35 * grain.y);
+    opacity += .5 * grain.y;
   }
   opacity = clamp(opacity, 0., 1.);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-export {
-  staticRadialGradientFragmentShader,
-  staticRadialGradientMeta
+`,
 };

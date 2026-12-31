@@ -3,89 +3,87 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {} from "../shader-sizing.js";
-import { simplexNoise, colorBandingFix } from "../shader-utils.js";
-const simplexNoiseMeta = {
-  maxColorCount: 10
-};
-const simplexNoiseFragmentShader = `#version 300 es
-precision mediump float;
+/*
+ * A WGSL translation of Paper's simplex noise shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform float u_time;
+import { movingSimplexNoise, premultiply, colorBandingFix } from '../wgsl.js';
 
-uniform vec4 u_colors[${simplexNoiseMeta.maxColorCount}];
-uniform float u_colorsCount;
-uniform float u_stepsPerColor;
-uniform float u_softness;
+/** The most colours it takes. */
+const maxColorCount = 10;
 
-in vec2 v_patternUV;
+/**
+ * Simplex noise: slow, rounded shapes, their colours stepped or run together from one to the next and round again.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const simplexNoise = {
+	uniforms: {
+		/** Where a pixel is in the pattern (../sizing.js). */
+		patternUV: 'mat3x2f',
+		/** Seconds. */
+		time: 'f32',
+		/** The colours, from the noise's low to its high, how many there are, and how many tones each runs through to the next. */
+		colors: `array<vec4f, ${maxColorCount}>`,
+		colorsCount: 'f32',
+		stepsPerColor: 'f32',
+		/** How soft the steps between the tones are: 0 hard, 1 a gradient. */
+		softness: 'f32',
+	},
+	shader: `
+${movingSimplexNoise}
+${premultiply}
+${colorBandingFix}
 
-out vec4 fragColor;
-
-${simplexNoise}
-
-float getNoise(vec2 uv, float t) {
-  float noise = .5 * snoise(uv - vec2(0., .3 * t));
-  noise += .5 * snoise(2. * uv + vec2(0., .32 * t));
-
-  return noise;
-}
-
-float steppedSmooth(float m, float steps, float softness) {
-  float stepT = floor(m * steps) / steps;
-  float f = m * steps - floor(m * steps);
-  float fw = steps * fwidth(m);
-  float smoothed = smoothstep(.5 - softness, min(1., .5 + softness + fw), f);
+// m in so many even steps; width is how far m goes from one pixel to the next
+fn steppedSmooth(m: f32, width: f32, steps: f32, softness: f32) -> f32 {
+  let stepT = floor(m * steps) / steps;
+  let f = m * steps - floor(m * steps);
+  let fw = steps * width;
+  let smoothed = smoothstep(.5 - softness, min(1., .5 + softness + fw), f);
   return stepT + smoothed / steps;
 }
 
-void main() {
-  vec2 shape_uv = v_patternUV;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  var shape_uv = u.patternUV * vec3f(pos.xy, 1.);
   shape_uv *= .1;
 
-  float t = .2 * u_time;
+  let t = .2 * u.time;
 
-  float shape = .5 + .5 * getNoise(shape_uv, t);
+  let shape = .5 + .5 * getSimplexNoise(shape_uv, t);
 
-  float mixer = (shape - .5 / u_colorsCount) * u_colorsCount;
+  let mixer = (shape - .5 / u.colorsCount) * u.colorsCount;
+  let mixerWidth = fwidth(mixer);
 
-  float steps = max(1., u_stepsPerColor);
+  let steps = max(1., u.stepsPerColor);
 
-  vec4 gradient = u_colors[0];
-  gradient.rgb *= gradient.a;
-  for (int i = 1; i < ${simplexNoiseMeta.maxColorCount}; i++) {
-    if (i >= int(u_colorsCount)) break;
+  var gradient = premultiply(u.colors[0]);
+  for (var i = 1; i < ${maxColorCount}; i++) {
+    if (i >= i32(u.colorsCount)) { break; }
 
-    float localM = clamp(mixer - float(i - 1), 0., 1.);
-    localM = steppedSmooth(localM, steps, .5 * u_softness);
+    var localM = clamp(mixer - f32(i - 1), 0., 1.);
+    localM = steppedSmooth(localM, fwidth(localM), steps, .5 * u.softness);
 
-    vec4 c = u_colors[i];
-    c.rgb *= c.a;
-    gradient = mix(gradient, c, localM);
+    gradient = mix(gradient, premultiply(u.colors[i]), localM);
   }
 
-  if ((mixer < 0.) || (mixer > (u_colorsCount - 1.))) {
-    float localM = mixer + 1.;
-    if (mixer > (u_colorsCount - 1.)) {
-      localM = mixer - (u_colorsCount - 1.);
+  // before the first colour and past the last, the last runs round to the first
+  if ((mixer < 0.) || (mixer > (u.colorsCount - 1.))) {
+    var localM = mixer + 1.;
+    if (mixer > (u.colorsCount - 1.)) {
+      localM = mixer - (u.colorsCount - 1.);
     }
-    localM = steppedSmooth(localM, steps, .5 * u_softness);
-    vec4 cFst = u_colors[0];
-    cFst.rgb *= cFst.a;
-    vec4 cLast = u_colors[int(u_colorsCount - 1.)];
-    cLast.rgb *= cLast.a;
+    localM = steppedSmooth(localM, mixerWidth, steps, .5 * u.softness);
+    let cFst = premultiply(u.colors[0]);
+    let cLast = premultiply(u.colors[i32(u.colorsCount - 1.)]);
     gradient = mix(cLast, cFst, localM);
   }
 
-  vec3 color = gradient.rgb;
-  float opacity = gradient.a;
+  let color = gradient.rgb + colorBandingFix(pos);
+  let opacity = gradient.a;
 
-  ${colorBandingFix}
-
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-export {
-  simplexNoiseFragmentShader,
-  simplexNoiseMeta
+`,
 };

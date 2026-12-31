@@ -45,7 +45,7 @@ export function paperShader(el: HTMLElement, config: PaperConfig): () => void;
 export interface PaperShader {
 	uniforms: Record<string, string>;
 	textures?: Record<string, SamplerKind>;
-	prepare?: (src: string) => Promise<{ pngBlob?: Blob; blob?: Blob }>;
+	prepare?: (image: HTMLImageElement) => HTMLCanvasElement | Promise<HTMLCanvasElement>;
 	shader: string;
 }
 

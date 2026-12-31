@@ -3,54 +3,66 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {} from "../shader-sizing.js";
-import { declarePI, rotation2, textureRandomizerR, textureRandomizerGB } from "../shader-utils.js";
-const dotOrbitMeta = {
-  maxColorCount: 10
-};
-const dotOrbitFragmentShader = `#version 300 es
-precision mediump float;
+/*
+ * A WGSL translation of Paper's dot orbit shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform float u_time;
+import { declarePI, rotation2, textureRandomizerR, textureRandomizerGB, premultiply, steppedColors } from '../wgsl.js';
 
-uniform sampler2D u_noiseTexture;
+/** The most colours it takes. */
+const maxColorCount = 10;
 
-uniform vec4 u_colorBack;
-uniform vec4 u_colors[${dotOrbitMeta.maxColorCount}];
-uniform float u_colorsCount;
-uniform float u_stepsPerColor;
-uniform float u_size;
-uniform float u_sizeRange;
-uniform float u_spreading;
-
-in vec2 v_patternUV;
-
-out vec4 fragColor;
-
+/**
+ * Dot orbit: a field of dots, each circling the middle of its own cell, in a colour of its own.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const dotOrbit = {
+	uniforms: {
+		/** Where a pixel is in the pattern (../sizing.js). */
+		patternUV: 'mat3x2f',
+		/** Seconds. */
+		time: 'f32',
+		/** The ground. */
+		colorBack: 'vec4f',
+		/** The dots' colours, how many there are, and how many tones each runs through to the next. */
+		colors: `array<vec4f, ${maxColorCount}>`,
+		colorsCount: 'f32',
+		stepsPerColor: 'f32',
+		/** How large the dots are, 0–1, and how much smaller some of them. */
+		size: 'f32',
+		sizeRange: 'f32',
+		/** How wide they circle, 0–1. */
+		spreading: 'f32',
+	},
+	textures: { noiseTexture: 'linear' },
+	shader: `
 ${declarePI}
 ${rotation2}
 ${textureRandomizerR}
 ${textureRandomizerGB}
+${premultiply}
+${steppedColors(maxColorCount)}
 
+fn voronoiShape(uv: vec2f, time: f32) -> vec3f {
+  let i_uv = floor(uv);
+  let f_uv = fract(uv);
 
-vec3 voronoiShape(vec2 uv, float time) {
-  vec2 i_uv = floor(uv);
-  vec2 f_uv = fract(uv);
+  let spreading = .25 * clamp(u.spreading, 0., 1.);
 
-  float spreading = .25 * clamp(u_spreading, 0., 1.);
-
-  float minDist = 1.;
-  vec2 randomizer = vec2(0.);
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 tileOffset = vec2(float(x), float(y));
-      vec2 rand = randomGB(i_uv + tileOffset);
-      vec2 cellCenter = vec2(.5 + 1e-4);
+  var minDist = 1.;
+  var randomizer = vec2f(0.);
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let tileOffset = vec2f(f32(x), f32(y));
+      let rand = randomGB(i_uv + tileOffset);
+      var cellCenter = vec2f(.5 + 1e-4);
       cellCenter += spreading * cos(time + TWO_PI * rand);
       cellCenter -= .5;
-      cellCenter = rotate(cellCenter, randomR(vec2(rand.x, rand.y)) + .1 * time);
+      cellCenter = rotate(cellCenter, randomR(rand) + .1 * time);
       cellCenter += .5;
-      float dist = length(tileOffset + cellCenter - f_uv);
+      let dist = length(tileOffset + cellCenter - f_uv);
       if (dist < minDist) {
         minDist = dist;
         randomizer = rand;
@@ -58,65 +70,35 @@ vec3 voronoiShape(vec2 uv, float time) {
     }
   }
 
-  return vec3(minDist, randomizer);
+  return vec3f(minDist, randomizer);
 }
 
-void main() {
-
-  vec2 shape_uv = v_patternUV;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  var shape_uv = u.patternUV * vec3f(pos.xy, 1.);
   shape_uv *= 1.5;
 
-  const float firstFrameOffset = -10.;
-  float t = u_time + firstFrameOffset;
+  const firstFrameOffset = -10.;
+  let t = u.time + firstFrameOffset;
 
-  vec3 voronoi = voronoiShape(shape_uv, t) + 1e-4;
+  let voronoi = voronoiShape(shape_uv, t) + 1e-4;
 
-  float radius = .25 * clamp(u_size, 0., 1.) - .5 * clamp(u_sizeRange, 0., 1.) * voronoi[2];
-  float dist = voronoi[0];
-  float edgeWidth = fwidth(dist);
-  float dots = 1. - smoothstep(radius - edgeWidth, radius + edgeWidth, dist);
+  let radius = .25 * clamp(u.size, 0., 1.) - .5 * clamp(u.sizeRange, 0., 1.) * voronoi.z;
+  let dist = voronoi.x;
+  let edgeWidth = fwidth(dist);
+  let dots = 1. - smoothstep(radius - edgeWidth, radius + edgeWidth, dist);
 
-  float shape = voronoi[1];
+  let shape = voronoi.y;
 
-  float mixer = shape * (u_colorsCount - 1.);
-  mixer = (shape - .5 / u_colorsCount) * u_colorsCount;
-  float steps = max(1., u_stepsPerColor);
+  let gradient = steppedColor(shape);
 
-  vec4 gradient = u_colors[0];
-  gradient.rgb *= gradient.a;
-  for (int i = 1; i < ${dotOrbitMeta.maxColorCount}; i++) {
-    if (i >= int(u_colorsCount)) break;
-    float localT = clamp(mixer - float(i - 1), 0.0, 1.0);
-    localT = round(localT * steps) / steps;
-    vec4 c = u_colors[i];
-    c.rgb *= c.a;
-    gradient = mix(gradient, c, localT);
-  }
+  var color = gradient.rgb * dots;
+  var opacity = gradient.a * dots;
 
-  if ((mixer < 0.) || (mixer > (u_colorsCount - 1.))) {
-    float localT = mixer + 1.;
-    if (mixer > (u_colorsCount - 1.)) {
-      localT = mixer - (u_colorsCount - 1.);
-    }
-    localT = round(localT * steps) / steps;
-    vec4 cFst = u_colors[0];
-    cFst.rgb *= cFst.a;
-    vec4 cLast = u_colors[int(u_colorsCount - 1.)];
-    cLast.rgb *= cLast.a;
-    gradient = mix(cLast, cFst, localT);
-  }
-
-  vec3 color = gradient.rgb * dots;
-  float opacity = gradient.a * dots;
-
-  vec3 bgColor = u_colorBack.rgb * u_colorBack.a;
+  let bgColor = u.colorBack.rgb * u.colorBack.a;
   color = color + bgColor * (1. - opacity);
-  opacity = opacity + u_colorBack.a * (1. - opacity);
+  opacity = opacity + u.colorBack.a * (1. - opacity);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-export {
-  dotOrbitFragmentShader,
-  dotOrbitMeta
+`,
 };

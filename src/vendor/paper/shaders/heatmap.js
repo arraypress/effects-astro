@@ -3,34 +3,126 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-const heatmapMeta = {
-  maxColorCount: 10
-};
-const heatmapFragmentShader = `#version 300 es
-precision highp float;
+/*
+ * A WGSL translation of Paper's heatmap shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-in mediump vec2 v_imageUV;
-in mediump vec2 v_objectUV;
-out vec4 fragColor;
+import { declarePI, linearStep, proceduralHash21, blurEdge3x3, premultiply } from '../wgsl.js';
 
-uniform sampler2D u_image;
-uniform float u_time;
+/** The most colours it takes. */
+const maxColorCount = 10;
 
-uniform vec4 u_colorBack;
-uniform vec4 u_colors[${heatmapMeta.maxColorCount}];
-uniform float u_colorsCount;
+/** The logo's longer side in the picture, px. */
+const LOGO_SIZE = 1000;
 
-uniform float u_angle;
-uniform float u_noise;
-uniform float u_innerGlow;
-uniform float u_outerGlow;
-uniform float u_contour;
+/** How far round each pixel the wide blur averages, the narrow one and the outline, px. */
+const WIDE = 150;
+const NARROW = 18;
+const OUTLINE = 5;
 
-#define TWO_PI 6.28318530718
-#define PI 3.14159265358979323846
+/** The room round the logo, px, for the wide blur to fade out in. */
+const ROOM = 375;
 
-float getImgFrame(vec2 uv, float th) {
-  float frame = 1.;
+/**
+ * One channel blurred: each pixel the mean of the square round it, as many times over as asked.
+ *
+ * @param {Uint8ClampedArray} grey The channel, a byte a pixel.
+ * @param {number} width The picture's width, px.
+ * @param {number} height Its height, px.
+ * @param {number} radius How far the square reaches from the pixel, px.
+ * @param {number} [times=1] How many times: three look like a Gaussian blur.
+ * @returns {Uint8ClampedArray} It, blurred.
+ */
+function blurred(grey, width, height, radius, times = 1) {
+	// each entry the sum of all that is above and to the left of it: any square's sum is then four reads
+	const across = width + 1;
+	const sums = new Uint32Array(across * (height + 1));
+	const out = new Uint8ClampedArray(grey.length);
+	for (let y = 0; y < height; y++) {
+		let row = 0;
+		for (let x = 0; x < width; x++) {
+			row += grey[y * width + x];
+			sums[(y + 1) * across + x + 1] = sums[y * across + x + 1] + row;
+		}
+	}
+	for (let y = 0; y < height; y++) {
+		const [top, bottom] = [Math.max(0, y - radius) * across, Math.min(height, y + radius + 1) * across];
+		for (let x = 0; x < width; x++) {
+			const [left, right] = [Math.max(0, x - radius), Math.min(width, x + radius + 1)];
+			const sum = sums[bottom + right] - sums[bottom + left] - sums[top + right] + sums[top + left];
+			out[y * width + x] = Math.round(sum / ((right - left) * ((bottom - top) / across)));
+		}
+	}
+	return times > 1 ? blurred(out, width, height, radius, times - 1) : out;
+}
+
+/**
+ * A logo as the shader reads it: its shape, whatever its colours, dark on light and blurred three ways, with room
+ * round it for the glow.
+ *
+ * @param {HTMLImageElement} logo The logo, loaded: what is opaque in it is its shape.
+ * @returns {HTMLCanvasElement} The picture.
+ */
+function logoHeat(logo) {
+	const { naturalWidth, naturalHeight } = logo;
+	const larger = LOGO_SIZE / Math.max(naturalWidth, naturalHeight);
+	const canvas = document.createElement('canvas');
+	const width = (canvas.width = Math.floor(naturalWidth * larger) + 2 * ROOM);
+	const height = (canvas.height = Math.floor(naturalHeight * larger) + 2 * ROOM);
+	const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d', { willReadFrequently: true }));
+	ctx.drawImage(logo, ROOM, ROOM, width - 2 * ROOM, height - 2 * ROOM);
+
+	const picture = ctx.getImageData(0, 0, width, height);
+	const { data } = picture;
+	const grey = new Uint8ClampedArray(width * height);
+	for (let at = 0; at < grey.length; at++) grey[at] = 255 - data[at * 4 + 3];
+	const channels = [blurred(grey, width, height, OUTLINE), blurred(grey, width, height, WIDE, 3), blurred(grey, width, height, NARROW, 3)];
+	for (let at = 0; at < grey.length; at++) {
+		channels.forEach((channel, i) => (data[at * 4 + i] = channel[at]));
+		data[at * 4 + 3] = 255;
+	}
+	ctx.putImageData(picture, 0, 0);
+	return canvas;
+}
+
+/**
+ * Heatmap: a logo glowing as if warmth moved through it, in and round its shape.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const heatmap = {
+	uniforms: {
+		/** Where a pixel is in the picture (../sizing.js). */
+		imageUV: 'mat3x2f',
+		/** Seconds. */
+		time: 'f32',
+		/** The ground. */
+		colorBack: 'vec4f',
+		/** The colours, from cold to hot, and how many there are. */
+		colors: `array<vec4f, ${maxColorCount}>`,
+		colorsCount: 'f32',
+		/** Which way the warmth moves, degrees. */
+		angle: 'f32',
+		/** How much grain there is in it, 0–1. */
+		noise: 'f32',
+		/** How strongly the shape glows inside and outside, 0–1, and its outline. */
+		innerGlow: 'f32',
+		outerGlow: 'f32',
+		contour: 'f32',
+	},
+	/** The picture as its `prepare` leaves it: red the shape, green a wide blur of it, blue a narrow one. */
+	textures: { image: 'linear' },
+	prepare: logoHeat,
+	shader: `
+${declarePI}
+${linearStep}
+${proceduralHash21}
+${blurEdge3x3('g')}
+${premultiply}
+
+fn getImgFrame(uv: vec2f, th: f32) -> f32 {
+  var frame = 1.;
   frame *= smoothstep(0., th, uv.y);
   frame *= 1. - smoothstep(1. - th, 1., uv.y);
   frame *= smoothstep(0., th, uv.x);
@@ -38,346 +130,188 @@ float getImgFrame(vec2 uv, float th) {
   return frame;
 }
 
-float circle(vec2 uv, vec2 c, vec2 r) {
+fn circle(uv: vec2f, c: vec2f, r: vec2f) -> f32 {
   return 1. - smoothstep(r[0], r[1], length(uv - c));
 }
 
-float lst(float edge0, float edge1, float x) {
-  return clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-}
+fn shadowShape(uv: vec2f, t: f32, contour: f32) -> f32 {
+  var scaledUV = uv;
 
-float sst(float edge0, float edge1, float x) {
-  return smoothstep(edge0, edge1, x);
-}
-
-float shadowShape(vec2 uv, float t, float contour) {
-  vec2 scaledUV = uv;
-
-  // base shape tranjectory
-  float posY = mix(-1., 2., t);
+  // base shape trajectory
+  let posY = mix(-1., 2., t);
 
   // scaleX when it's moving down
   scaledUV.y -= .5;
-  float mainCircleScale = sst(0., .8, posY) * lst(1.4, .9, posY);
-  scaledUV *= vec2(1., 1. + 1.5 * mainCircleScale);
+  let mainCircleScale = smoothstep(0., .8, posY) * lst(1.4, .9, posY);
+  scaledUV *= vec2f(1., 1. + 1.5 * mainCircleScale);
   scaledUV.y += .5;
 
   // base shape
-  float innerR = .4;
-  float outerR = 1. - .3 * (sst(.1, .2, t) * (1. - sst(.2, .5, t)));
-  float s = circle(scaledUV, vec2(.5, posY - .2), vec2(innerR, outerR));
-  float shapeSizing = sst(.2, .3, t) * sst(.6, .3, t);
+  let innerR = .4;
+  let outerR = 1. - .3 * (smoothstep(.1, .2, t) * (1. - smoothstep(.2, .5, t)));
+  var s = circle(scaledUV, vec2f(.5, posY - .2), vec2f(innerR, outerR));
   s = pow(s, 1.4);
   s *= 1.2;
 
   // flat gradient to take over the shadow shape
-  float topFlattener = 0.;
   {
-    float pos = posY - uv.y;
-    float edge = 1.2;
-    topFlattener = lst(-.4, 0., pos) * (1. - sst(.0, edge, pos));
+    let above = posY - uv.y;
+    let edge = 1.2;
+    var topFlattener = lst(-.4, 0., above) * (1. - smoothstep(.0, edge, above));
     topFlattener = pow(topFlattener, 3.);
-    float topFlattenerMixer = (1. - sst(.0, .3, pos));
+    let topFlattenerMixer = (1. - smoothstep(.0, .3, above));
     s = mix(topFlattener, s, topFlattenerMixer);
   }
 
   // apple right circle
   {
-    float visibility = sst(.6, .7, t) * (1. - sst(.8, .9, t));
-    float angle = -2. -t * TWO_PI;
-    float rightCircle = circle(uv, vec2(.95 - .2 * cos(angle), .4 - .1 * sin(angle)), vec2(.15, .3));
+    let visibility = smoothstep(.6, .7, t) * (1. - smoothstep(.8, .9, t));
+    let angle = -2. -t * TWO_PI;
+    var rightCircle = circle(uv, vec2f(.95 - .2 * cos(angle), .4 - .1 * sin(angle)), vec2f(.15, .3));
     rightCircle *= visibility;
     s = mix(s, 0., rightCircle);
   }
 
   // apple top circle
   {
-    float topCircle = circle(uv, vec2(.5, .19), vec2(.05, .25));
-    topCircle += 2. * contour * circle(uv, vec2(.5, .19), vec2(.2, .5));
-    float visibility = .55 * sst(.2, .3, t) * (1. - sst(.3, .45, t));
+    var topCircle = circle(uv, vec2f(.5, .19), vec2f(.05, .25));
+    topCircle += 2. * contour * circle(uv, vec2f(.5, .19), vec2f(.2, .5));
+    let visibility = .55 * smoothstep(.2, .3, t) * (1. - smoothstep(.3, .45, t));
     topCircle *= visibility;
     s = mix(s, 0., topCircle);
   }
 
-  float leafMask = circle(uv, vec2(.53, .13), vec2(.08, .19));
-  leafMask = mix(leafMask, 0., 1. - sst(.4, .54, uv.x));
-  leafMask = mix(0., leafMask, sst(.0, .2, uv.y));
-  leafMask *= (sst(.5, 1.1, posY) * sst(1.5, 1.3, posY));
+  var leafMask = circle(uv, vec2f(.53, .13), vec2f(.08, .19));
+  leafMask = mix(leafMask, 0., 1. - smoothstep(.4, .54, uv.x));
+  leafMask = mix(0., leafMask, smoothstep(.0, .2, uv.y));
+  leafMask *= (smoothstep(.5, 1.1, posY) * (1. - smoothstep(1.3, 1.5, posY)));
   s += leafMask;
 
   // apple bottom circle
   {
-    float visibility = sst(.0, .4, t) * (1. - sst(.6, .8, t));
-    s = mix(s, 0., visibility * circle(uv, vec2(.52, .92), vec2(.09, .25)));
+    let visibility = smoothstep(.0, .4, t) * (1. - smoothstep(.6, .8, t));
+    s = mix(s, 0., visibility * circle(uv, vec2f(.52, .92), vec2f(.09, .25)));
   }
 
   // random balls that are invisible if apple logo is selected
   {
-    float pos = sst(.0, .6, t) * (1. - sst(.6, 1., t));
-    s = mix(s, .5, circle(uv, vec2(.0, 1.2 - .5 * pos), vec2(.1, .3)));
-    s = mix(s, .0, circle(uv, vec2(1., .5 + .5 * pos), vec2(.1, .3)));
+    let along = smoothstep(.0, .6, t) * (1. - smoothstep(.6, 1., t));
+    s = mix(s, .5, circle(uv, vec2f(.0, 1.2 - .5 * along), vec2f(.1, .3)));
+    s = mix(s, .0, circle(uv, vec2f(1., .5 + .5 * along), vec2f(.1, .3)));
 
-    s = mix(s, 1., circle(uv, vec2(.95, .2 + .2 * sst(.3, .4, t) * sst(.7, .5, t)), vec2(.07, .22)));
-    s = mix(s, 1., circle(uv, vec2(.95, .2 + .2 * sst(.3, .4, t) * (1. - sst(.5, .7, t))), vec2(.07, .22)));
-    s /= max(1e-4, sst(1., .85, uv.y));
+    let there = smoothstep(.3, .4, t) * (1. - smoothstep(.5, .7, t));
+    let ball = circle(uv, vec2f(.95, .2 + .2 * there), vec2f(.07, .22));
+    // twice, for a harder edge
+    s = mix(s, 1., ball);
+    s = mix(s, 1., ball);
+    s /= max(1e-4, 1. - smoothstep(.85, 1., uv.y));
   }
 
-  s = clamp(0., 1., s);
-  return s;
+  return min(1., s);
 }
 
-float blurEdge3x3(sampler2D tex, vec2 uv, vec2 dudx, vec2 dudy, float radius, float centerSample) {
-  vec2 texel = 1.0 / vec2(textureSize(tex, 0));
-  vec2 r = radius * texel;
-
-  float w1 = 1.0, w2 = 2.0, w4 = 4.0;
-  float norm = 16.0;
-  float sum = w4 * centerSample;
-
-  sum += w2 * textureGrad(tex, uv + vec2(0.0, -r.y), dudx, dudy).g;
-  sum += w2 * textureGrad(tex, uv + vec2(0.0, r.y), dudx, dudy).g;
-  sum += w2 * textureGrad(tex, uv + vec2(-r.x, 0.0), dudx, dudy).g;
-  sum += w2 * textureGrad(tex, uv + vec2(r.x, 0.0), dudx, dudy).g;
-
-  sum += w1 * textureGrad(tex, uv + vec2(-r.x, -r.y), dudx, dudy).g;
-  sum += w1 * textureGrad(tex, uv + vec2(r.x, -r.y), dudx, dudy).g;
-  sum += w1 * textureGrad(tex, uv + vec2(-r.x, r.y), dudx, dudy).g;
-  sum += w1 * textureGrad(tex, uv + vec2(r.x, r.y), dudx, dudy).g;
-
-  return sum / norm;
-}
-
-void main() {
-  vec2 uv = v_objectUV + .5;
-  uv.y = 1. - uv.y;
-
-  vec2 imgUV = v_imageUV;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  var imgUV = u.imageUV * vec3f(pos.xy, 1.);
   imgUV -= .5;
   imgUV *= 0.5714285714285714;
   imgUV += .5;
-  float imgSoftFrame = getImgFrame(imgUV, .03);
+  let imgSoftFrame = getImgFrame(imgUV, .03);
 
-  vec4 img = texture(u_image, imgUV);
-  vec2 dudx = dFdx(imgUV);
-  vec2 dudy = dFdy(imgUV);
+  var img = textureSample(image, imageSampler, imgUV);
+  let dudx = 0.5714285714285714 * u.imageUV[0];
+  let dudy = 0.5714285714285714 * u.imageUV[1];
 
   if (img.a == 0.) {
-    fragColor = u_colorBack;
-    return;
+    return premultiply(u.colorBack);
   }
 
-  float t = .1 * u_time;
+  var t = .1 * u.time;
   t -= .3;
 
-  float tCopy = t + 1. / 3.;
-  float tCopy2 = t + 2. / 3.;
+  var tCopy = t + 1. / 3.;
+  var tCopy2 = t + 2. / 3.;
 
-  t = mod(t, 1.);
-  tCopy = mod(tCopy, 1.);
-  tCopy2 = mod(tCopy2, 1.);
+  t = fract(t);
+  tCopy = fract(tCopy);
+  tCopy2 = fract(tCopy2);
 
-  vec2 animationUV = imgUV - vec2(.5);
-  float angle = -u_angle * PI / 180.;
-  float cosA = cos(angle);
-  float sinA = sin(angle);
-  animationUV = vec2(
+  var animationUV = imgUV - vec2f(.5);
+  let angle = -u.angle * PI / 180.;
+  let cosA = cos(angle);
+  let sinA = sin(angle);
+  animationUV = vec2f(
   animationUV.x * cosA - animationUV.y * sinA,
   animationUV.x * sinA + animationUV.y * cosA
-  ) + vec2(.5);
+  ) + vec2f(.5);
 
-  float shape = img[0];
+  let shape = img[0];
 
-  img[1] = blurEdge3x3(u_image, imgUV, dudx, dudy, 8., img[1]);
+  img[1] = blurEdge3x3(imgUV, dudx, dudy, 8., img[1]);
 
-  float outerBlur = 1. - mix(1., img[1], shape);
-  float innerBlur = mix(img[1], 0., shape);
-  float contour = mix(img[2], 0., shape);
+  var outerBlur = 1. - mix(1., img[1], shape);
+  let innerBlur = mix(img[1], 0., shape);
+  let contour = mix(img[2], 0., shape);
 
   outerBlur *= imgSoftFrame;
 
-  float shadow = shadowShape(animationUV, t, innerBlur);
-  float shadowCopy = shadowShape(animationUV, tCopy, innerBlur);
-  float shadowCopy2 = shadowShape(animationUV, tCopy2, innerBlur);
+  let shadow = shadowShape(animationUV, t, innerBlur);
+  let shadowCopy = shadowShape(animationUV, tCopy, innerBlur);
+  let shadowCopy2 = shadowShape(animationUV, tCopy2, innerBlur);
 
-  float inner = .8 + .8 * innerBlur;
+  var inner = .8 + .8 * innerBlur;
   inner = mix(inner, 0., shadow);
   inner = mix(inner, 0., shadowCopy);
   inner = mix(inner, 0., shadowCopy2);
 
-  inner *= mix(0., 2., u_innerGlow);
+  inner *= mix(0., 2., u.innerGlow);
 
-  inner += (u_contour * 2.) * contour;
+  inner += (u.contour * 2.) * contour;
   inner = min(1., inner);
   inner *= (1. - shape);
 
-  float outer = 0.;
+  var outer = 0.;
   {
     t *= 3.;
-    t = mod(t - .1, 1.);
+    t = fract(t - .1);
 
     outer = .9 * pow(outerBlur, .8);
-    float y = mod(animationUV.y - t, 1.);
-    float animatedMask = sst(.3, .65, y) * (1. - sst(.65, 1., y));
+    let y = fract(animationUV.y - t);
+    var animatedMask = smoothstep(.3, .65, y) * (1. - smoothstep(.65, 1., y));
     animatedMask = .5 + animatedMask;
     outer *= animatedMask;
-    outer *= mix(0., 5., pow(u_outerGlow, 2.));
+    outer *= mix(0., 5., u.outerGlow * u.outerGlow);
     outer *= imgSoftFrame;
   }
 
   inner = pow(inner, 1.2);
-  float heat = clamp(inner + outer, 0., 1.);
+  var heat = clamp(inner + outer, 0., 1.);
 
-  heat += (.005 + .35 * u_noise) * (fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453123) - .5);
+  // a grain to each pixel, and another against banding
+  let pixel = floor(pos.xy);
+  heat += (.005 + .35 * u.noise) * (hash21(pixel) - .5);
 
-  float mixer = heat * u_colorsCount;
-  vec4 gradient = u_colors[0];
-  gradient.rgb *= gradient.a;
-  float outerShape = 0.;
-  for (int i = 1; i < ${heatmapMeta.maxColorCount + 1}; i++) {
-    if (i > int(u_colorsCount)) break;
-    float m = clamp(mixer - float(i - 1), 0., 1.);
+  let mixer = heat * u.colorsCount;
+  var gradient = premultiply(u.colors[0]);
+  var outerShape = 0.;
+  for (var i = 1; i < ${maxColorCount + 1}; i++) {
+    if (i > i32(u.colorsCount)) { break; }
+    let m = clamp(mixer - f32(i - 1), 0., 1.);
     if (i == 1) {
       outerShape = m;
     }
-    vec4 c = u_colors[i - 1];
-    c.rgb *= c.a;
-    gradient = mix(gradient, c, m);
+    gradient = mix(gradient, premultiply(u.colors[i - 1]), m);
   }
 
-  vec3 color = gradient.rgb * outerShape;
-  float opacity = gradient.a * outerShape;
+  var color = gradient.rgb * outerShape;
+  var opacity = gradient.a * outerShape;
 
-  vec3 bgColor = u_colorBack.rgb * u_colorBack.a;
+  let bgColor = u.colorBack.rgb * u.colorBack.a;
   color = color + bgColor * (1.0 - opacity);
-  opacity = opacity + u_colorBack.a * (1.0 - opacity);
+  opacity = opacity + u.colorBack.a * (1.0 - opacity);
 
-  color += .02 * (fract(sin(dot(uv + 1., vec2(12.9898, 78.233))) * 43758.5453123) - .5);
+  color += .02 * (hash21(pixel + vec2f(57., 131.)) - .5);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-function toProcessedHeatmap(file) {
-  const canvas = document.createElement("canvas");
-  const canvasSize = 1e3;
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.addEventListener("load", () => {
-      if (typeof file === "string" ? file.endsWith(".svg") : file.type === "image/svg+xml") {
-        image.width = canvasSize;
-        image.height = canvasSize;
-      }
-      const ratio = image.naturalWidth / image.naturalHeight;
-      const maxBlur = Math.floor(canvasSize * 0.15);
-      const padding = Math.ceil(maxBlur * 2.5);
-      let imgWidth = canvasSize;
-      let imgHeight = canvasSize;
-      if (ratio > 1) {
-        imgHeight = Math.floor(canvasSize / ratio);
-      } else {
-        imgWidth = Math.floor(canvasSize * ratio);
-      }
-      canvas.width = imgWidth + 2 * padding;
-      canvas.height = imgHeight + 2 * padding;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) {
-        throw new Error("Failed to get canvas 2d context");
-      }
-      ctx.fillStyle = "white";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(image, padding, padding, imgWidth, imgHeight);
-      const { width, height } = canvas;
-      const srcImageData = ctx.getImageData(0, 0, width, height);
-      const src = srcImageData.data;
-      const totalPixels = width * height;
-      const gray = new Uint8ClampedArray(totalPixels);
-      for (let i = 0; i < totalPixels; i++) {
-        const px = i * 4;
-        const r = src[px] ?? 0;
-        const g = src[px + 1] ?? 0;
-        const b = src[px + 2] ?? 0;
-        gray[i] = 0.299 * r + 0.587 * g + 0.114 * b | 0;
-      }
-      const bigBlurRadius = maxBlur;
-      const innerBlurRadius = Math.max(1, Math.round(0.12 * maxBlur));
-      const contourRadius = 5;
-      const bigBlurGray = multiPassBlurGray(gray, width, height, bigBlurRadius, 3);
-      const innerBlurGray = multiPassBlurGray(gray, width, height, innerBlurRadius, 3);
-      const contourGray = multiPassBlurGray(gray, width, height, contourRadius, 1);
-      const processedImageData = ctx.createImageData(width, height);
-      const dst = processedImageData.data;
-      for (let i = 0; i < totalPixels; i++) {
-        const px = i * 4;
-        dst[px] = contourGray[i] ?? 0;
-        dst[px + 1] = bigBlurGray[i] ?? 0;
-        dst[px + 2] = innerBlurGray[i] ?? 0;
-        dst[px + 3] = 255;
-      }
-      ctx.putImageData(processedImageData, 0, 0);
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          reject(new Error("Failed to create PNG blob"));
-          return;
-        }
-        resolve({ blob });
-      }, "image/png");
-    });
-    image.addEventListener("error", () => {
-      reject(new Error("Failed to load image"));
-    });
-    image.src = typeof file === "string" ? file : URL.createObjectURL(file);
-  });
-}
-function blurGray(gray, width, height, radius) {
-  if (radius <= 0) {
-    return gray.slice();
-  }
-  const out = new Uint8ClampedArray(width * height);
-  const integral = new Uint32Array(width * height);
-  for (let y = 0; y < height; y++) {
-    let rowSum = 0;
-    for (let x = 0; x < width; x++) {
-      const idx = y * width + x;
-      const v = gray[idx] ?? 0;
-      rowSum += v;
-      integral[idx] = rowSum + (y > 0 ? integral[idx - width] ?? 0 : 0);
-    }
-  }
-  for (let y = 0; y < height; y++) {
-    const y1 = Math.max(0, y - radius);
-    const y2 = Math.min(height - 1, y + radius);
-    for (let x = 0; x < width; x++) {
-      const x1 = Math.max(0, x - radius);
-      const x2 = Math.min(width - 1, x + radius);
-      const idxA = y2 * width + x2;
-      const idxB = y2 * width + (x1 - 1);
-      const idxC = (y1 - 1) * width + x2;
-      const idxD = (y1 - 1) * width + (x1 - 1);
-      const A = integral[idxA] ?? 0;
-      const B = x1 > 0 ? integral[idxB] ?? 0 : 0;
-      const C = y1 > 0 ? integral[idxC] ?? 0 : 0;
-      const D = x1 > 0 && y1 > 0 ? integral[idxD] ?? 0 : 0;
-      const sum = A - B - C + D;
-      const area = (x2 - x1 + 1) * (y2 - y1 + 1);
-      out[y * width + x] = Math.round(sum / area);
-    }
-  }
-  return out;
-}
-function multiPassBlurGray(gray, width, height, radius, passes) {
-  if (radius <= 0 || passes <= 1) {
-    return blurGray(gray, width, height, radius);
-  }
-  let input = gray;
-  let tmp = gray;
-  for (let p = 0; p < passes; p++) {
-    tmp = blurGray(input, width, height, radius);
-    input = tmp;
-  }
-  return tmp;
-}
-export {
-  heatmapFragmentShader,
-  heatmapMeta,
-  toProcessedHeatmap
+`,
 };
