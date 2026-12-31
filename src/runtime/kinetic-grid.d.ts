@@ -57,6 +57,11 @@ export declare const PULSE_TIMING: { period: number; jitter: number; life: numbe
 /** The ripple's shape at `size` 1, in widths (speeds a second). */
 export declare const WAVE: { speed: number; wavelength: number; sigma: number; spread: number; core: number; amp: number; reach: number };
 
+/** How much strain lights a wire fully. */
+export declare const FULL_STRAIN: number;
+/** A pulse ring's half-width, in cells. */
+export declare const PULSE_BAND: number;
+
 /** Dave Hoskins' Hash without Sine, three in, three out, each 0–1. */
 export declare function hash33(x: number, y: number, z: number): [number, number, number];
 
@@ -71,6 +76,13 @@ export declare function dropsAt(time: number, config?: { drops?: number; offset?
 
 /** The pulse rings alive at a moment: centre (0–1 of the width and height), radius in widths, brightness 0–1. */
 export declare function pulsesAt(time: number, config?: { pulses?: number; offset?: number; size?: number }): { x: number; y: number; radius: number; glow: number }[];
+
+/** The drops and pulses alive at a moment as the shader takes them, four numbers a slot (0 for an empty one): a drop's place in widths, age and envelope; a pulse's centre and radius in cells, and brightness. */
+export declare function gridRipples(
+	time: number,
+	o: { cols: number; size: number; drops?: number; pulses?: number; offset?: number },
+	aspect: number,
+): { drops: Float32Array; pulses: Float32Array };
 
 /** One drop's ripple at a distance (widths) and age (seconds): the radial displacement and its slope. */
 export declare function ripple(r: number, age: number, size?: number): [number, number];

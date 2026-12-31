@@ -13,6 +13,8 @@ export const uniformsOf = (code) => ({
 });
 
 const nothing = () => {};
+/** A 2D context that draws nothing: what is set on it is kept, and every method does nothing. */
+const paper = () => new Proxy({}, { get: (kept, name) => kept[name] ?? nothing });
 
 /** Puts the fake in place; returns what it saw. `off` for a browser without WebGPU, `none` for one with no adapter. */
 export function fakeBrowser({ off = false, none = false } = {}) {
@@ -85,7 +87,10 @@ export function fakeBrowser({ off = false, none = false } = {}) {
 	class Observer { constructor(told) { this.told = told; } observe() {} unobserve() {} disconnect() {} }
 	for (const name of ['ResizeObserver', 'IntersectionObserver', 'MutationObserver']) define(name, Observer);
 	define('Image', class { naturalWidth = 1000; naturalHeight = 800; async decode() { if (/missing/.test(this.src)) throw new Error('no'); } });
-	define('document', { hidden: false, addEventListener: nothing });
+	/** What the page listens to, by event. */
+	const heard = new Map();
+	seen.fire = (type, event) => { for (const told of [...(heard.get(type) ?? [])]) told(event); };
+	define('document', { hidden: false, documentElement: { addEventListener: nothing }, addEventListener: (type, told) => heard.set(type, (heard.get(type) ?? new Set()).add(told)), removeEventListener: (type, told) => heard.get(type)?.delete(told), createElement: () => ({ width: 0, height: 0, style: {}, getContext: paper }) });
 	define('requestAnimationFrame', nothing);
 	console.warn = (...args) => seen.warnings.push(args.map(String).join(' '));
 	return seen;
@@ -96,9 +101,10 @@ export function fakeElement(width = 240, height = 300) {
 	const context = { configured: 0, configure() { this.configured++; }, unconfigure() { this.configured = 0; }, getCurrentTexture: () => ({ createView: () => ({ canvas: true }) }) };
 	const el = {
 		clientWidth: width, clientHeight: height, dataset: {}, context,
-		canvas: { width: 0, height: 0, getContext: (kind) => (kind === 'webgpu' ? context : null), remove() { el.canvas = null; } },
+		canvas: { width: 0, height: 0, style: { removeProperty: nothing }, getContext: (kind) => (kind === 'webgpu' ? context : null), remove() { el.canvas = null; } },
 		querySelector: () => el.canvas,
 		contains: () => false,
+		getBoundingClientRect: () => ({ left: 0, top: 0, width, height }),
 	};
 	return el;
 }

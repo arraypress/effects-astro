@@ -104,10 +104,10 @@ export const PULSE_TIMING = { period: 2.6, jitter: 1.1, life: 1.5 };
 export const WAVE = { speed: 0.1, wavelength: 0.14, sigma: 0.03, spread: 0.018, core: 0.02, amp: 0.006, reach: 0.17 };
 
 /** How much strain lights a wire fully. */
-const FULL_STRAIN = 0.22;
+export const FULL_STRAIN = 0.22;
 
 /** A pulse ring's half-width, in cells: the wire segments whose middles fall within it light up. */
-const PULSE_BAND = 0.55;
+export const PULSE_BAND = 0.55;
 
 /**
  * Where and when a slot's drop for a cycle lands.
@@ -196,6 +196,26 @@ export function pulsesAt(time, config = {}) {
 		live.push({ x: 0.05 + 0.9 * hx, y: 0.05 + 0.9 * hy, radius, glow: smooth(0, 0.08, a) * (1 - a) ** 1.5 });
 	}
 	return live;
+}
+
+/**
+ * The drops and pulses alive at a moment as the shader takes them: four
+ * numbers a slot, all 0 for an empty one.
+ *
+ * @param {number} time Seconds on the clock (already at its speed).
+ * @param {{ cols: number, size: number, drops?: number, pulses?: number, offset?: number }} o The settings.
+ * @param {number} aspect The target's height over its width.
+ * @returns {{ drops: Float32Array, pulses: Float32Array }} Each drop: its place in widths, its age and its
+ *   envelope. Each pulse: its centre and radius in cells, and its brightness.
+ */
+export function gridRipples(time, o, aspect) {
+	const drops = new Float32Array(MAX_DROPS * 4);
+	dropsAt(time, o).forEach((d, i) => drops.set([d.x, d.y * aspect, d.age, d.amp], i * 4));
+	const pulses = new Float32Array(MAX_PULSES * 4);
+	// pulse centres and radii in cells, the rows centred as the grid's are
+	const shift = 0.5 * (aspect * o.cols - Math.floor(aspect * o.cols));
+	pulsesAt(time, o).forEach((p, i) => pulses.set([p.x * o.cols, p.y * aspect * o.cols - shift, p.radius * o.cols, p.glow], i * 4));
+	return { drops, pulses };
 }
 
 /**
@@ -414,8 +434,6 @@ export function kineticGrid(el, config) {
 	let [line, pulse] = gridColors(config).map(lab);
 	const opaque = o.background && o.background !== 'transparent';
 	const bg = opaque ? [...lab(o.background), 1] : [0, 0, 0, 0];
-	const drops = new Float32Array(MAX_DROPS * 4);
-	const pulses = new Float32Array(MAX_PULSES * 4);
 	const start = frameNow();
 	let aspect = 1;
 
@@ -438,12 +456,7 @@ export function kineticGrid(el, config) {
 		},
 		uniforms({ gl, uniform }, now) {
 			const time = ((now - start) / 1000) * speed;
-			drops.fill(0);
-			dropsAt(time, o).forEach((d, i) => drops.set([d.x, d.y * aspect, d.age, d.amp], i * 4));
-			pulses.fill(0);
-			// pulse centres and radii in cells, the rows centred as the grid's are
-			const shift = 0.5 * (aspect * o.cols - Math.floor(aspect * o.cols));
-			pulsesAt(time, { ...o, size }).forEach((p, i) => pulses.set([p.x * o.cols, p.y * aspect * o.cols - shift, p.radius * o.cols, p.glow], i * 4));
+			const { drops, pulses } = gridRipples(time, { ...o, size }, aspect);
 			gl.uniform4fv(uniform('uDrops[0]'), drops);
 			gl.uniform4fv(uniform('uPulses[0]'), pulses);
 			gl.uniform3f(uniform('uLine'), line[0], line[1], line[2]);

@@ -55,13 +55,13 @@ import { pickColors } from './palettes.js';
  */
 
 /** The default colours: amber, coral and electric blue. */
-const COLORS = ['#ffb020', '#ff5a6e', '#2f7bff'];
+export const COLORS = ['#ffb020', '#ff5a6e', '#2f7bff'];
 /** The default ground: near black, a touch cool. */
-const BACKGROUND = '#0d0c10';
+export const BACKGROUND = '#0d0c10';
 /** The clock's start, and the still frame: the hexagon, with a bright stretch on each side. */
 const START = 0;
 /** Corners an outline has: a hexagon's six (a rectangle's four, with one more at the middle of each side). */
-const CORNERS = 6;
+export const CORNERS = 6;
 
 /**
  * The ring's sizes in pixels for a canvas: the hexagon's inradius, the
@@ -135,6 +135,105 @@ export function outline(size, blend) {
 	const hexagon = [R, 0, slant, r, -slant, r, -R, 0, -slant, -r, slant, -r];
 	const rect = [a, 0, a, b, -a, b, -a, 0, -a, -b, a, -b];
 	return new Float32Array(hexagon.map((v, i) => v + (rect[i] - v) * blend));
+}
+
+/**
+ * How the ring stands at a moment, in the canvas's px from the bottom left.
+ *
+ * @typedef {object} RingPose
+ * @property {number} time The ring's clock, seconds.
+ * @property {Float32Array} corners The outline's corners, two floats each, from its centre and before its turn.
+ * @property {[number, number]} centre The ring's centre, from the canvas's.
+ * @property {number} turn How far it is turned, radians.
+ * @property {[number, number, number]} ptr The pointer as the ring follows it, and how strongly (0–1).
+ */
+
+/**
+ * The ring's motion: its clock, and its lean towards the pointer.
+ *
+ * @param {HTMLElement} el The element, for the pointer over it.
+ * @param {HaloRingConfig} config The settings.
+ * @returns {{ step: (dt: number) => void, pose: (size: ReturnType<typeof ringSize>, width: number, height: number) => RingPose }}
+ *   `step` moves it on by some seconds; `pose` gives the ring as it stands, for its sizes and the canvas's.
+ */
+export function ringMotion(el, config) {
+	const shape = config.shape ?? 'morph';
+	const speed = config.speed ?? 1;
+	const interactive = config.interactive !== false;
+	let time = START;
+	/** The pointer's pull: where it is heading (tx, ty), where it is (x, y), 0–1 from the bottom left, and how strong (on, 0–1). */
+	const lean = { tx: 0.5, ty: 0.5, x: 0.5, y: 0.5, on: 0 };
+
+	/**
+	 * Follows the pointer: the lean eases towards it, and fades when it leaves.
+	 *
+	 * @param {number} dt Seconds since the last frame.
+	 */
+	const follow = (dt) => {
+		const p = pointerIn(el);
+		if (p.inside) {
+			if (lean.on < 0.01) Object.assign(lean, { x: p.x, y: p.y });
+			lean.tx = p.x;
+			lean.ty = p.y;
+		}
+		const k = 1 - Math.exp(-dt * 3);
+		lean.x += (lean.tx - lean.x) * k;
+		lean.y += (lean.ty - lean.y) * k;
+		lean.on += ((p.inside ? 1 : 0) - lean.on) * (1 - Math.exp(-dt * 2));
+	};
+
+	/**
+	 * Lets the outline breathe and reach for the pointer: with `morph`, each
+	 * corner drifts in and out a little on its own; the corner nearest the
+	 * pointer is drawn a little towards it.
+	 *
+	 * @param {Float32Array} corners From `outline`, changed in place.
+	 * @param {number} w The canvas's width, px.
+	 * @param {number} h Its height, px.
+	 * @param {number} cx The ring's centre, px right of the canvas's.
+	 * @param {number} cy And px above it.
+	 * @param {number} turn The ring's turn, radians, as the shader applies it.
+	 * @returns {Float32Array} The corners.
+	 */
+	const bend = (corners, w, h, cx, cy, turn) => {
+		const reach = Math.min(w, h) * 0.45;
+		// The pointer in the outline's own frame, as the shader turns it.
+		const px = lean.x * w - w / 2 - cx;
+		const py = lean.y * h - h / 2 - cy;
+		const s = Math.sin(turn);
+		const c = Math.cos(turn);
+		const qx = c * px - s * py;
+		const qy = s * px + c * py;
+		for (let i = 0; i < CORNERS; i++) {
+			const breathe = shape === 'morph' ? 1 + 0.03 * Math.sin(time * 0.37 + i * 2.3) : 1;
+			let x = corners[i * 2] * breathe;
+			let y = corners[i * 2 + 1] * breathe;
+			const near = lean.on * Math.exp(-((qx - x) ** 2 + (qy - y) ** 2) / (reach * reach));
+			x += (qx - x) * 0.08 * near;
+			y += (qy - y) * 0.08 * near;
+			corners[i * 2] = x;
+			corners[i * 2 + 1] = y;
+		}
+		return corners;
+	};
+
+	return {
+		step(dt) {
+			time += dt * speed;
+			if (interactive && canHover()) follow(dt);
+		},
+		pose(size, w, h) {
+			const shorter = Math.min(w, h);
+			// The ring leans a little towards the pointer and turns with it; `morph` also sways on its own.
+			const pull = 0.035 * lean.on;
+			const cx = (lean.x - 0.5) * shorter * pull;
+			const cy = (lean.y - 0.5) * shorter * pull;
+			const sway = shape === 'morph' ? 0.32 * Math.sin(time * 0.13) : 0;
+			const turn = shape === 'rect' ? 0 : sway + (lean.x - 0.5) * 0.12 * lean.on + (size.upright ? Math.PI / 2 : 0);
+			const corners = bend(outline(size, shapeBlend(shape, time)), w, h, cx, cy, turn);
+			return { time, corners, centre: [cx, cy], turn, ptr: [lean.x * w, lean.y * h, lean.on] };
+		},
+	};
 }
 
 const FRAG = `
@@ -224,67 +323,10 @@ void main() {
  */
 export function haloRing(el, config) {
 	const shape = config.shape ?? 'morph';
-	const speed = config.speed ?? 1;
-	const interactive = config.interactive !== false;
 	let palette = paletteUniform(pickColors(config, COLORS));
-	let time = START;
+	const motion = ringMotion(el, config);
 	/** The ring's sizes, from the last resize. @type {ReturnType<typeof ringSize> | null} */
 	let size = null;
-	/** The pointer's pull: where it is heading (tx, ty), where it is (x, y), 0–1 from the bottom left, and how strong (on, 0–1). */
-	const lean = { tx: 0.5, ty: 0.5, x: 0.5, y: 0.5, on: 0 };
-
-	/**
-	 * Follows the pointer: the lean eases towards it, and fades when it leaves.
-	 *
-	 * @param {number} dt Seconds since the last frame.
-	 */
-	const follow = (dt) => {
-		const p = pointerIn(el);
-		if (p.inside) {
-			if (lean.on < 0.01) Object.assign(lean, { x: p.x, y: p.y });
-			lean.tx = p.x;
-			lean.ty = p.y;
-		}
-		const k = 1 - Math.exp(-dt * 3);
-		lean.x += (lean.tx - lean.x) * k;
-		lean.y += (lean.ty - lean.y) * k;
-		lean.on += ((p.inside ? 1 : 0) - lean.on) * (1 - Math.exp(-dt * 2));
-	};
-
-	/**
-	 * Lets the outline breathe and reach for the pointer: with `morph`, each
-	 * corner drifts in and out a little on its own; the corner nearest the
-	 * pointer is drawn a little towards it.
-	 *
-	 * @param {Float32Array} corners From `outline`, changed in place.
-	 * @param {number} w The canvas's width, px.
-	 * @param {number} h Its height, px.
-	 * @param {number} cx The ring's centre, px right of the canvas's.
-	 * @param {number} cy And px above it.
-	 * @param {number} turn The ring's turn, radians, as the shader applies it.
-	 * @returns {Float32Array} The corners.
-	 */
-	const bend = (corners, w, h, cx, cy, turn) => {
-		const reach = Math.min(w, h) * 0.45;
-		// The pointer in the outline's own frame, as the shader turns it.
-		const px = lean.x * w - w / 2 - cx;
-		const py = lean.y * h - h / 2 - cy;
-		const s = Math.sin(turn);
-		const c = Math.cos(turn);
-		const qx = c * px - s * py;
-		const qy = s * px + c * py;
-		for (let i = 0; i < CORNERS; i++) {
-			const breathe = shape === 'morph' ? 1 + 0.03 * Math.sin(time * 0.37 + i * 2.3) : 1;
-			let x = corners[i * 2] * breathe;
-			let y = corners[i * 2 + 1] * breathe;
-			const near = lean.on * Math.exp(-((qx - x) ** 2 + (qy - y) ** 2) / (reach * reach));
-			x += (qx - x) * 0.08 * near;
-			y += (qy - y) * 0.08 * near;
-			corners[i * 2] = x;
-			corners[i * 2 + 1] = y;
-		}
-		return corners;
-	};
 
 	const { stage, stop } = createStage(el, {
 		fragment: FRAG,
@@ -299,24 +341,15 @@ export function haloRing(el, config) {
 			gl.uniform1f(uniform('uWidth'), Math.max(0.5, config.thickness ?? 10) * ratio);
 		},
 		uniforms({ gl, uniform, canvas, still }, _now, dt) {
-			if (!still) {
-				time += dt * speed;
-				if (interactive && canHover()) follow(dt);
-			}
+			if (!still) motion.step(dt);
 			const { width: w, height: h } = canvas;
-			const shorter = Math.min(w, h);
-			// The ring leans a little towards the pointer and turns with it; `morph` also sways on its own.
-			const pull = 0.035 * lean.on;
-			const cx = (lean.x - 0.5) * shorter * pull;
-			const cy = (lean.y - 0.5) * shorter * pull;
-			const sway = shape === 'morph' ? 0.32 * Math.sin(time * 0.13) : 0;
-			const turn = shape === 'rect' ? 0 : sway + (lean.x - 0.5) * 0.12 * lean.on + (size?.upright ? Math.PI / 2 : 0);
-			if (size) gl.uniform2fv(uniform('uCorners'), bend(outline(size, shapeBlend(shape, time)), w, h, cx, cy, turn));
+			const { time, corners, centre, turn, ptr } = motion.pose(/** @type {ReturnType<typeof ringSize>} */ (size), w, h);
+			gl.uniform2fv(uniform('uCorners'), corners);
 			gl.uniform1f(uniform('uTime'), time);
-			gl.uniform2f(uniform('uCentre'), cx, cy);
+			gl.uniform2f(uniform('uCentre'), centre[0], centre[1]);
 			gl.uniform1f(uniform('uTurn'), turn);
 			gl.uniform1f(uniform('uGlow'), Math.max(0, config.glow ?? 1));
-			gl.uniform3f(uniform('uPtr'), lean.x * w, lean.y * h, lean.on);
+			gl.uniform3f(uniform('uPtr'), ptr[0], ptr[1], ptr[2]);
 			gl.uniform3fv(uniform('uPal'), palette);
 			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
 		},

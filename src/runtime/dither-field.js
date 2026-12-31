@@ -40,6 +40,7 @@ import { watchColors } from './mount.js';
 import { GLSL_BAYER, bayer } from './bayer.js';
 import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { dotCanvas } from './dot-canvas.js';
 
 /**
  * @typedef {object} DitherFieldConfig
@@ -88,7 +89,7 @@ export const DITHER_DEFAULTS = {
  * and `warpScale` its features across the width; rings fade out between
  * `fadeFrom` and `fadeTo` widths from the origin.
  */
-const ZONES = { edge: 0.1, core: 0.3, bias: 0.2, inner: 0.8, fuzz: 0.02, gain: 8, lift: 0.12, warp: 1, warpScale: 3, fadeFrom: 1, fadeTo: 1.6 };
+export const ZONES = { edge: 0.1, core: 0.3, bias: 0.2, inner: 0.8, fuzz: 0.02, gain: 8, lift: 0.12, warp: 1, warpScale: 3, fadeFrom: 1, fadeTo: 1.6 };
 
 /** The default colours: the sketch's grey edge and amber core. */
 const AMBER = ['#b4b4b4', '#ffbe50'];
@@ -254,7 +255,7 @@ export function rippleAt(d, time, config = {}) {
  * @param {[number, number] | undefined} offset The field's offset.
  * @returns {number} A phase.
  */
-function phaseOf(offset) {
+export function phaseOf(offset) {
 	const [x, y] = offset ?? [0, 0];
 	return x * 7.31 + y * 3.17;
 }
@@ -358,9 +359,7 @@ export function ditherField(el, config) {
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let [edge, core] = ditherColors(config).map(lab);
 	const bg = config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0];
-	const native = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
-	// Whole screen pixels a dot, so the scaled-up pixels are all the same size.
-	const dotCss = Math.max(1, Math.round(Math.max(0.5, o.dot) * native)) / native;
+	const dots = dotCanvas(el, Math.max(0.5, o.dot));
 	const start = frameNow();
 	const canvas = el.querySelector('canvas');
 
@@ -369,9 +368,8 @@ export function ditherField(el, config) {
 		still: speed <= 0,
 		// One pixel a dot already: never lower it further.
 		adaptive: false,
-		scale: 1 / (dotCss * Math.min(native, 2)),
-		setup({ gl, uniform, canvas }) {
-			canvas.style.imageRendering = 'pixelated';
+		scale: dots.scale,
+		setup({ gl, uniform }) {
 			gl.uniform1f(uniform('uScale'), o.scale);
 			gl.uniform1f(uniform('uContrast'), o.contrast);
 			gl.uniform1f(uniform('uBrightness'), o.brightness);
@@ -383,14 +381,9 @@ export function ditherField(el, config) {
 			gl.uniform1f(uniform('uPhase'), phaseOf(config.offset));
 			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
 		},
-		resize({ gl, uniform, canvas }) {
-			// The element in dots; the canvas rounds up and runs past it (clipped), so every dot is whole.
-			const w = Math.max(1, el.clientWidth / dotCss);
-			const h = Math.max(1, el.clientHeight / dotCss);
-			canvas.width = Math.ceil(w);
-			canvas.height = Math.ceil(h);
-			canvas.style.width = `${canvas.width * dotCss}px`;
-			canvas.style.height = `${canvas.height * dotCss}px`;
+		resize(run) {
+			const { gl, uniform } = run;
+			const [w, h] = dots.fit(run);
 			gl.uniform2f(uniform('uSize'), w, h);
 			gl.uniform2f(uniform('uOrigin'), o.origin[0], (o.origin[1] * h) / w);
 			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
@@ -410,8 +403,6 @@ export function ditherField(el, config) {
 	return () => {
 		stop();
 		unwatch();
-		canvas?.style.removeProperty('width');
-		canvas?.style.removeProperty('height');
-		canvas?.style.removeProperty('image-rendering');
+		dots.clear(canvas);
 	};
 }

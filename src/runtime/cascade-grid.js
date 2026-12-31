@@ -92,10 +92,10 @@ const SKETCH = ['#c9c9c9', '#97cd3a'];
 const ROW = { hex: Math.sqrt(3) / 2, dot: 1 };
 
 /** How `fill` is passed to the shader. */
-const FILLS = { solid: 0, outline: 1, core: 2 };
+export const FILLS = { solid: 0, outline: 1, core: 2 };
 
 /** Spectrum and cascade axes by direction, as `uDir`: the spectrum index is `dot(xy, (col, row))`, the cascade index `dot(zw, (col, row))`. */
-const DIRECTIONS = {
+export const DIRECTIONS = {
 	right: [0, 1, 1, 0],
 	left: [0, 1, -1, 0],
 	down: [1, 0, 0, 1],

@@ -49,5 +49,61 @@ export interface AsciiRainConfig {
 	font?: string;
 }
 
+/** The default palette: a cool readout, cyan and green, near white where it is brightest. */
+export const COOL: string[];
+
+/** What the shader reads of the settings. */
+export interface RainSettings {
+	/** 0 for the cloud, 1 for the waves. */
+	pattern: number;
+	/** How often rows jump. */
+	glitch: number;
+	/** Which way the streaks run across the surface, a unit vector. */
+	dir: [number, number];
+	/** Streak lanes across the surface. */
+	lines: number;
+	/** A streak's length, a share of the gap between them. */
+	trail: number;
+	/** How many lanes have a streak at any time. */
+	density: number;
+	/** A lane's streak width, a share of the lane. */
+	width: number;
+	/** How much each lane's speed differs. */
+	variance: number;
+	/** How tall the waves are. */
+	ripple: number;
+	/** How close together they are. */
+	waves: number;
+	/** How far the surface leans back, radians. */
+	tilt: number;
+	/** How much of the surface fills the frame. */
+	zoom: number;
+	/** How strongly the waves are lit and shaded. */
+	lighting: number;
+}
+
+/** The settings with their defaults, kept to what the shader can take. */
+export function rainSettings(config: AsciiRainConfig): RainSettings;
+
+/** The glyphs' settings with their defaults: the set or characters, and a cell's width over its height. */
+export function rainGlyphs(config: AsciiRainConfig): { glyphs: string; aspect: number };
+
+/** The pointer on the waves, in canvas px from the bottom left. */
+export interface RainPointer {
+	/** Where the ripples are, easing after the pointer. */
+	ptr: [number, number];
+	/** How strong they are, 0–1. */
+	lean: number;
+	/** The last press, and when on the shader's clock (long ago at first). */
+	click: [number, number, number];
+	/** Moves the ripples on by a frame; `on` false lets them fade. */
+	step(canvas: HTMLCanvasElement, on: boolean): void;
+	/** Drops a ring where the element is pressed. */
+	drop(press: PointerEvent, canvas: HTMLCanvasElement, time: number): void;
+}
+
+/** Follows the pointer over the waves in `el`. */
+export function rainPointer(el: HTMLElement): RainPointer;
+
 /** Starts ASCII rain in `el`'s canvas (transparent where there is none). Returns a function that stops it. */
 export function asciiRain(el: HTMLElement, config: AsciiRainConfig): () => void;

@@ -82,6 +82,12 @@ export declare const CELL_DEFAULTS: {
 	dot: { idle: number; reactive: number; fill: 'solid' | 'outline' | 'core' };
 };
 
+/** How `fill` is passed to the shader. */
+export declare const FILLS: Record<'solid' | 'outline' | 'core', number>;
+
+/** Spectrum and cascade axes by direction: the spectrum index is the first two times (column, row), the cascade index the last two. */
+export declare const DIRECTIONS: Record<'right' | 'left' | 'up' | 'down', number[]>;
+
 /** The settings with every default filled in, the cell's own included. */
 export declare function cascadeOptions(config?: CascadeGridConfig): CascadeOptions;
 

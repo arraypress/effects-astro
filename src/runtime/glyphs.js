@@ -32,19 +32,17 @@ export const GLYPH_SETS = {
 };
 
 /**
- * Draws a set of glyphs into a texture: one row, one glyph a cell, each
- * centred and sized to fill the cell's height.
+ * Draws a set of glyphs as a strip: one row, one glyph a cell, each centred
+ * and sized to fill the cell's height, white on clear.
  *
- * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
  * @param {string} glyphs The characters, darkest first (a key of GLYPH_SETS, or the characters themselves).
  * @param {object} [options]
- * @param {number} [options.cell=48] Each glyph's cell height in texture pixels.
+ * @param {number} [options.cell=48] Each glyph's cell height in pixels.
  * @param {number} [options.aspect=0.6] A cell's width over its height.
  * @param {string} [options.font='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'] The font family.
- * @param {number} [options.unit=0] The texture unit to leave it bound on.
- * @returns {{ texture: WebGLTexture, count: number }} The texture and how many glyphs it holds.
+ * @returns {{ canvas: HTMLCanvasElement, count: number }} The strip and how many glyphs it holds.
  */
-export function createGlyphs(gl, glyphs, { cell = 48, aspect = 0.6, font = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', unit = 0 } = {}) {
+export function glyphStrip(glyphs, { cell = 48, aspect = 0.6, font = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' } = {}) {
 	const chars = [...(GLYPH_SETS[/** @type {keyof typeof GLYPH_SETS} */ (glyphs)] ?? glyphs)];
 	const width = Math.round(cell * aspect);
 	const canvas = document.createElement('canvas');
@@ -77,7 +75,20 @@ export function createGlyphs(gl, glyphs, { cell = 48, aspect = 0.6, font = 'ui-m
 	} else {
 		chars.forEach((ch, i) => ctx.fillText(ch, (i + 0.5) * width, cell * 0.52));
 	}
+	return { canvas, count: chars.length };
+}
 
+/**
+ * Draws a set of glyphs into a texture.
+ *
+ * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
+ * @param {string} glyphs The characters, as `glyphStrip` takes them.
+ * @param {{ cell?: number, aspect?: number, font?: string, unit?: number }} [options] `glyphStrip`'s, and `unit`, the
+ *   texture unit to leave it bound on (default 0).
+ * @returns {{ texture: WebGLTexture, count: number }} The texture and how many glyphs it holds.
+ */
+export function createGlyphs(gl, glyphs, { unit = 0, ...options } = {}) {
+	const { canvas, count } = glyphStrip(glyphs, options);
 	const texture = /** @type {WebGLTexture} */ (gl.createTexture());
 	gl.activeTexture(gl.TEXTURE0 + unit);
 	gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -87,7 +98,7 @@ export function createGlyphs(gl, glyphs, { cell = 48, aspect = 0.6, font = 'ui-m
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-	return { texture, count: chars.length };
+	return { texture, count };
 }
 
 /**

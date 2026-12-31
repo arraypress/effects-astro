@@ -257,7 +257,102 @@ void main() {
 `;
 
 /** The default palette: a cool readout, cyan and green, near white where it is brightest. */
-const COOL = ['#7ef9e3', '#9df3b0', '#a5e8ff'];
+export const COOL = ['#7ef9e3', '#9df3b0', '#a5e8ff'];
+
+/**
+ * What the shader reads of the settings.
+ *
+ * @typedef {object} RainSettings
+ * @property {number} pattern 0 for the cloud, 1 for the waves.
+ * @property {number} glitch How often rows jump.
+ * @property {[number, number]} dir Which way the streaks run across the surface, a unit vector.
+ * @property {number} lines Streak lanes across the surface.
+ * @property {number} trail A streak's length, a share of the gap between them.
+ * @property {number} density How many lanes have a streak at any time.
+ * @property {number} width A lane's streak width, a share of the lane.
+ * @property {number} variance How much each lane's speed differs.
+ * @property {number} ripple How tall the waves are.
+ * @property {number} waves How close together they are.
+ * @property {number} tilt How far the surface leans back, radians.
+ * @property {number} zoom How much of the surface fills the frame.
+ * @property {number} lighting How strongly the waves are lit and shaded.
+ */
+
+/**
+ * The settings with their defaults, kept to what the shader can take.
+ *
+ * @param {AsciiRainConfig} config The settings.
+ * @returns {RainSettings} What it reads.
+ */
+export function rainSettings(config) {
+	const angle = ((config.angle ?? 0) * Math.PI) / 180;
+	return {
+		pattern: config.pattern === 'waves' ? 1 : 0,
+		glitch: Math.max(0, config.glitch ?? 1),
+		dir: [Math.cos(angle), -Math.sin(angle)],
+		lines: config.lines ?? 40,
+		trail: Math.min(1, Math.max(0.02, config.trail ?? 0.3)),
+		density: Math.min(1, Math.max(0, config.density ?? 0.7)),
+		width: Math.min(1, Math.max(0.05, config.width ?? 0.9)),
+		variance: config.variance ?? 0.6,
+		ripple: config.ripple ?? 1,
+		waves: config.waves ?? 1,
+		tilt: (Math.min(80, Math.max(0, config.tilt ?? 58)) * Math.PI) / 180,
+		zoom: config.zoom ?? 1,
+		lighting: config.lighting ?? 1,
+	};
+}
+
+/**
+ * The glyphs' settings with their defaults: shapes (`data`) sit in square
+ * cells, type in the usual tall ones.
+ *
+ * @param {AsciiRainConfig} config The settings.
+ * @returns {{ glyphs: string, aspect: number }} The set or characters, and a cell's width over its height.
+ */
+export function rainGlyphs(config) {
+	const glyphs = config.glyphs ?? 'data';
+	return { glyphs, aspect: config.aspect ?? (glyphs === 'data' ? 1 : 0.6) };
+}
+
+/**
+ * The pointer on the waves, in canvas px from the bottom left.
+ *
+ * @typedef {object} RainPointer
+ * @property {[number, number]} ptr Where the ripples are, easing after the pointer.
+ * @property {number} lean How strong they are, 0–1.
+ * @property {[number, number, number]} click The last press, and when on the shader's clock (long ago at first).
+ * @property {(canvas: HTMLCanvasElement, on: boolean) => void} step Moves the ripples on by a frame; `on` false lets them fade.
+ * @property {(press: PointerEvent, canvas: HTMLCanvasElement, time: number) => void} drop Drops a ring where the element is pressed.
+ */
+
+/**
+ * Follows the pointer over the waves.
+ *
+ * @param {HTMLElement} el The element.
+ * @returns {RainPointer} Where it is.
+ */
+export function rainPointer(el) {
+	/** @type {RainPointer} */
+	const at = {
+		ptr: [0, 0],
+		lean: 0,
+		click: [0, 0, -100],
+		step(canvas, on) {
+			const p = on ? pointerIn(el) : null;
+			if (p?.inside) {
+				at.ptr[0] += (p.x * canvas.width - at.ptr[0]) * 0.15;
+				at.ptr[1] += (p.y * canvas.height - at.ptr[1]) * 0.15;
+			}
+			at.lean += ((p?.inside ? 1 : 0) - at.lean) * 0.05;
+		},
+		drop(press, canvas, time) {
+			const p = pressAt(el, press);
+			if (p) at.click = [p.x * canvas.width, p.y * canvas.height, time];
+		},
+	};
+	return at;
+}
 
 /**
  * Starts ASCII rain on an element: a transparent canvas inside it, filling it.
@@ -271,15 +366,10 @@ export function asciiRain(el, config) {
 	const speed = config.speed ?? 1;
 	// A still cloud needs no loop at all: one frame, drawn again only on a resize.
 	const moving = waves || speed > 0;
-	const glyphs = config.glyphs ?? 'data';
-	// Shapes sit in square cells; type in the usual tall ones.
-	const aspect = config.aspect ?? (glyphs === 'data' ? 1 : 0.6);
+	const { glyphs, aspect } = rainGlyphs(config);
 	let palette = paletteUniform(pickColors(config, COOL));
 	const start = frameNow();
-	const ptr = { x: 0, y: 0 };
-	let active = 0;
-	/** The last click: where (canvas px, y up) and when (shader seconds); long ago at first. */
-	const click = { x: 0, y: 0, t: -100 };
+	const pointer = rainPointer(el);
 	/**
 	 * The shader's clock.
 	 *
@@ -292,23 +382,23 @@ export function asciiRain(el, config) {
 		fragment: FRAG,
 		still: !moving,
 		setup({ gl, uniform, still }) {
-			gl.uniform1f(uniform('uPattern'), waves ? 1 : 0);
-			gl.uniform1f(uniform('uGlitch'), Math.max(0, config.glitch ?? 1));
+			const o = rainSettings(config);
+			gl.uniform1f(uniform('uPattern'), o.pattern);
+			gl.uniform1f(uniform('uGlitch'), o.glitch);
 			const { count } = createGlyphs(gl, glyphs, { unit: 0, font: config.font, aspect });
 			gl.uniform1i(uniform('uGlyphs'), 0);
 			gl.uniform1f(uniform('uGlyphCount'), count);
-			const angle = ((config.angle ?? 0) * Math.PI) / 180;
-			gl.uniform2f(uniform('uDir'), Math.cos(angle), -Math.sin(angle));
-			gl.uniform1f(uniform('uLines'), config.lines ?? 40);
-			gl.uniform1f(uniform('uTrail'), Math.min(1, Math.max(0.02, config.trail ?? 0.3)));
-			gl.uniform1f(uniform('uDensity'), Math.min(1, Math.max(0, config.density ?? 0.7)));
-			gl.uniform1f(uniform('uWidth'), Math.min(1, Math.max(0.05, config.width ?? 0.9)));
-			gl.uniform1f(uniform('uVariance'), config.variance ?? 0.6);
-			gl.uniform1f(uniform('uRipple'), config.ripple ?? 1);
-			gl.uniform1f(uniform('uWaves'), config.waves ?? 1);
-			gl.uniform1f(uniform('uTilt'), (Math.min(80, Math.max(0, config.tilt ?? 58)) * Math.PI) / 180);
-			gl.uniform1f(uniform('uZoom'), config.zoom ?? 1);
-			gl.uniform1f(uniform('uLighting'), config.lighting ?? 1);
+			gl.uniform2f(uniform('uDir'), o.dir[0], o.dir[1]);
+			gl.uniform1f(uniform('uLines'), o.lines);
+			gl.uniform1f(uniform('uTrail'), o.trail);
+			gl.uniform1f(uniform('uDensity'), o.density);
+			gl.uniform1f(uniform('uWidth'), o.width);
+			gl.uniform1f(uniform('uVariance'), o.variance);
+			gl.uniform1f(uniform('uRipple'), o.ripple);
+			gl.uniform1f(uniform('uWaves'), o.waves);
+			gl.uniform1f(uniform('uTilt'), o.tilt);
+			gl.uniform1f(uniform('uZoom'), o.zoom);
+			gl.uniform1f(uniform('uLighting'), o.lighting);
 			if (!waves || config.interactive === false || still) return;
 			/**
 			 * Drops a ring where the element is pressed.
@@ -316,8 +406,7 @@ export function asciiRain(el, config) {
 			 * @param {PointerEvent} e The press.
 			 */
 			const drop = (e) => {
-				const at = pressAt(el, e);
-				if (at && stage) Object.assign(click, { x: at.x * stage.canvas.width, y: at.y * stage.canvas.height, t: clock(frameNow()) });
+				if (stage) pointer.drop(e, stage.canvas, clock(frameNow()));
 			};
 			document.addEventListener('pointerdown', drop);
 			return () => document.removeEventListener('pointerdown', drop);
@@ -330,16 +419,11 @@ export function asciiRain(el, config) {
 		},
 		uniforms({ gl, uniform, canvas, still }, now) {
 			// The ripples follow the pointer while it is over the element.
-			const p = waves && config.interactive !== false && !still && canHover() ? pointerIn(el) : null;
-			if (p?.inside) {
-				ptr.x += (p.x * canvas.width - ptr.x) * 0.15;
-				ptr.y += (p.y * canvas.height - ptr.y) * 0.15;
-			}
-			active += ((p?.inside ? 1 : 0) - active) * 0.05;
+			pointer.step(canvas, waves && config.interactive !== false && !still && canHover());
 			gl.uniform1f(uniform('uTime'), clock(now));
-			gl.uniform2f(uniform('uPtr'), ptr.x, ptr.y);
-			gl.uniform1f(uniform('uActive'), active);
-			gl.uniform3f(uniform('uClick'), click.x, click.y, click.t);
+			gl.uniform2f(uniform('uPtr'), pointer.ptr[0], pointer.ptr[1]);
+			gl.uniform1f(uniform('uActive'), pointer.lean);
+			gl.uniform3f(uniform('uClick'), ...pointer.click);
 			gl.uniform3fv(uniform('uPal'), palette);
 		},
 	});

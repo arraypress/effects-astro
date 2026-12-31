@@ -61,6 +61,24 @@ export declare const MESH_DEFAULTS: {
 	breathe: number;
 };
 
+/** The most inner seeds a cell takes (the shader's loop bound). */
+export declare const MAX_INNER: number;
+/** How fast the macro seeds orbit, cycles a second. */
+export declare const ORBIT_HZ: number;
+/** How fast the inner seeds pulse, cycles a second. */
+export declare const PULSE_HZ: number;
+/** The pulse's dead zone: the share of its cycle at rest in the middle. */
+export declare const DEAD_ZONE: number;
+/** How far an inner seed's phase strays from its cell's, a share of the cycle either way. */
+export declare const PHASE_JITTER: number;
+/** How much the driver thickens the lines. */
+export declare const WIDTH_BOOST: number;
+/** The inner lines' width, a share of the macro lines'. */
+export declare const INNER_WIDTH: number;
+
+/** The settings over the defaults; a setting left undefined keeps its default. */
+export declare function withDefaults(config?: VoronoiMeshConfig): typeof MESH_DEFAULTS & VoronoiMeshConfig;
+
 /** Dave Hoskins' Hash without Sine, three in and three out (the shader's `hash33`); each 0–1. */
 export declare function hash33(x: number, y: number, z: number): [number, number, number];
 

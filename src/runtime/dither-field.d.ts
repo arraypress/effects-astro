@@ -52,6 +52,24 @@ export declare const DITHER_DEFAULTS: {
 	origin: [number, number];
 };
 
+/** The dither's zones on the field's 0–1 value and how the rings reach it (each is explained in the module). */
+export declare const ZONES: {
+	edge: number;
+	core: number;
+	bias: number;
+	inner: number;
+	fuzz: number;
+	gain: number;
+	lift: number;
+	warp: number;
+	warpScale: number;
+	fadeFrom: number;
+	fadeTo: number;
+};
+
+/** Where on the ring signal an offset starts it, so two cards ripple apart. */
+export declare function phaseOf(offset: [number, number] | undefined): number;
+
 /** The 8×8 Bayer threshold at a dot, 0–63/64 (it repeats every 8 dots). */
 export declare function bayer(x: number, y: number): number;
 

@@ -47,6 +47,9 @@ export declare const HORIZON_DEFAULTS: {
 	seed: number;
 };
 
+/** The settings, filled with the defaults, with the side's number. */
+export declare function horizonSettings(config: PixelHorizonConfig): typeof HORIZON_DEFAULTS & { sideIndex: number };
+
 /** One frame block for block on a target exactly `cols` by `rows` blocks: each block's chance and whether it shows. */
 export declare function horizonBlocks(config: PixelHorizonConfig, cols: number, rows: number, time?: number): { chance: number; lit: boolean }[][];
 

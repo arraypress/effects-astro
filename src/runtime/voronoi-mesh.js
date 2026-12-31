@@ -86,30 +86,37 @@ export const MESH_DEFAULTS = {
 const STONE = ['#c1c2bc', '#a67676'];
 
 /** The most inner seeds a cell takes (the shader's loop bound). */
-const MAX_INNER = 8;
+export const MAX_INNER = 8;
 /**
- * The furthest a macro seed rests off its square's centre (along each
- * axis) and the widest it orbits, in cells. Together under half a cell
- * (0.42) along each axis, so every seed stays inside its own square and
- * the nearest is always within the pixel's 3×3 neighbourhood.
+ * The furthest a macro seed rests off its square's centre, along each axis,
+ * in cells. With the orbit it is under half a cell (0.42), so every seed
+ * stays inside its own square and the nearest is always within the pixel's
+ * 3×3 neighbourhood.
  */
 const JITTER_REACH = 0.22;
+/** The widest a macro seed orbits, along each axis, in cells. */
 const ORBIT_REACH = 0.2;
-/** The orbit's and the pulse's rates, cycles a second (the sketch's). */
-const ORBIT_HZ = 0.03;
-const PULSE_HZ = 0.05;
-/** The pulse's dead zone (a share of its cycle at rest in the middle) and how far a seed's phase strays from its cell's. */
-const DEAD_ZONE = 0.08;
-const PHASE_JITTER = 0.12;
-/** The driver's two slow waves (radians a second) and the second's phase. */
+/** How fast the macro seeds orbit, cycles a second (the sketch's). */
+export const ORBIT_HZ = 0.03;
+/** How fast the inner seeds pulse, cycles a second (the sketch's). */
+export const PULSE_HZ = 0.05;
+/** The pulse's dead zone: the share of its cycle at rest in the middle. */
+export const DEAD_ZONE = 0.08;
+/** How far an inner seed's phase strays from its cell's, a share of the cycle either way. */
+export const PHASE_JITTER = 0.12;
+/** The driver's first slow wave, radians a second. */
 const W1 = 2 * Math.PI * 0.031;
+/** Its second, radians a second. */
 const W2 = 2 * Math.PI * 0.013;
+/** The second wave's phase, radians. */
 const PHI = 1.3;
-/** How much the driver speeds the clocks (the sketch's), and thickens the lines (gentler than the sketch's 6, for thin card lines). */
+/** How much the driver speeds the clocks (the sketch's). */
 const SPEED_BOOST = 2;
-const WIDTH_BOOST = 1.2;
+/** How much the driver thickens the lines (gentler than the sketch's 6, for thin card lines). */
+export const WIDTH_BOOST = 1.2;
 /** The inner lines' width, a share of the macro lines'. */
-const INNER_WIDTH = 0.7;
+export const INNER_WIDTH = 0.7;
+/** A whole turn, radians. */
 const TAU = 2 * Math.PI;
 
 /**
@@ -237,7 +244,7 @@ void main() {
  * @param {VoronoiMeshConfig} [config] The settings.
  * @returns {typeof MESH_DEFAULTS & VoronoiMeshConfig} Every setting.
  */
-function withDefaults(config = {}) {
+export function withDefaults(config = {}) {
 	const set = Object.fromEntries(Object.entries(config).filter(([, v]) => v !== undefined));
 	return { ...MESH_DEFAULTS, ...set };
 }

@@ -26,6 +26,7 @@ import { GLSL_QUIET, quietUniform } from './glsl.js';
 import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { dotCanvas } from './dot-canvas.js';
 
 /**
  * @typedef {'bottom' | 'left' | 'top' | 'right'} HorizonSide
@@ -115,7 +116,7 @@ void main() {
  * @param {PixelHorizonConfig} config The settings.
  * @returns {typeof HORIZON_DEFAULTS & { sideIndex: number }} The settings.
  */
-function settings(config) {
+export function horizonSettings(config) {
 	const o = { ...HORIZON_DEFAULTS, ...config };
 	return { ...o, sideIndex: Math.max(0, HORIZON_SIDES.indexOf(o.side)) };
 }
@@ -132,7 +133,7 @@ function settings(config) {
  * @returns {{ chance: number, lit: boolean }[][]} Each row's blocks.
  */
 export function horizonBlocks(config, cols, rows, time = 0) {
-	const o = settings(config);
+	const o = horizonSettings(config);
 	const [qx, qy, radius, depth] = quietUniform(config.quiet, cols / rows);
 	const smooth = (/** @type {number} */ e0, /** @type {number} */ e1, /** @type {number} */ x) => {
 		const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -181,7 +182,7 @@ export function horizonColors(config) {
  * @returns {string} The CSS background.
  */
 export function horizonStill(config) {
-	const o = settings(config);
+	const o = horizonSettings(config);
 	const [fill] = horizonColors(config).map((c) => toHex(parseColor(c)));
 	const ground = config.background ?? '#000000';
 	const b = Math.max(2, o.block);
@@ -214,14 +215,12 @@ export function horizonStill(config) {
  * @returns {() => void} Stops it.
  */
 export function pixelHorizon(el, config) {
-	const o = settings(config);
+	const o = horizonSettings(config);
 	const speed = config.speed ?? 1;
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let [fill, edge] = horizonColors(config).map(lab);
 	const bg = config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0];
-	const native = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
-	// Whole screen pixels a block, so the scaled-up pixels are all the same size.
-	const blockCss = Math.max(1, Math.round(Math.max(1, o.block) * native)) / native;
+	const blocks = dotCanvas(el, Math.max(1, o.block));
 	const start = frameNow();
 	const canvas = el.querySelector('canvas');
 
@@ -230,9 +229,8 @@ export function pixelHorizon(el, config) {
 		still: speed <= 0,
 		// One pixel a block already: never lower it further.
 		adaptive: false,
-		scale: 1 / (blockCss * Math.min(native, 2)),
-		setup({ gl, uniform, canvas }) {
-			canvas.style.imageRendering = 'pixelated';
+		scale: blocks.scale,
+		setup({ gl, uniform }) {
 			gl.uniform1f(uniform('uSide'), o.sideIndex);
 			gl.uniform1f(uniform('uLevel'), o.level);
 			gl.uniform1f(uniform('uSpread'), o.spread);
@@ -242,14 +240,9 @@ export function pixelHorizon(el, config) {
 			gl.uniform1f(uniform('uSeed'), o.seed);
 			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
 		},
-		resize({ gl, uniform, canvas }) {
-			// The element in blocks; the canvas rounds up and runs past it (clipped), so every block is whole.
-			const w = Math.max(1, el.clientWidth / blockCss);
-			const h = Math.max(1, el.clientHeight / blockCss);
-			canvas.width = Math.ceil(w);
-			canvas.height = Math.ceil(h);
-			canvas.style.width = `${canvas.width * blockCss}px`;
-			canvas.style.height = `${canvas.height * blockCss}px`;
+		resize(run) {
+			const { gl, uniform } = run;
+			const [w, h] = blocks.fit(run);
 			gl.uniform2f(uniform('uSize'), w, h);
 			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
 		},
@@ -268,8 +261,6 @@ export function pixelHorizon(el, config) {
 	return () => {
 		stop();
 		unwatch();
-		canvas?.style.removeProperty('width');
-		canvas?.style.removeProperty('height');
-		canvas?.style.removeProperty('image-rendering');
+		blocks.clear(canvas);
 	};
 }
