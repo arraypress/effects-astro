@@ -22,7 +22,7 @@
  *
  * Clear where there are no dots (or the `background` colour), so it lays
  * over any ground. A `quiet` area empties the field behind copy. Without
- * WebGL nothing is drawn; with prefers-reduced-motion it is one still frame.
+ * WebGPU nothing is drawn; with prefers-reduced-motion it is one still frame.
  *
  * After `ripple_dither_bg`, a Processing sketch shared with the owner
  * (2026-11-20): the field, the dither zones, the ripple and the tunings are
@@ -33,14 +33,17 @@
  */
 
 import { createStage } from './stage.js';
-import { GLSL_GRADIENT_NOISE, GLSL_NOISE_FIELD, grad, gnoise, noiseField } from './hash-noise.js';
-import { GLSL_OKLAB, parseColor, toOklab, mixOklab, toHex } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
-import { watchColors } from './mount.js';
-import { GLSL_BAYER, bayer } from './bayer.js';
-import { pickColors } from './palettes.js';
-import { frameNow } from './loop.js';
 import { dotCanvas } from './dot-canvas.js';
+import { WGSL_BAYER, WGSL_GRADIENT_NOISE, WGSL_NOISE_FIELD, WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, mixOklab, toHex } from './color.js';
+import { watchColors } from './mount.js';
+import { frameNow } from './loop.js';
+import { grad, gnoise, noiseField } from './hash-noise.js';
+import { bayer } from './bayer.js';
+import { pickColors } from './palettes.js';
+
+/** The 8×8 Bayer threshold at a dot (`./bayer.js`), exported here as before. */
+export { bayer };
 
 /**
  * @typedef {object} DitherFieldConfig
@@ -89,86 +92,10 @@ export const DITHER_DEFAULTS = {
  * and `warpScale` its features across the width; rings fade out between
  * `fadeFrom` and `fadeTo` widths from the origin.
  */
-export const ZONES = { edge: 0.1, core: 0.3, bias: 0.2, inner: 0.8, fuzz: 0.02, gain: 8, lift: 0.12, warp: 1, warpScale: 3, fadeFrom: 1, fadeTo: 1.6 };
+const ZONES = { edge: 0.1, core: 0.3, bias: 0.2, inner: 0.8, fuzz: 0.02, gain: 8, lift: 0.12, warp: 1, warpScale: 3, fadeFrom: 1, fadeTo: 1.6 };
 
 /** The default colours: the sketch's grey edge and amber core. */
 const AMBER = ['#b4b4b4', '#ffbe50'];
-
-/**
- * GLSL (ES 1.00): `float ripplePulse(float s)`, a smooth 1-D noise, 0–1,
- * that the rings are cut from (`ripplePulse` below is the same in
- * JavaScript). The Bayer threshold is `./bayer.js`'s.
- */
-const GLSL_DITHER = `
-${GLSL_BAYER}
-float hash11(float p) {
-	p = fract(p * 0.1031);
-	p *= p + 33.33;
-	p *= p + p;
-	return fract(p);
-}
-float ripplePulse(float s) {
-	float i = floor(s);
-	float f = s - i;
-	float u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-	return smoothstep(0.2, 0.8, mix(hash11(i), hash11(i + 1.0), u));
-}
-`;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform vec2 uSize;
-uniform float uTime;
-uniform float uScale;
-uniform float uContrast;
-uniform float uBrightness;
-uniform float uSteps;
-uniform vec2 uDrift;
-uniform float uEvolve;
-uniform vec2 uOffset;
-uniform vec2 uOrigin;
-uniform vec3 uRipple;
-uniform float uPhase;
-uniform vec3 uEdge;
-uniform vec3 uCore;
-uniform vec4 uBg;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_GRADIENT_NOISE}
-${GLSL_NOISE_FIELD}
-${GLSL_DITHER}
-
-void main() {
-	// One pixel a dot, counted from the top left (the canvas may run a dot past the element).
-	vec2 cell = vec2(floor(gl_FragCoord.x), floor(uRes.y - gl_FragCoord.y));
-	// In widths, so the shapes keep their size whatever the shape of the target.
-	vec2 c = (cell + 0.5) / uSize.x;
-	float t = uTime;
-	float v = noiseField(c * uScale + uOffset + uDrift * t, uEvolve * t, t);
-
-	// The rings: a smooth noise of (t - d / travel), d bent by a slow turbulence.
-	float ws = gnoise(c * ${ZONES.warpScale.toFixed(1)} + uOffset.yx + uDrift * 0.4 * t) - 0.5;
-	float d = distance(c + ws * ${ZONES.warp.toFixed(1)}, uOrigin);
-	float s = (t * uRipple.z - d) * uRipple.y + uPhase;
-	float band = 0.5 + 0.5 * cos(6.2831853 * s);
-	float ring = ripplePulse(s) * band * band * (1.0 - smoothstep(${ZONES.fadeFrom.toFixed(1)}, ${ZONES.fadeTo.toFixed(1)}, d));
-	v = clamp((v - 0.5) * (uContrast + ring * uRipple.x) + 0.5 + uBrightness + ring * uRipple.x * ${(ZONES.lift / ZONES.gain).toFixed(4)}, 0.0, 1.0);
-
-	vec2 q = vec2(c.x - 0.5, (0.5 * uSize.y - (cell.y + 0.5)) / uSize.x) * uSize.x / uSize.y;
-	v *= mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-
-	// Dots from the edge in, packing tighter toward the core; solid from the core on.
-	float near = smoothstep(${ZONES.edge}, ${ZONES.core}, v);
-	float dots = step(bayer8(cell), v + ${ZONES.bias} + near * ${ZONES.inner});
-	float fuzz = grad(cell + 17.0).x * ${ZONES.fuzz};
-	float lit = mix(dots, 1.0, step(${ZONES.core}, v)) * step(${ZONES.edge} + fuzz, v);
-
-	float tone = uSteps > 0.5 ? floor(v * uSteps + 0.5) / uSteps : v;
-	vec3 col = fromOklab(mix(uEdge, uCore, smoothstep(0.35, 0.75, tone)));
-	gl_FragColor = vec4(col * lit + uBg.rgb * uBg.a * (1.0 - lit), lit + uBg.a * (1.0 - lit));
-}
-`;
 
 /**
  * The fractional part.
@@ -198,9 +125,6 @@ const smooth = (e0, e1, x) => {
  * @returns {number} 0–1, flat at both ends.
  */
 const quintic = (f) => f * f * f * (f * (f * 6 - 15) + 10);
-
-/** The 8×8 Bayer threshold at a dot (`./bayer.js`), exported here as before. */
-export { bayer };
 
 /**
  * A hash of one number (the shader's `hash11`): Dave Hoskins' Hash without
@@ -255,7 +179,7 @@ export function rippleAt(d, time, config = {}) {
  * @param {[number, number] | undefined} offset The field's offset.
  * @returns {number} A phase.
  */
-export function phaseOf(offset) {
+function phaseOf(offset) {
 	const [x, y] = offset ?? [0, 0];
 	return x * 7.31 + y * 3.17;
 }
@@ -314,7 +238,7 @@ export function ditherColors(config) {
 
 /**
  * A CSS `background` that stands in for the field before the shader starts
- * and without WebGL: the ground, a dim checker of dots (the dither at half
+ * and without WebGPU: the ground, a dim checker of dots (the dither at half
  * strength) under a glow of the core colour around the ring origin and a
  * pool of the edge colour across from it, and the quiet area left to the
  * ground.
@@ -345,6 +269,102 @@ export function ditherStill(config) {
 		.join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	/** The element in dots, which may end part of the way through one. */
+	size: 'vec2f',
+	/** Seconds, at the effect's speed. */
+	time: 'f32',
+	/** Noise features across the width. */
+	scale: 'f32',
+	/** How hard the edges are. */
+	contrast: 'f32',
+	/** Shifts the whole field. */
+	brightness: 'f32',
+	/** Colour bands across the field; 0 blends smoothly. */
+	steps: 'f32',
+	/** How fast the field pans, noise features a second. */
+	drift: 'vec2f',
+	/** How fast the shapes morph. */
+	evolve: 'f32',
+	/** Where the field starts. */
+	offset: 'vec2f',
+	/** Where the rings start, widths from the top left. */
+	origin: 'vec2f',
+	/** How far a full ring lifts the contrast, rings across the width, and how fast they travel, widths a second. */
+	ripple: 'vec3f',
+	/** Where on the ring signal it starts. */
+	phase: 'f32',
+	/** The dim edge's colour, Oklab. */
+	edge: 'vec3f',
+	/** The bright core's colour, Oklab. */
+	core: 'vec3f',
+	/** The ground behind the dots, sRGB and its opacity; all 0 for none. */
+	bg: 'vec4f',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+};
+
+/**
+ * WGSL: `ripplePulse(s: f32)`, a smooth 1-D noise, 0–1, that the rings are
+ * cut from (`ripplePulse` in ./dither-field.js is the same in JavaScript).
+ * The Bayer threshold is WGSL_BAYER's.
+ */
+const WGSL_DITHER = `
+${WGSL_BAYER}
+fn hash11(n: f32) -> f32 {
+	var p = fract(n * 0.1031);
+	p *= p + 33.33;
+	p *= p + p;
+	return fract(p);
+}
+fn ripplePulse(s: f32) -> f32 {
+	let i = floor(s);
+	let f = s - i;
+	let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	return smoothstep(0.2, 0.8, mix(hash11(i), hash11(i + 1.0), w));
+}
+`;
+
+/** The shader, run once a dot: the field and its rings there, and whether the dither lights it. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_GRADIENT_NOISE}
+${WGSL_NOISE_FIELD}
+${WGSL_DITHER}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// One pixel a dot, counted from the top left (the canvas may run a dot past the element).
+	let cell = floor(pos.xy);
+	// In widths, so the shapes keep their size whatever the shape of the target.
+	let c = (cell + 0.5) / u.size.x;
+	let t = u.time;
+	var v = noiseField(c * u.scale + u.offset + u.drift * t, u.evolve * t, t);
+
+	// The rings: a smooth noise of (t - d / travel), d bent by a slow turbulence.
+	let ws = gnoise(c * ${ZONES.warpScale.toFixed(1)} + u.offset.yx + u.drift * 0.4 * t) - 0.5;
+	let d = distance(c + ws * ${ZONES.warp.toFixed(1)}, u.origin);
+	let s = (t * u.ripple.z - d) * u.ripple.y + u.phase;
+	let band = 0.5 + 0.5 * cos(6.2831853 * s);
+	let ring = ripplePulse(s) * band * band * (1.0 - smoothstep(${ZONES.fadeFrom.toFixed(1)}, ${ZONES.fadeTo.toFixed(1)}, d));
+	v = clamp((v - 0.5) * (u.contrast + ring * u.ripple.x) + 0.5 + u.brightness + ring * u.ripple.x * ${(ZONES.lift / ZONES.gain).toFixed(4)}, 0.0, 1.0);
+
+	let q = vec2f(c.x - 0.5, (0.5 * u.size.y - (cell.y + 0.5)) / u.size.x) * u.size.x / u.size.y;
+	v *= mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+
+	// Dots from the edge in, packing tighter toward the core; solid from the core on.
+	let near = smoothstep(${ZONES.edge}, ${ZONES.core}, v);
+	let dots = step(bayer8(cell), v + ${ZONES.bias} + near * ${ZONES.inner});
+	let fuzz = grad(cell + 17.0).x * ${ZONES.fuzz};
+	let lit = mix(dots, 1.0, step(${ZONES.core}, v)) * step(${ZONES.edge} + fuzz, v);
+
+	let tone = select(v, floor(v * u.steps + 0.5) / u.steps, u.steps > 0.5);
+	let col = fromOklab(mix(u.edge, u.core, smoothstep(0.35, 0.75, tone)));
+	return vec4f(col * lit + u.bg.rgb * u.bg.a * (1.0 - lit), lit + u.bg.a * (1.0 - lit));
+}
+`;
+
 /**
  * Starts the field on an element: a canvas inside it (its first), one
  * pixel a dot, scaled up to cover it with square pixels.
@@ -356,42 +376,40 @@ export function ditherStill(config) {
 export function ditherField(el, config) {
 	const o = { ...DITHER_DEFAULTS, ...config };
 	const speed = config.speed ?? 1;
+	/** A CSS colour in Oklab. */
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let [edge, core] = ditherColors(config).map(lab);
-	const bg = config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0];
 	const dots = dotCanvas(el, Math.max(0.5, o.dot));
 	const start = frameNow();
 	const canvas = el.querySelector('canvas');
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		still: speed <= 0,
 		// One pixel a dot already: never lower it further.
 		adaptive: false,
 		scale: dots.scale,
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uScale'), o.scale);
-			gl.uniform1f(uniform('uContrast'), o.contrast);
-			gl.uniform1f(uniform('uBrightness'), o.brightness);
-			gl.uniform1f(uniform('uSteps'), o.steps);
-			gl.uniform2f(uniform('uDrift'), o.drift[0], o.drift[1]);
-			gl.uniform1f(uniform('uEvolve'), o.evolve);
-			gl.uniform2f(uniform('uOffset'), ...(config.offset ?? [0, 0]));
-			gl.uniform3f(uniform('uRipple'), ZONES.gain * Math.max(0, o.ripple), o.rings, o.rippleSpeed);
-			gl.uniform1f(uniform('uPhase'), phaseOf(config.offset));
-			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
+		setup({ set }) {
+			set({
+				scale: o.scale,
+				contrast: o.contrast,
+				brightness: o.brightness,
+				steps: o.steps,
+				drift: o.drift,
+				evolve: o.evolve,
+				offset: config.offset ?? [0, 0],
+				ripple: [ZONES.gain * Math.max(0, o.ripple), o.rings, o.rippleSpeed],
+				phase: phaseOf(config.offset),
+				bg: config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0],
+			});
 		},
 		resize(run) {
-			const { gl, uniform } = run;
 			const [w, h] = dots.fit(run);
-			gl.uniform2f(uniform('uSize'), w, h);
-			gl.uniform2f(uniform('uOrigin'), o.origin[0], (o.origin[1] * h) / w);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
+			run.set({ size: [w, h], origin: [o.origin[0], (o.origin[1] * h) / w], quiet: quietUniform(config.quiet, w / h) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, speed));
-			gl.uniform3f(uniform('uEdge'), edge[0], edge[1], edge[2]);
-			gl.uniform3f(uniform('uCore'), core[0], core[1], core[2]);
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, speed), edge, core });
 		},
 	});
 	if (!stage) return stop;

@@ -1,32 +1,18 @@
 /**
  * @module @arraypress/effects-astro/points
  *
- * Particles drawn as points: a buffer of per-particle data (read as the
- * vertex attribute `p`, a vec4), a program the effect writes the motion
- * for, and soft round dots added together so where they crowd they glow.
+ * Particles drawn as soft round dots: a buffer of per-particle data, a
+ * function the effect writes to place, size and colour each one, and dots
+ * added together so where they crowd they glow.
  *
- * Drawn once, or three times with the red, green and blue drawn a little
- * apart (`aberration`), so every dot fringes like light through a cheap
- * lens. The vertex shader adds `uShift` (clip space) to its position for
- * that, and gets `uRes`, `uTime` and `uRatio` (the pixel ratio, for sizes
- * in CSS px).
+ * Every particle is a square of its size facing the viewer: an instance of
+ * four corners, spread out in the vertex shader. Drawn once, or three times
+ * with the red, green and blue a little apart (`aberration`), so every dot
+ * fringes like light through a cheap lens.
  */
 
-import { createProgram } from './gl.js';
-
-/**
- * GLSL for a vertex shader: rotations and a gentle perspective, for points
- * in a small 3D scene centred on the origin.
- */
-export const GLSL_PROJECT = `
-vec3 rotateX(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x, c * v.y - s * v.z, s * v.y + c * v.z); }
-vec3 rotateY(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
-// A point in the scene to clip space: x scaled to the canvas's aspect, nearer points larger.
-vec4 project(vec3 v, float aspect) {
-	float w = 1.0 + v.z * 0.45;
-	return vec4(v.x / aspect, v.y, 0.0, w);
-}
-`;
+import { createPass } from './pass.js';
+import { vertexBuffer } from './gpu.js';
 
 /**
  * GLSL_PROJECT's rotations and perspective in JavaScript, for placing
@@ -51,18 +37,6 @@ export function projectPoint([x, y, z], turnY, turnX, aspect) {
 	return { x: (x1 / aspect / w) * 0.5 + 0.5, y: 0.5 - (y2 / w) * 0.5 };
 }
 
-/** The fragment shader every point effect shares: a soft round dot, in its colour, added up. */
-const DOT = `
-precision highp float;
-varying vec3 vColour;
-varying float vAlpha;
-void main() {
-	float d = length(gl_PointCoord - 0.5);
-	float a = smoothstep(0.5, 0.15, d) * vAlpha;
-	gl_FragColor = vec4(vColour * a, a);
-}
-`;
-
 /**
  * @typedef {object} Points
  * @property {import('./gl.js').Program} program The points' program.
@@ -77,54 +51,115 @@ void main() {
  */
 
 /**
+ * WGSL: `rotateX(v, a)`, `rotateY(v, a)` and `project(v, aspect)`, rotations and a gentle perspective for points in a
+ * small 3D scene centred on the origin (`projectPoint`, ./points.js, is the same in JavaScript).
+ */
+export const WGSL_PROJECT = `
+fn rotateX(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x, c * v.y - s * v.z, s * v.y + c * v.z); }
+fn rotateY(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
+// A point in the scene to clip space: x scaled to the canvas's aspect, nearer points larger.
+fn project(v: vec3f, aspect: f32) -> vec4f {
+	let w = 1.0 + v.z * 0.45;
+	return vec4f(v.x / aspect, v.y, 0.0, w);
+}
+`;
+
+/** What the effect's `particle` gives and its sprite is handed, and the square between them. */
+const SQUARE = `
+// Where a particle is (clip space), how wide it is (px), its colour and how strong it is.
+struct Particle { pos: vec4f, size: f32, colour: vec3f, alpha: f32 }
+// A place on a particle's square: 0 to 1 across and down it, and what the particle is.
+struct Sprite {
+	@builtin(position) pos: vec4f,
+	@location(0) at: vec2f,
+	@location(1) @interpolate(flat) colour: vec3f,
+	@location(2) @interpolate(flat) alpha: f32,
+	@location(3) @interpolate(flat) size: f32,
+}
+@vertex fn vs(@location(0) p: vec4f, @builtin(vertex_index) i: u32) -> Sprite {
+	let q = particle(p);
+	let corner = vec2f(f32(i & 1u), f32(i >> 1u));
+	// at least a pixel wide, or it could fall between pixels and flicker
+	let size = max(q.size, 1.0);
+	let off = (corner - 0.5) * size + vec2f(u.shift, 0.0);
+	return Sprite(q.pos + vec4f(off * 2.0 / u.res * q.pos.w, 0.0, 0.0), vec2f(corner.x, 1.0 - corner.y), q.colour * u.channel, q.alpha, q.size);
+}
+`;
+
+/** The sprite the point effects share: a soft round dot, in its colour. */
+const DOT = `
+@fragment fn fs(dot: Sprite) -> @location(0) vec4f {
+	let d = length(dot.at - 0.5);
+	let a = (1.0 - smoothstep(0.15, 0.5, d)) * dot.alpha;
+	return vec4f(dot.colour * a, a);
+}
+`;
+
+/** One draw of everything, or a draw for each colour channel: what it keeps of the colour, and which way it is moved. */
+/** @type {[number[], number][]} */
+const WHOLE = [[[1, 1, 1], 0]];
+/** @type {[number[], number][]} */
+const APART = [[[1, 0, 0], -1], [[0, 1, 0], 0], [[0, 0, 1], 1]];
+
+/** Numbers a particle: the effect's own four. */
+const FLOATS = 4;
+
+/**
+ * @typedef {object} PointsOptions
+ * @property {string} code WGSL with `fn particle(p: vec4f) -> Particle`: what each particle's four numbers mean. It gives
+ *   `Particle(pos, size, colour, alpha)`: clip space, px across, 0–1 a channel, and a strength.
+ * @property {Record<string, string>} [uniforms] What it reads as `u.name`, with their WGSL types. `u.res`, the target's size in pixels, is
+ *   always there and has to be set; `shift` and `channel` are taken.
+ * @property {string} [sprite] A fragment entry `fs(sprite: Sprite)` of its own in place of the soft round dot: it reads `sprite.at` (0–1 across
+ *   and down the square), `sprite.colour`, `sprite.alpha` and `sprite.size`.
+ * @property {'add' | 'max'} [blend='add'] Whether dots that overlap add up, or the brighter shows.
+ * @property {GPUTextureFormat} [format] The target's format; default the canvas's.
+ *
+ * @typedef {object} Points
+ * @property {(values: Record<string, import('./uniforms.js').UniformValue>) => void} set Sets some of the uniforms; they keep until changed.
+ * @property {(data: Float32Array) => void} upload Replaces the particles, four numbers each. It may be called every frame, before `draw`.
+ * @property {() => number} count How many particles there are.
+ * @property {(render: GPURenderPassEncoder, aberration?: number) => void} draw Draws them into an open render pass: once, or with
+ *   `aberration` over 0 three times, red, green and blue that many pixels apart.
+ * @property {() => void} destroy Frees its buffers.
+ */
+
+/**
  * Makes a point renderer.
  *
- * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
- * @param {string} vertex The effect's vertex shader: reads `attribute vec4 p`,
- *   writes `gl_Position`, `gl_PointSize`, `vColour` and `vAlpha`, and adds
- *   `uniform vec2 uShift` to its clip position.
- * @param {string} [fragment] A sprite of its own instead of the soft round dot
- *   (reading `vColour` and `vAlpha`; what it writes is added up).
- * @returns {Points | null} The renderer, or null with the reason in the console.
+ * @param {import('./gpu.js').Gpu} gpu The device.
+ * @param {PointsOptions} options What a particle is, and what it is drawn into.
+ * @returns {Promise<Points>} The renderer, with no particles yet.
+ * @throws {Error} When the shader does not compile.
  */
-export function createPoints(gl, vertex, fragment = DOT) {
-	const program = createProgram(gl, vertex, fragment);
-	if (!program) return null;
-	const buffer = gl.createBuffer();
+export async function createPoints(gpu, { code, uniforms, sprite = DOT, blend = 'add', format }) {
+	const pass = await createPass(gpu, {
+		code: `${SQUARE}${code}${sprite}`,
+		uniforms: { res: 'vec2f', shift: 'f32', channel: 'vec3f', ...uniforms },
+		buffers: [{ arrayStride: FLOATS * 4, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+		topology: 'triangle-strip',
+		blend,
+		format,
+	});
+	const particles = vertexBuffer(gpu);
 	let count = 0;
-
-	/** Binds the buffer to attribute 0, four floats a particle. */
-	const bind = () => {
-		gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-		gl.enableVertexAttribArray(0);
-		gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
-	};
-
 	return {
-		program,
+		set: pass.set,
 		upload(data) {
-			gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-			if (count && data.length === count * 4) gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
-			else gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-			count = data.length / 4;
+			particles.write(data);
+			count = data.length / FLOATS;
 		},
 		count: () => count,
-		bind,
-		passes(aberration, draw) {
-			bind();
-			gl.useProgram(program.program);
-			gl.enable(gl.BLEND);
-			gl.blendFunc(gl.ONE, gl.ONE);
-			const split = aberration;
-			const channels = split > 0 ? [[1, 0, 0, -split], [0, 1, 0, 0], [0, 0, 1, split]] : [[1, 1, 1, 0]];
-			for (const [r, g, b, dx] of channels) {
-				gl.colorMask(!!r, !!g, !!b, true);
-				gl.uniform2f(program.uniform('uShift'), (dx * 2) / gl.drawingBufferWidth, 0);
-				draw();
-				gl.drawArrays(gl.POINTS, 0, count);
+		draw(render, aberration = 0) {
+			if (!count) return;
+			for (const [channel, way] of aberration > 0 ? APART : WHOLE) {
+				pass.set({ channel, shift: way * aberration });
+				pass.draw(render, { vertices: 4, instances: count, buffers: [particles.buffer()] });
 			}
-			gl.colorMask(true, true, true, true);
-			gl.disable(gl.BLEND);
+		},
+		destroy() {
+			pass.destroy();
+			particles.destroy();
 		},
 	};
 }

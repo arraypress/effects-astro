@@ -48,7 +48,7 @@ export interface SeedOptions {
 }
 
 /** The settings' defaults, shared by the shader and the JavaScript twins. */
-export declare const MESH_DEFAULTS: {
+export const MESH_DEFAULTS: {
 	background: string;
 	cells: number;
 	inner: number;
@@ -61,59 +61,41 @@ export declare const MESH_DEFAULTS: {
 	breathe: number;
 };
 
-/** The most inner seeds a cell takes (the shader's loop bound). */
-export declare const MAX_INNER: number;
-/** How fast the macro seeds orbit, cycles a second. */
-export declare const ORBIT_HZ: number;
-/** How fast the inner seeds pulse, cycles a second. */
-export declare const PULSE_HZ: number;
-/** The pulse's dead zone: the share of its cycle at rest in the middle. */
-export declare const DEAD_ZONE: number;
-/** How far an inner seed's phase strays from its cell's, a share of the cycle either way. */
-export declare const PHASE_JITTER: number;
-/** How much the driver thickens the lines. */
-export declare const WIDTH_BOOST: number;
-/** The inner lines' width, a share of the macro lines'. */
-export declare const INNER_WIDTH: number;
-
-/** The settings over the defaults; a setting left undefined keeps its default. */
-export declare function withDefaults(config?: VoronoiMeshConfig): typeof MESH_DEFAULTS & VoronoiMeshConfig;
-
 /** Dave Hoskins' Hash without Sine, three in and three out (the shader's `hash33`); each 0–1. */
-export declare function hash33(x: number, y: number, z: number): [number, number, number];
+export function hash33(x: number, y: number, z: number): [number, number, number];
 
 /** The slow driver at a time (seconds, at the effect's speed): 0 to `breathe`. */
-export declare function driveAt(t: number, breathe?: number): number;
+export function driveAt(t: number, breathe?: number): number;
 
 /** The seeds' clock at a time: the integral of `1 + 2 · driveAt`, in closed form; 0 at 0. */
-export declare function clockAt(t: number, breathe?: number): number;
+export function clockAt(t: number, breathe?: number): number;
 
 /** The pulse's shape over one cycle (0–1): at rest through the dead zone, a squared sine out to 1 halfway and back. */
-export declare function pulseWave(t: number): number;
+export function pulseWave(t: number): number;
 
 /** The settings, with defaults, as the seeds take them (in cells). */
-export declare function seedOptions(config?: VoronoiMeshConfig): SeedOptions;
+export function seedOptions(config?: VoronoiMeshConfig): SeedOptions;
 
 /** The macro seed for the grid square at (cx, cy), at a clock (`clockAt`), in cells. */
-export declare function macroSeed(cx: number, cy: number, clock: number, options?: SeedOptions): [number, number];
+export function macroSeed(cx: number, cy: number, clock: number, options?: SeedOptions): [number, number];
 
 /** A macro cell's inner seeds at a clock, in cells. */
-export declare function innerSeeds(cx: number, cy: number, clock: number, options?: SeedOptions): [number, number][];
+export function innerSeeds(cx: number, cy: number, clock: number, options?: SeedOptions): [number, number][];
 
 /** The macro tier at a point (in cells), as the shader finds it: the nearest seed's square, the seed, and the distance to its cell's border. */
-export declare function macroAt(x: number, y: number, clock: number, options?: SeedOptions): { cell: [number, number]; seed: [number, number]; edge: number };
+export function macroAt(x: number, y: number, clock: number, options?: SeedOptions): { cell: [number, number]; seed: [number, number]; edge: number };
 
 /** One frame's macro and inner cells as polygons, in CSS px from the top left. */
-export declare function meshPolygons(config: VoronoiMeshConfig, width: number, height: number, time?: number): { macro: [number, number][][]; inner: [number, number][][] };
+export function meshPolygons(config: VoronoiMeshConfig, width: number, height: number, time?: number): { macro: [number, number][][]; inner: [number, number][][] };
 
 /** The two line colours as the shader takes them: the macro lines' and the inner lines'. */
-export declare function meshColors(config: VoronoiMeshConfig): [string, string];
+export function meshColors(config: VoronoiMeshConfig): [string, string];
 
 /** One frame as an SVG's markup: the ground, both tiers' lines and the quiet area. */
-export declare function meshSvg(config: VoronoiMeshConfig, width: number, height: number, time?: number): string;
+export function meshSvg(config: VoronoiMeshConfig, width: number, height: number, time?: number): string;
 
-/** One frame as a CSS `background` value (the SVG as a data URL over the ground), for the still shown before the shader starts and without WebGL. */
-export declare function meshStill(config: VoronoiMeshConfig, width: number, height: number, time?: number): string;
+/** One frame as a CSS `background` value (the SVG as a data URL over the ground), for the still shown before the shader starts and without WebGPU. */
+export function meshStill(config: VoronoiMeshConfig, width: number, height: number, time?: number): string;
 
 /** Starts the mesh on an element (its first canvas is drawn into). Returns a function that stops it. */
-export declare function voronoiMesh(el: HTMLElement, config: VoronoiMeshConfig): () => void;
+export function voronoiMesh(el: HTMLElement, config: VoronoiMeshConfig): () => void;

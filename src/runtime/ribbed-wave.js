@@ -18,17 +18,16 @@
  *
  * Every clock is in seconds and nothing is kept between frames; the ridges
  * and the light are here in plain JavaScript too (`ridgeAt`, `lightAt`).
- * Opaque: it paints its `background` everywhere. Without WebGL nothing is
+ * Opaque: it paints its `background` everywhere. Without WebGPU nothing is
  * drawn; with prefers-reduced-motion it is one still frame.
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
-import { GLSL_HASH33 } from './hash-noise.js';
-import { GLSL_OKLAB, parseColor, toOklab, toHex, mixOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_OKLAB, WGSL_HASH33, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, toHex, mixOklab } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {'wave' | 'fan'} RibMode
@@ -86,129 +85,9 @@ export const RIB_DEFAULTS = {
 const COPPER = ['#4a1a0c', '#c2643a', '#ffd2a8'];
 
 /** How far the second wave's ridges lean across (it must stay under 1 / (0.45 × amplitude) so ridges never cross). */
-export const RIB_CROSS = 2.1;
+const RIB_CROSS = 2.1;
 /** How far the light swings either way, in radians. */
 const SWING = 0.3;
-
-/**
- * GLSL: `ridge(q, t, u, g, tilt)`, the ridge coordinate at a point (heights from the middle, y down), its gradient,
- * and the slow tilt the wave gives the whole surface. `ridgeAt` below is the same in JavaScript.
- */
-const GLSL_RIDGE = `
-uniform float uMode;
-uniform float uRidges;
-uniform vec2 uDir;
-uniform float uAmp;
-uniform float uWaves;
-uniform float uTwist;
-uniform vec2 uCentre;
-uniform float uRate;
-uniform float uSeed;
-void ridge(vec2 q, float t, out float u, out vec2 g, out vec2 tilt) {
-	float ph = 6.2831853 * uRate * t + uSeed;
-	float k = 6.2831853 * uWaves;
-	if (uMode < 0.5) {
-		vec2 nrm = vec2(-uDir.y, uDir.x);
-		float a = dot(q, uDir);
-		float c = dot(q, nrm);
-		float a2 = k * 0.57 * a + ${RIB_CROSS.toFixed(2)} * c - ph * 0.7 + uSeed * 1.7;
-		float d = uAmp * (sin(k * a + ph) + 0.45 * sin(a2));
-		float da = uAmp * (k * cos(k * a + ph) + 0.45 * k * 0.57 * cos(a2));
-		float dc = uAmp * 0.45 * ${RIB_CROSS.toFixed(2)} * cos(a2);
-		u = (c + d) * uRidges;
-		g = (uDir * da + nrm * (1.0 + dc)) * uRidges;
-		tilt = -(uDir * da + nrm * dc) * 0.35;
-		return;
-	}
-	vec2 v = q - uCentre;
-	float r = max(length(v), 1e-4);
-	float n = uRidges / 6.2831853;
-	float w = uAmp * sin(k * r - ph);
-	float dw = uAmp * k * cos(k * r - ph);
-	u = (atan(v.y, v.x) + 6.2831853 * uTwist * r + w) * n;
-	g = (vec2(-v.y, v.x) / (r * r) + (6.2831853 * uTwist + dw) * v / r) * n;
-	tilt = -dw * (v / r) * 0.35;
-}
-`;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uProfile;
-uniform vec3 uLight;
-uniform float uGloss;
-uniform float uDepth;
-uniform float uGrain;
-uniform vec3 uBg;
-uniform vec3 uRamp[3];
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_HASH33}
-${GLSL_RIDGE}
-
-// How lit a ridge is at ridge coordinate u (its section from the fraction), and the glint on it.
-float shade(float u, vec2 dir, vec2 tilt, out float spec) {
-	float s = fract(u) * 2.0 - 1.0;
-	vec3 n;
-	float occ;
-	if (uProfile < 0.5) {
-		float sc = clamp(s, -0.985, 0.985);
-		float z = sqrt(1.0 - sc * sc);
-		n = vec3(dir * sc, z);
-		occ = mix(1.0 - uDepth, 1.0, sqrt(z));
-	} else {
-		// a fin: a long face rising across the ridge, a short steep one falling back
-		float f = (s + 1.0) * 0.5;
-		float back = smoothstep(0.76, 0.84, f);
-		n = normalize(mix(vec3(-dir * 0.55, 1.0), vec3(dir * 2.2, 1.0), back));
-		occ = mix(mix(1.0 - uDepth, 1.0, smoothstep(0.0, 0.8, f)), 1.0 - uDepth * 0.6, back);
-	}
-	n = normalize(n + vec3(tilt, 0.0));
-	float diff = max(dot(n, uLight), 0.0);
-	vec3 h = normalize(uLight + vec3(0.0, 0.0, 1.0));
-	spec = pow(max(dot(n, h), 0.0), 28.0) * occ;
-	return (0.06 + 0.94 * diff) * occ;
-}
-
-void main() {
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	float aspect = uRes.x / uRes.y;
-	vec2 q = px / uRes.y - vec2(0.5 * aspect, 0.5);
-	float u;
-	vec2 g;
-	vec2 tilt;
-	ridge(q, uTime, u, g, tilt);
-	float gl = max(length(g), 1e-4);
-	vec2 dir = g / gl;
-	// ridges a pixel: three samples across it, and past a third of a ridge a pixel, the average
-	float fw = gl / uRes.y;
-	float s0;
-	float s1;
-	float s2;
-	float i = (shade(u - fw * 0.33, dir, tilt, s0) + shade(u, dir, tilt, s1) + shade(u + fw * 0.33, dir, tilt, s2)) / 3.0;
-	float sp = (s0 + s1 + s2) / 3.0;
-	float even = smoothstep(0.25, 0.6, fw);
-	i = mix(i, 0.4 * (0.06 + 0.94 * max(uLight.z, 0.0)) * (1.0 - uDepth * 0.4), even);
-	sp *= 1.0 - even;
-
-	// the light pools on the side it comes from
-	vec2 toward = normalize(uLight.xy + vec2(1e-4));
-	i *= 0.5 + 0.75 * smoothstep(-0.85, 0.7, dot(q, toward));
-	float open = mix(1.0 - uQuiet.w, 1.0, quietOpen(vec2(q.x, -q.y)));
-	i *= open;
-	sp *= open;
-
-	vec3 lab = mix(uBg, uRamp[0], smoothstep(0.0, 0.3, i));
-	lab = mix(lab, uRamp[1], smoothstep(0.25, 0.65, i));
-	lab = mix(lab, uRamp[2], smoothstep(0.6, 1.05, i));
-	vec3 glint = vec3(min(1.0, uRamp[2].x + 0.12), uRamp[2].yz * 0.5);
-	lab = mix(lab, glint, clamp(sp * uGloss, 0.0, 1.0));
-	vec3 col = fromOklab(lab);
-	col += (hash33(vec3(px, floor(uTime * 24.0))).x - 0.5) * uGrain;
-	gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
 
 /**
  * The settings, filled with the defaults, with the mode's and profile's numbers and a fan's whole count.
@@ -216,7 +95,7 @@ void main() {
  * @param {RibbedWaveConfig} config The settings.
  * @returns {typeof RIB_DEFAULTS & { modeIndex: number, profileIndex: number, count: number, speed: number }} The settings.
  */
-export function ribSettings(config) {
+function ribSettings(config) {
 	const o = { ...RIB_DEFAULTS, speed: 1, ...config };
 	const modeIndex = Math.max(0, RIB_MODES.indexOf(o.mode));
 	// a fan's ridges must close up round the turn: a whole number of them
@@ -296,7 +175,7 @@ export function ribColors(config) {
 }
 
 /**
- * A CSS `background` that stands in before the shader starts and without WebGL: the ridges as stripes (parallel, or
+ * A CSS `background` that stands in before the shader starts and without WebGPU: the ridges as stripes (parallel, or
  * a conic fan round the centre) over a pool of light on the side it comes from.
  *
  * @param {RibbedWaveConfig} config The settings (`colors`/`palette`, `background`, `mode`, `ridges`, `angle`, `centre`, `light`).
@@ -320,6 +199,118 @@ export function ribbedStill(config) {
 	return [ribs, pool, ground].join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	mode: 'f32',
+	profile: 'f32',
+	ridges: 'f32',
+	dir: 'vec2f',
+	centre: 'vec2f',
+	amp: 'f32',
+	waves: 'f32',
+	twist: 'f32',
+	rate: 'f32',
+	seed: 'f32',
+	gloss: 'f32',
+	depth: 'f32',
+	grain: 'f32',
+	light: 'vec3f',
+	bg: 'vec3f',
+	quiet: 'vec4f',
+	ramp: 'array<vec3f, 3>',
+};
+
+/**
+ * WGSL: `ridge(q, t)`, the ridge coordinate at a point (heights from the middle, y down), its gradient, and the slow tilt
+ * the wave gives the whole surface. `ridgeAt` in ./ribbed-wave.js is the same in JavaScript.
+ */
+const WGSL_RIDGE = `
+const TAU = 6.2831853;
+struct Ridge { u: f32, g: vec2f, tilt: vec2f }
+fn ridge(q: vec2f, t: f32) -> Ridge {
+	let ph = TAU * u.rate * t + u.seed;
+	let k = TAU * u.waves;
+	if (u.mode < 0.5) {
+		let nrm = vec2f(-u.dir.y, u.dir.x);
+		let a = dot(q, u.dir);
+		let c = dot(q, nrm);
+		let a2 = k * 0.57 * a + ${RIB_CROSS.toFixed(2)} * c - ph * 0.7 + u.seed * 1.7;
+		let d = u.amp * (sin(k * a + ph) + 0.45 * sin(a2));
+		let da = u.amp * (k * cos(k * a + ph) + 0.45 * k * 0.57 * cos(a2));
+		let dc = u.amp * 0.45 * ${RIB_CROSS.toFixed(2)} * cos(a2);
+		return Ridge((c + d) * u.ridges, (u.dir * da + nrm * (1.0 + dc)) * u.ridges, -(u.dir * da + nrm * dc) * 0.35);
+	}
+	let v = q - u.centre;
+	let r = max(length(v), 1e-4);
+	let n = u.ridges / TAU;
+	let w = u.amp * sin(k * r - ph);
+	let dw = u.amp * k * cos(k * r - ph);
+	return Ridge((atan2(v.y, v.x) + TAU * u.twist * r + w) * n, (vec2f(-v.y, v.x) / (r * r) + (TAU * u.twist + dw) * v / r) * n, -dw * (v / r) * 0.35);
+}
+`;
+
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_HASH33}
+${WGSL_RIDGE}
+
+// How lit a ridge is at ridge coordinate at (its section from the fraction), and the glint on it (y).
+fn shade(at: f32, dir: vec2f, tilt: vec2f) -> vec2f {
+	let s = fract(at) * 2.0 - 1.0;
+	var n: vec3f;
+	var occ: f32;
+	if (u.profile < 0.5) {
+		let sc = clamp(s, -0.985, 0.985);
+		let z = sqrt(1.0 - sc * sc);
+		n = vec3f(dir * sc, z);
+		occ = mix(1.0 - u.depth, 1.0, sqrt(z));
+	} else {
+		// a fin: a long face rising across the ridge, a short steep one falling back
+		let f = (s + 1.0) * 0.5;
+		let back = smoothstep(0.76, 0.84, f);
+		n = normalize(mix(vec3f(-dir * 0.55, 1.0), vec3f(dir * 2.2, 1.0), back));
+		occ = mix(mix(1.0 - u.depth, 1.0, smoothstep(0.0, 0.8, f)), 1.0 - u.depth * 0.6, back);
+	}
+	n = normalize(n + vec3f(tilt, 0.0));
+	let diff = max(dot(n, u.light), 0.0);
+	let h = normalize(u.light + vec3f(0.0, 0.0, 1.0));
+	return vec2f((0.06 + 0.94 * diff) * occ, pow(max(dot(n, h), 0.0), 28.0) * occ);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = pos.xy;
+	let aspect = u.res.x / u.res.y;
+	let q = px / u.res.y - vec2f(0.5 * aspect, 0.5);
+	let rib = ridge(q, u.time);
+	let slope = max(length(rib.g), 1e-4);
+	let dir = rib.g / slope;
+	// ridges a pixel: three samples across it, and past a third of a ridge a pixel, the average
+	let fw = slope / u.res.y;
+	let lit = (shade(rib.u - fw * 0.33, dir, rib.tilt) + shade(rib.u, dir, rib.tilt) + shade(rib.u + fw * 0.33, dir, rib.tilt)) / 3.0;
+	let even = smoothstep(0.25, 0.6, fw);
+	var i = mix(lit.x, 0.4 * (0.06 + 0.94 * max(u.light.z, 0.0)) * (1.0 - u.depth * 0.4), even);
+	var sp = lit.y * (1.0 - even);
+
+	// the light pools on the side it comes from
+	let toward = normalize(u.light.xy + vec2f(1e-4));
+	i *= 0.5 + 0.75 * smoothstep(-0.85, 0.7, dot(q, toward));
+	let open = mix(1.0 - u.quiet.w, 1.0, quietOpen(vec2f(q.x, -q.y), u.quiet));
+	i *= open;
+	sp *= open;
+
+	var lab = mix(u.bg, u.ramp[0], smoothstep(0.0, 0.3, i));
+	lab = mix(lab, u.ramp[1], smoothstep(0.25, 0.65, i));
+	lab = mix(lab, u.ramp[2], smoothstep(0.6, 1.05, i));
+	let glint = vec3f(min(1.0, u.ramp[2].x + 0.12), u.ramp[2].yz * 0.5);
+	lab = mix(lab, glint, clamp(sp * u.gloss, 0.0, 1.0));
+	var col = fromOklab(lab);
+	col += (hash33(vec3f(px, floor(u.time * 24.0))).x - 0.5) * u.grain;
+	return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
+
 /**
  * Starts the ribs on an element: a canvas inside it (its first), at the stage's capped pixel ratio.
  *
@@ -331,40 +322,39 @@ export function ribbedWave(el, config) {
 	const o = ribSettings(config);
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let ramp = ribColors(config).map(lab);
-	const ground = lab(o.background);
 	const start = frameNow();
 	const r = (o.angle * Math.PI) / 180;
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
 		still: o.speed <= 0,
 		fps: SLOW_FPS, // a slow wave: every other frame of a 60 Hz screen is as smooth to the eye
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uMode'), o.modeIndex);
-			gl.uniform1f(uniform('uProfile'), o.profileIndex);
-			gl.uniform1f(uniform('uRidges'), o.count);
-			gl.uniform2f(uniform('uDir'), Math.cos(r), Math.sin(r));
-			gl.uniform1f(uniform('uAmp'), o.amplitude);
-			gl.uniform1f(uniform('uWaves'), o.waves);
-			gl.uniform1f(uniform('uTwist'), o.twist);
-			gl.uniform1f(uniform('uRate'), o.rate);
-			gl.uniform1f(uniform('uSeed'), o.seed);
-			gl.uniform1f(uniform('uGloss'), Math.min(1, Math.max(0, o.gloss)));
-			gl.uniform1f(uniform('uDepth'), Math.min(1, Math.max(0, o.depth)));
-			gl.uniform1f(uniform('uGrain'), o.grain);
-			gl.uniform3f(uniform('uBg'), ground[0], ground[1], ground[2]);
+		setup({ set }) {
+			set({
+				mode: o.modeIndex,
+				profile: o.profileIndex,
+				ridges: o.count,
+				dir: [Math.cos(r), Math.sin(r)],
+				amp: o.amplitude,
+				waves: o.waves,
+				twist: o.twist,
+				rate: o.rate,
+				seed: o.seed,
+				gloss: Math.min(1, Math.max(0, o.gloss)),
+				depth: Math.min(1, Math.max(0, o.depth)),
+				grain: o.grain,
+				bg: lab(o.background),
+			});
 		},
-		resize({ gl, uniform }) {
+		resize({ set }) {
 			const aspect = Math.max(1, el.clientWidth) / Math.max(1, el.clientHeight);
-			gl.uniform2f(uniform('uCentre'), (o.centre[0] - 0.5) * aspect, o.centre[1] - 0.5);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, aspect));
+			set({ centre: [(o.centre[0] - 0.5) * aspect, o.centre[1] - 0.5], quiet: quietUniform(config.quiet, aspect) });
 		},
-		uniforms({ gl, uniform }, now) {
-			const t = ((now - start) / 1000) * Math.max(0, o.speed);
-			gl.uniform1f(uniform('uTime'), t);
-			gl.uniform3f(uniform('uLight'), ...lightAt(o, t));
-			gl.uniform3fv(uniform('uRamp[0]'), new Float32Array(ramp.flat()));
+		frame({ set }, now) {
+			const time = ((now - start) / 1000) * Math.max(0, o.speed);
+			set({ time, light: lightAt(o, time), ramp });
 		},
 	});
 	if (!stage) return stop;

@@ -28,7 +28,7 @@ const COMPLAINTS = 5;
  * @property {GPUDevice} device The device.
  * @property {GPUTextureFormat} format The format canvases take here.
  * @property {boolean} lost Whether the device is gone: nothing drawn with it shows any more.
- * @property {number} frame Counts what `run` has sent, so a pass drawn twice in one frame knows (./gpu-pass.js).
+ * @property {number} frame Counts what `run` has sent, so a pass drawn twice in one frame knows (./pass.js).
  * @property {(told: () => void) => () => void} onLost Calls `told` once if the device is lost; returns how to stop listening.
  * @property {(work: (encoder: GPUCommandEncoder) => void) => void} run Records some work and sends it to the GPU.
  * @property {(kind: string, key: string, make: () => any) => any} keep What was made for a key, made on first use.

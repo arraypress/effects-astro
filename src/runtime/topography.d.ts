@@ -27,15 +27,6 @@ export interface TopographyConfig {
 	quiet?: { x?: number; y?: number; radius?: number; depth?: number } | null;
 }
 
-/** The settings when none are given. */
-export declare const TOPOGRAPHY_DEFAULTS: Readonly<Required<Omit<TopographyConfig, 'colors' | 'palette' | 'quiet'>>>;
-
-/** The lines' colour when none is given. */
-export declare const COLORS: string[];
-
-/** Index lines' width over the fine lines'. */
-export declare const MAJOR_WIDTH: number;
-
 /** The lattice's size: random values on a square this many cells a side, repeating. */
 export const LATTICE: number;
 
@@ -47,6 +38,7 @@ export const OCTAVES: { amp: number; rows: [number, number, number, number]; off
 
 /** The height's working range, valleys to peaks: the gradient runs across it. */
 export const LOW: number;
+
 export const HIGH: number;
 
 /** The field's mean steepness up the screen, height a uv unit at zoom 1. */
@@ -88,9 +80,6 @@ export interface DigitStrip {
 	cell: [number, number];
 }
 
-/** Draws the digits for a pixel ratio. */
-export function digitStrip(ratio: number): DigitStrip;
-
 /** A number on the map, as the shader takes it. */
 export interface Elevation {
 	/** Its middle, device px from the bottom left, and the way the type runs, a unit vector. */
@@ -126,9 +115,6 @@ export interface Survey {
 	/** Moves the numbers with their lines on a canvas this wide over its height and `px` device px high, a digit's cell given; `dt` 0 settles them at once. */
 	place(aspect: number, px: number, cell: [number, number], dt: number): Elevation[];
 }
-
-/** Surveys the land for an element: its clock, the mound under the pointer and the numbers on its lines. */
-export function survey(el: HTMLElement, config: TopographyConfig): Survey;
 
 /** Starts the topography in `el`'s canvas. Returns a function that stops it. */
 export function topography(el: HTMLElement, config: TopographyConfig): () => void;

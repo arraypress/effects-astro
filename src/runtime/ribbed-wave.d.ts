@@ -2,6 +2,7 @@ import type { PaletteName } from './palettes.js';
 
 /** Parallel ridges bent in a wave, or a fan of ridges round a point. */
 export type RibMode = 'wave' | 'fan';
+
 /** Each ridge's section: a half cylinder, or a fin. */
 export type RibProfile = 'round' | 'fin';
 
@@ -49,11 +50,12 @@ export interface RibbedWaveConfig {
 }
 
 /** The modes and profiles, in the order the shader numbers them. */
-export declare const RIB_MODES: readonly ['wave', 'fan'];
-export declare const RIB_PROFILES: readonly ['round', 'fin'];
+export const RIB_MODES: readonly ['wave', 'fan'];
+
+export const RIB_PROFILES: readonly ['round', 'fin'];
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const RIB_DEFAULTS: {
+export const RIB_DEFAULTS: {
 	background: string;
 	mode: RibMode;
 	profile: RibProfile;
@@ -72,23 +74,17 @@ export declare const RIB_DEFAULTS: {
 	seed: number;
 };
 
-/** How far the second wave's ridges lean across. */
-export declare const RIB_CROSS: number;
-
-/** The settings, filled with the defaults, with the mode's and profile's numbers and a fan's whole count. */
-export declare function ribSettings(config: RibbedWaveConfig): typeof RIB_DEFAULTS & { modeIndex: number; profileIndex: number; count: number; speed: number };
-
 /** The ridge coordinate at a point (heights from the middle, y down) and its gradient: a ridge runs between each whole number. */
-export declare function ridgeAt(config: RibbedWaveConfig, x: number, y: number, aspect: number, time?: number): { u: number; gx: number; gy: number };
+export function ridgeAt(config: RibbedWaveConfig, x: number, y: number, aspect: number, time?: number): { u: number; gx: number; gy: number };
 
 /** Where the light comes from at a time: a unit vector (x right, y down, z toward the viewer). */
-export declare function lightAt(config: RibbedWaveConfig, time?: number): [number, number, number];
+export function lightAt(config: RibbedWaveConfig, time?: number): [number, number, number];
 
 /** The ridges' three colours as the shader takes them: deep, mid and hot. */
-export declare function ribColors(config: RibbedWaveConfig): [string, string, string];
+export function ribColors(config: RibbedWaveConfig): [string, string, string];
 
-/** A CSS `background` that stands in before the shader starts and without WebGL: the ridges as stripes over a pool of light. */
-export declare function ribbedStill(config: RibbedWaveConfig): string;
+/** A CSS `background` that stands in before the shader starts and without WebGPU: the ridges as stripes over a pool of light. */
+export function ribbedStill(config: RibbedWaveConfig): string;
 
 /** Starts the ribs on an element (its first canvas). Returns a function that stops it. */
-export declare function ribbedWave(el: HTMLElement, config: RibbedWaveConfig): () => void;
+export function ribbedWave(el: HTMLElement, config: RibbedWaveConfig): () => void;

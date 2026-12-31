@@ -53,29 +53,11 @@ export interface GlassPlatesConfig {
 	delay?: number;
 }
 
-/** The settings when none are given. */
-export declare const PLATE_DEFAULTS: Readonly<Required<Omit<GlassPlatesConfig, 'src' | 'text' | 'font' | 'area' | 'backdrop'>>>;
-
-/** The most plates. */
-export declare const MAX_PLATES: number;
-
-/** The logo's field, in pixels across. */
-export declare const PLATE_FIELD: number;
-
-/** How far the logo's field reaches from its edge, a share of its box. */
-export declare const PLATE_FIELD_SPREAD: number;
-
-/** Draws the logo's signed distance (`PLATE_FIELD` pixels square, one byte a pixel, rows from the top): 0.5 at its edge, more inside. */
-export declare function plateField(config: GlassPlatesConfig): Promise<Uint8Array>;
-
-/** Where the plates and the light are `seconds` in (null for a still frame): the step between plates, in shares of the box, and the light's direction, both y up. */
-export declare function plateMotion(settings: typeof PLATE_DEFAULTS, seconds: number | null): { step: [number, number]; light: [number, number] };
-
 /** The plates' tints, back to front, blended in Oklab (RGB 0–1). */
-export declare function plateTints(colors: string[], plates: number): Array<[number, number, number]>;
+export function plateTints(colors: string[], plates: number): Array<[number, number, number]>;
 
 /** Where plate `k` of `n` sits: its offset from the stack's middle, a share of the box (x right, y down). */
-export declare function plateOffset(k: number, n: number, spread: number): { x: number; y: number };
+export function plateOffset(k: number, n: number, spread: number): { x: number; y: number };
 
 /** Starts the glass plates on an element (its first canvas). Returns a function that stops it. */
-export declare function glassPlates(el: HTMLElement, config: GlassPlatesConfig): () => void;
+export function glassPlates(el: HTMLElement, config: GlassPlatesConfig): () => void;

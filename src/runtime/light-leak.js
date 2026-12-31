@@ -19,7 +19,7 @@
  * drawn at half the pixel ratio, as nothing in it is sharp, with a fixed
  * dither against banding. The same field is here in plain JavaScript
  * (`leakFields`, `leakColor`), and `lightLeakStill` makes a CSS background
- * from it to show before the shader starts or without WebGL.
+ * from it to show before the shader starts or without WebGPU.
  *
  * After `lavalamp_bg`, a Processing sketch shared with the owner
  * (2026-11-20): the noise, the warp, the three drifting fields, their
@@ -33,11 +33,11 @@
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
-import { GLSL_OKLAB, parseColor, toOklab, fromOklab, toHex } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, fromOklab, toHex } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {object} LightLeakConfig
@@ -70,92 +70,11 @@ export const LEAK_DEFAULTS = {
 export const LEAK_COLORS = ['#0a0306', '#780c1c', '#a40f27', '#d65464'];
 
 /** How deep the breath is: a share of the brightness. */
-export const LEAK_BREATH = 0.03;
+const LEAK_BREATH = 0.03;
 /** How quickly it breathes, radians a second. */
-export const LEAK_BREATH_RATE = 0.03;
+const LEAK_BREATH_RATE = 0.03;
 /** The share of the pixel ratio it draws at: the field has no hard edges. */
-export const LEAK_RESOLUTION = 0.5;
-
-/**
- * GLSL (ES 1.00): `leakHash`, `leakNoise` and `leakFbm(p, octaves)`, the
- * same as `leakHash`, `valueNoise` and `fbm` below.
- */
-const GLSL_FIELD = `
-float leakHash(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
-}
-float leakNoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = p - i;
-	f = f * f * (3.0 - 2.0 * f);
-	float a = leakHash(i);
-	float b = leakHash(i + vec2(1.0, 0.0));
-	float c = leakHash(i + vec2(0.0, 1.0));
-	float d = leakHash(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-float leakFbm(vec2 p, float octaves) {
-	float v = 0.0;
-	float amp = 0.5;
-	float freq = 1.0;
-	for (int i = 0; i < 4; i++) {
-		if (float(i) >= octaves) break;
-		v += amp * leakNoise(p * freq);
-		freq *= 2.0;
-		amp *= 0.5;
-	}
-	return v / (1.0 - amp * 2.0);
-}
-float leakShape(float n, float contrast) {
-	return clamp((n - 0.5) * contrast + 0.5, 0.0, 1.0);
-}
-`;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uDrift;
-uniform float uScale;
-uniform float uWarp;
-uniform float uOctaves;
-uniform float uContrast;
-uniform vec2 uOffset;
-uniform float uTone;
-uniform vec3 uC0;
-uniform vec3 uC1;
-uniform vec3 uC2;
-uniform vec3 uC3;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_FIELD}
-
-void main() {
-	// From the top left, as the JavaScript twin measures it.
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 p = (px - 0.5 * uRes) / min(uRes.x, uRes.y) * uScale + uOffset;
-	float t = uTime * uDrift;
-	if (uWarp > 0.0) {
-		float wx = leakNoise(p * 0.5 + vec2(t * 0.2, 0.0));
-		float wy = leakNoise(p * 0.5 + vec2(0.0, t * 0.2));
-		p += vec2(wx, wy) * uWarp;
-	}
-	float n1 = leakShape(leakFbm(p + vec2(0.0, 0.1) + vec2(sin(t * 0.57), cos(t * 0.47)), uOctaves), uContrast);
-	float n2 = leakShape(leakFbm(p + vec2(0.1, 0.0) + vec2(cos(t * 0.42), sin(t * 0.72)), uOctaves), uContrast);
-	float n3 = leakShape(leakFbm(p + vec2(0.6, 0.2) + vec2(sin(t * 0.27), cos(t * 0.32)), uOctaves), uContrast);
-	vec2 q = vec2(px.x - 0.5 * uRes.x, 0.5 * uRes.y - px.y) / uRes.y;
-	float open = mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-	n1 = mix(uTone, n1, open);
-	n2 = mix(uTone, n2, open);
-	n3 = mix(uTone, n3, open);
-	vec3 col = fromOklab(mix(mix(uC0, uC1, n1), mix(uC2, uC3, n2), n3));
-	col *= 1.0 - ${LEAK_BREATH.toFixed(3)} * (0.5 - 0.5 * sin(uTime * ${LEAK_BREATH_RATE.toFixed(3)}));
-	col += (leakHash(gl_FragCoord.xy) - 0.5) / 255.0;
-	gl_FragColor = vec4(col, 1.0);
-}
-`;
+const LEAK_RESOLUTION = 0.5;
 
 /**
  * The lattice hash (the shader's `leakHash`): Dave Hoskins' Hash without
@@ -343,7 +262,7 @@ export function leakColor(config, u, v, aspect = 1, time = 0) {
  * A CSS background close to the field's first frame: soft radial pools of
  * its colour at a three-by-three grid of points over the average of them.
  * For the element's `background`, shown before the shader starts and
- * where there is no WebGL.
+ * where there is no WebGPU.
  *
  * @param {LightLeakConfig} config The settings (quiet area included).
  * @param {number} [aspect=1] The element's width over its height.
@@ -360,6 +279,93 @@ export function lightLeakStill(config, aspect = 1) {
 	return [...pools.map((p) => `radial-gradient(42% 42% at ${pct(p.x)} ${pct(p.y)}, ${p.hex} 0%, ${p.hex}00 100%)`), mean].join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	drift: 'f32',
+	scale: 'f32',
+	warp: 'f32',
+	octaves: 'f32',
+	contrast: 'f32',
+	offset: 'vec2f',
+	tone: 'f32',
+	ramp: 'array<vec3f, 4>',
+	quiet: 'vec4f',
+};
+
+/**
+ * WGSL: `leakHash`, `leakNoise` and `leakFbm(p, octaves)`, the same as
+ * `leakHash`, `valueNoise` and `fbm` in ./light-leak.js.
+ */
+const WGSL_FIELD = `
+// A random number, 0-1, for a point of the lattice.
+fn leakHash(p: vec2f) -> f32 {
+	var p3 = fract(p.xyx * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+// Smooth value noise, 0-1.
+fn leakNoise(p: vec2f) -> f32 {
+	let i = floor(p);
+	var f = p - i;
+	f = f * f * (3.0 - 2.0 * f);
+	let a = leakHash(i);
+	let b = leakHash(i + vec2f(1.0, 0.0));
+	let c = leakHash(i + vec2f(0.0, 1.0));
+	let d = leakHash(i + vec2f(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// Up to four octaves of it, brought back to 0-1.
+fn leakFbm(p: vec2f, octaves: f32) -> f32 {
+	var v = 0.0;
+	var amp = 0.5;
+	var freq = 1.0;
+	for (var i = 0; i < 4; i++) {
+		if (f32(i) >= octaves) { break; }
+		v += amp * leakNoise(p * freq);
+		freq *= 2.0;
+		amp *= 0.5;
+	}
+	return v / (1.0 - amp * 2.0);
+}
+// The noise with its contrast raised about the middle.
+fn leakShape(n: f32, contrast: f32) -> f32 {
+	return clamp((n - 0.5) * contrast + 0.5, 0.0, 1.0);
+}
+`;
+
+/** The fragment shader, in WGSL. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_FIELD}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// From the top left, as the JavaScript twin measures it.
+	let px = pos.xy;
+	var p = (px - 0.5 * u.res) / min(u.res.x, u.res.y) * u.scale + u.offset;
+	let t = u.time * u.drift;
+	if (u.warp > 0.0) {
+		let wx = leakNoise(p * 0.5 + vec2f(t * 0.2, 0.0));
+		let wy = leakNoise(p * 0.5 + vec2f(0.0, t * 0.2));
+		p += vec2f(wx, wy) * u.warp;
+	}
+	var n1 = leakShape(leakFbm(p + vec2f(0.0, 0.1) + vec2f(sin(t * 0.57), cos(t * 0.47)), u.octaves), u.contrast);
+	var n2 = leakShape(leakFbm(p + vec2f(0.1, 0.0) + vec2f(cos(t * 0.42), sin(t * 0.72)), u.octaves), u.contrast);
+	var n3 = leakShape(leakFbm(p + vec2f(0.6, 0.2) + vec2f(sin(t * 0.27), cos(t * 0.32)), u.octaves), u.contrast);
+	let q = vec2f(px.x - 0.5 * u.res.x, 0.5 * u.res.y - px.y) / u.res.y;
+	let open = mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+	n1 = mix(u.tone, n1, open);
+	n2 = mix(u.tone, n2, open);
+	n3 = mix(u.tone, n3, open);
+	var col = fromOklab(mix(mix(u.ramp[0], u.ramp[1], n1), mix(u.ramp[2], u.ramp[3], n2), n3));
+	col *= 1.0 - ${LEAK_BREATH.toFixed(3)} * (0.5 - 0.5 * sin(u.time * ${LEAK_BREATH_RATE.toFixed(3)}));
+	// a dither of one level, so the wide ramps do not band (its rows are counted from the bottom)
+	col += (leakHash(vec2f(px.x, u.res.y - px.y)) - 0.5) / 255.0;
+	return vec4f(col, 1.0);
+}
+`;
+
 /**
  * Starts the light leak on an element: a canvas inside it (its first),
  * filling it, opaque.
@@ -371,31 +377,39 @@ export function lightLeakStill(config, aspect = 1) {
 export function lightLeak(el, config) {
 	const o = { ...LEAK_DEFAULTS, ...config };
 	const speed = Math.max(0, config.speed ?? 1);
-	const labs = (/** @type {string[]} */ colors) => colors.map((c) => toOklab(parseColor(c)));
+	/**
+	 * Colours as the shader takes them.
+	 *
+	 * @param {string[]} colors CSS colours.
+	 * @returns {[number, number, number][]} Them in Oklab.
+	 */
+	const labs = (colors) => colors.map((c) => toOklab(parseColor(c)));
 	let ramp = labs(leakColors(config));
 	const start = frameNow();
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
 		scale: LEAK_RESOLUTION,
 		still: speed <= 0,
 		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uScale'), o.scale);
-			gl.uniform1f(uniform('uWarp'), Math.max(0, o.warp));
-			gl.uniform1f(uniform('uOctaves'), clampOctaves(config.octaves));
-			gl.uniform1f(uniform('uContrast'), Math.max(0, o.contrast));
-			gl.uniform2f(uniform('uOffset'), ...(config.offset ?? [0, 0]));
-			gl.uniform1f(uniform('uTone'), Math.min(1, Math.max(0, o.quietTone)));
-			gl.uniform1f(uniform('uDrift'), Math.max(0, o.drift));
+		setup({ set }) {
+			set({
+				scale: o.scale,
+				warp: Math.max(0, o.warp),
+				octaves: clampOctaves(config.octaves),
+				contrast: Math.max(0, o.contrast),
+				offset: config.offset ?? [0, 0],
+				tone: Math.min(1, Math.max(0, o.quietTone)),
+				drift: Math.max(0, o.drift),
+			});
 		},
-		resize({ gl, uniform, canvas }) {
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
+		resize({ set, canvas }) {
+			set({ quiet: quietUniform(config.quiet, canvas.width / canvas.height) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * speed);
-			ramp.forEach((lab, i) => gl.uniform3f(uniform(`uC${i}`), lab[0], lab[1], lab[2]));
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * speed, ramp });
 		},
 	});
 	if (!stage) return stop;

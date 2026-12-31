@@ -1,24 +1,24 @@
 /**
  * @module @arraypress/effects-astro/shader-backgrounds/common
  *
- * What every shader background shader starts with: its uniforms, the noise they
+ * What every shader background shader starts with: the noise they
  * share, a rotation, a vortex, and `premultiply`.
  *
  * The noise is the shader backgrounds' own (`hash`, value noise `vnoise`, and a
- * five-octave `fbm` without rotation between octaves), not glsl.js's: the
+ * five-octave `fbm` without rotation between octaves), not wgsl.js's: the
  * two give different fields, and every shader background was tuned against this one.
  *
- * Uniforms (set by shader-background.js):
+ * Each shader names the settings it reads, as `u.name`, out of these (set by
+ * shader-background.js), besides `u.res`, the canvas size in pixels:
  *
- * - `uRes`: the canvas size in pixels.
- * - `uTime`: seconds since it started, times `speed`.
- * - `uClock`: seconds since it started, whatever the `speed` (0 when
+ * - `time`: seconds since it started, times `speed`.
+ * - `clock`: seconds since it started, whatever the `speed` (0 when
  *   still), for what keeps real time, such as grain.
- * - `uColor1`…`uColor4`: the colours, 0–1. Only mesh-gradient,
- *   grain-gradient and silk read the fourth.
- * - `uIntensity`: the strength, 0–2.
- * - `uMouse`: the smoothed pointer, 0–1 from the bottom left (the middle when idle).
- * - `uPointer`: how present the pointer is, eased 0–1 (0 when it is away,
+ * - `colors`: the four colours, 0–1. Only mesh-gradient, grain-gradient and
+ *   silk read the last.
+ * - `intensity`: the strength, 0–2.
+ * - `mouse`: the smoothed pointer, 0–1 from the bottom left (the middle when idle).
+ * - `pointer`: how present the pointer is, eased 0–1 (0 when it is away,
  *   still, or not `interactive`).
  *
  * Each shader works out a straight colour and an alpha that follows its
@@ -26,28 +26,46 @@
  * `premultiply` for the stage's premultiplied canvas.
  */
 
-/** GLSL: the shader backgrounds' precision, uniforms, noise, rotation, vortex and `premultiply`. */
-export const SHADER_BACKGROUND_GLSL = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uClock;
-uniform vec3 uColor1;
-uniform vec3 uColor2;
-uniform vec3 uColor3;
-uniform vec3 uColor4;
-uniform float uIntensity;
-uniform vec2 uMouse;
-uniform float uPointer;
-float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-float vnoise(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);
-	float a=hash(i),b=hash(i+vec2(1.,0.)),c=hash(i+vec2(0.,1.)),d=hash(i+vec2(1.,1.));
-	return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}
-float fbm(vec2 p){float v=0.;float a=.5;for(int i=0;i<5;i++){v+=a*vnoise(p);p*=2.03;a*=.5;}return v;}
-/* Rotates p about the origin by a radians. */
-vec2 rot(vec2 p,float a){float s=sin(a),c=cos(a);return mat2(c,-s,s,c)*p;}
-/* A vortex: turns hardest at the centre, falling to nothing by the edge, so it reads as a swirl rather than a spin. */
-vec2 swirl(vec2 p,float amt){float r=length(p);return rot(p,amt*(1.-smoothstep(0.,.9,r)));}
-/* A straight colour and alpha as the premultiplied canvas takes them (each clamped to 0-1 first, as a straight canvas would). */
-vec4 premultiply(vec4 c){c=clamp(c,0.,1.);return vec4(c.rgb*c.a,c.a);}
+/** WGSL: the shader backgrounds' noise, rotation, vortex, `fromBottom` and `premultiply`. */
+export const SHADER_BACKGROUND_WGSL = `
+// A random number, 0-1, for a point.
+fn hash(point: vec2f) -> f32 {
+	var p = fract(point * vec2f(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+// Smooth value noise, 0-1.
+fn vnoise(p: vec2f) -> f32 {
+	let i = floor(p);
+	var f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	let a = hash(i);
+	let b = hash(i + vec2f(1.0, 0.0));
+	let c = hash(i + vec2f(0.0, 1.0));
+	let d = hash(i + vec2f(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// Five octaves of it, about 0-1.
+fn fbm(point: vec2f) -> f32 {
+	var p = point;
+	var v = 0.0;
+	var a = 0.5;
+	for (var i = 0; i < 5; i++) { v += a * vnoise(p); p *= 2.03; a *= 0.5; }
+	return v;
+}
+// Rotates p about the origin by a radians.
+fn rot(p: vec2f, a: f32) -> vec2f {
+	let s = sin(a);
+	let c = cos(a);
+	return mat2x2f(c, -s, s, c) * p;
+}
+// A vortex: turns hardest at the centre, falling to nothing by the edge, so it reads as a swirl rather than a spin.
+fn swirl(p: vec2f, amt: f32) -> vec2f { return rot(p, amt * (1.0 - smoothstep(0.0, 0.9, length(p)))); }
+// A pixel's place with its height from the bottom, as the shaders and the pointer measure it.
+fn fromBottom(pos: vec4f) -> vec2f { return vec2f(pos.x, u.res.y - pos.y); }
+// A straight colour and alpha as the premultiplied canvas takes them (each clamped to 0-1 first, as a straight canvas would).
+fn premultiply(color: vec3f, alpha: f32) -> vec4f {
+	let a = clamp(alpha, 0.0, 1.0);
+	return vec4f(clamp(color, vec3f(0.0), vec3f(1.0)) * a, a);
+}
 `;

@@ -1,11 +1,13 @@
 /**
  * @module @arraypress/effects-astro/glyphs
  *
- * Text characters as a texture, for effects that draw in character cells:
- * a strip of glyphs, darkest first, that a shader picks from by brightness.
- * `GLSL_GLYPHS` is the shader side: `glyph(cellUv, level)` returns how much
- * of the cell the glyph for a brightness level covers.
+ * Text characters on the GPU, for effects that draw in character cells: the
+ * strip of glyphs, darkest first, as a texture, and the shader piece that
+ * picks one by brightness. An effect lists the strip among its textures as
+ * `glyphs: 'linear'` and keeps the count in a uniform of its own.
  */
+
+import { gpuImage } from './texture.js';
 
 /**
  * The character sets, each ordered from empty to full. Block and bar
@@ -42,7 +44,7 @@ export const GLYPH_SETS = {
  * @param {string} [options.font='ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'] The font family.
  * @returns {{ canvas: HTMLCanvasElement, count: number }} The strip and how many glyphs it holds.
  */
-export function glyphStrip(glyphs, { cell = 48, aspect = 0.6, font = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' } = {}) {
+function glyphStrip(glyphs, { cell = 48, aspect = 0.6, font = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' } = {}) {
 	const chars = [...(GLYPH_SETS[/** @type {keyof typeof GLYPH_SETS} */ (glyphs)] ?? glyphs)];
 	const width = Math.round(cell * aspect);
 	const canvas = document.createElement('canvas');
@@ -79,40 +81,30 @@ export function glyphStrip(glyphs, { cell = 48, aspect = 0.6, font = 'ui-monospa
 }
 
 /**
- * Draws a set of glyphs into a texture.
+ * Draws a set of glyphs and puts them on the GPU, with the `font` loaded
+ * first (a font that can't be is passed over for the browser's own).
  *
- * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
- * @param {string} glyphs The characters, as `glyphStrip` takes them.
- * @param {{ cell?: number, aspect?: number, font?: string, unit?: number }} [options] `glyphStrip`'s, and `unit`, the
- *   texture unit to leave it bound on (default 0).
- * @returns {{ texture: WebGLTexture, count: number }} The texture and how many glyphs it holds.
+ * @param {import('./gpu.js').Gpu} gpu The device.
+ * @param {string} glyphs The characters, darkest first (a key of GLYPH_SETS, or the characters themselves).
+ * @param {{ cell?: number, aspect?: number, font?: string }} [options] As `glyphStrip` takes them.
+ * @returns {Promise<import('./texture.js').Picture & { count: number }>} The strip, and how many glyphs it holds.
  */
-export function createGlyphs(gl, glyphs, { unit = 0, ...options } = {}) {
+export async function gpuGlyphs(gpu, glyphs, options = {}) {
+	if (options.font) await document.fonts?.load(`48px ${options.font}`, glyphs).catch(() => {});
 	const { canvas, count } = glyphStrip(glyphs, options);
-	const texture = /** @type {WebGLTexture} */ (gl.createTexture());
-	gl.activeTexture(gl.TEXTURE0 + unit);
-	gl.bindTexture(gl.TEXTURE_2D, texture);
-	gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-	return { texture, count };
+	return { ...(await gpuImage(gpu, canvas)), count };
 }
 
 /**
- * GLSL (ES 1.00) for reading the strip: declares `uGlyphs` and
- * `uGlyphCount`, and `float glyph(vec2 cellUv, float level)`, the coverage
- * of the glyph for a brightness `level` (0–1) at a point in its cell
- * (`cellUv` 0–1, y up).
+ * WGSL: `glyph(cellUv, level, count)`, how much of a point in a cell
+ * (`cellUv`, 0–1 from its top left) the glyph for a brightness `level` (0–1)
+ * covers, of a strip of `count`. Reads the texture `glyphs`.
  */
-export const GLSL_GLYPHS = `
-uniform sampler2D uGlyphs;
-uniform float uGlyphCount;
-float glyph(vec2 cellUv, float level) {
-	float index = floor(clamp(level, 0.0, 1.0) * (uGlyphCount - 1.0) + 0.5);
-	vec2 at = vec2((index + clamp(cellUv.x, 0.02, 0.98)) / uGlyphCount, 1.0 - clamp(cellUv.y, 0.02, 0.98));
-	return texture2D(uGlyphs, at).a;
+export const WGSL_GLYPHS = `
+fn glyph(cellUv: vec2f, level: f32, count: f32) -> f32 {
+	let index = floor(clamp(level, 0.0, 1.0) * (count - 1.0) + 0.5);
+	// kept off the cell's sides, so no neighbour bleeds in
+	let inside = clamp(cellUv, vec2f(0.02), vec2f(0.98));
+	return textureSampleLevel(glyphs, glyphsSampler, vec2f((index + inside.x) / count, inside.y), 0.0).a;
 }
 `;

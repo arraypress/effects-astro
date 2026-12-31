@@ -12,3 +12,6 @@ export interface OceanQuality {
 
 /** The ocean's fragment shader (GLSL ES 1.00) for a budget. */
 export function oceanShader(quality: OceanQuality): string;
+
+/** What the shader reads, as `u.name`, for a budget: each setting's name and WGSL type. */
+export function oceanUniforms(quality: OceanQuality): Record<string, string>;

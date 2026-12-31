@@ -9,7 +9,7 @@
  *
  * Under the light runs a real fluid (./fluid.js): the pointer stirs it, a
  * click drops a bloom of ink, and the fluid's flow pushes the light along
- * with it. Without WebGL 2 the light runs alone.
+ * with it. Without WebGPU the light runs alone.
  *
  * A quiet area can be set where the light dims (behind a headline, say),
  * so the colour frames the words instead of running under them.
@@ -24,14 +24,14 @@
  */
 
 import { createStage } from './stage.js';
+import { gpuBytes } from './texture.js';
+import { WGSL_NOISE, WGSL_OKLAB, WGSL_QUIET, paletteList, quietUniform, paletteUniform } from './wgsl.js';
 import { parseColor } from './color.js';
-import { GLSL_NOISE, GLSL_PALETTE, GLSL_QUIET, paletteUniform, quietUniform } from './glsl.js';
-import { canHover, isMobileGpu } from './device.js';
 import { watchColors } from './mount.js';
+import { createFluid, stir } from './fluid.js';
+import { canHover, isMobileGpu } from './device.js';
 import { PALETTES, findPalette, pickColors } from './palettes.js';
 import { pointerIn } from './pointer.js';
-import { createFluid, stir } from './fluid.js';
-import { frameNow } from './loop.js';
 
 /**
  * @typedef {object} LightFieldConfig
@@ -52,106 +52,11 @@ import { frameNow } from './loop.js';
  * @property {number} [scale=0.5] Share of the pixel ratio drawn at.
  */
 
-/**
- * The light's fragment shader.
- *
- * @param {boolean} prism Whether to sample three times and split the colours.
- * @returns {string} GLSL.
- */
-const fragment = (prism) => `
-precision highp float;
-#define PRISM ${prism ? 1 : 0}
-uniform vec2 uRes;
-uniform float uTime;
-uniform vec2 uMouse;
-uniform float uPress;
-uniform float uActive;
-uniform float uLens;
-uniform vec3 uGlint;
-// The fluid: the ink it carries and its velocity; uFluid 0 without one.
-uniform sampler2D uDye;
-uniform sampler2D uVel;
-uniform float uFluid;
-uniform float uVignette;
-uniform float uGrain;
-
-${GLSL_NOISE}
-// The palette in Oklab (uPal), so it loops without muddy midpoints.
-${GLSL_PALETTE}
-${GLSL_QUIET}
-// The light at one point, pushed by the fluid's flow; its warp field out through r.
-float light(vec2 uv, float t, vec2 m, vec2 flow, out vec2 r) {
-	vec2 q = vec2(fbm(uv * 1.3 + vec2(0.0, t)), fbm(uv * 1.3 + vec2(5.2, -t)));
-	r = vec2(fbm(uv * 1.5 + 2.2 * q + vec2(1.7, 9.2) + 0.7 * t), fbm(uv * 1.5 + 2.2 * q + vec2(8.3, 2.8) - 0.5 * t));
-	// The pointer as a lens: d / (|d| + 0.2), a soft push that cannot pinch to a point.
-	vec2 d = uv - m;
-	float lens = exp(-dot(d, d) * 6.0) * (0.12 + 0.3 * uActive + 0.35 * uPress) * uLens;
-	r += lens * d / (length(d) + 0.2);
-	r += flow;
-	return fbm(uv * 1.7 + 2.6 * r);
-}
-
-void main() {
-	vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
-	vec2 m = (uMouse - 0.5 * uRes) / uRes.y;
-	float t = uTime * 0.05;
-
-	// The fluid's velocity as a push on the light, eased so a hard flick
-	// bends it a long way without tearing it.
-	vec2 screen = gl_FragCoord.xy / uRes;
-	vec2 vel = texture2D(uVel, screen).xy * 0.0009 * uFluid;
-	vec2 flow = vel / (1.0 + length(vel));
-
-	vec2 r;
-	float f = light(uv, t, m, flow, r);
-	vec3 col;
-#if PRISM
-	// Three samples a hair apart along the flow: red, green and blue part at the edges.
-	vec2 split = 0.012 * normalize(r - 0.5 + 1e-4);
-	vec2 rr, rb;
-	float fr = light(uv + split, t, m, flow, rr);
-	float fb = light(uv - split, t, m, flow, rb);
-	col.r = pal(fr + 0.35 * length(rr) + t * 0.3).r;
-	col.g = pal(f + 0.35 * length(r) + t * 0.3).g;
-	col.b = pal(fb + 0.35 * length(rb) + t * 0.3).b;
-#else
-	col = pal(f + 0.35 * length(r) + t * 0.3);
-#endif
-
-	// Light where the field is dense, deep where it thins.
-	col *= 0.18 + 1.25 * f * f;
-
-	// Caustics: thin bright bands where the field crosses its contours.
-	float bands = pow(abs(sin(f * 16.0 - t * 4.0)), 22.0);
-	col += bands * mix(pal(f + 0.5), uGlint, 0.6) * 0.5 * smoothstep(0.35, 0.75, f);
-
-	// The pointer brightens the light under it.
-	vec2 d = uv - m;
-	col += exp(-dot(d, d) * 9.0) * pal(t + 0.2) * (0.06 + 0.2 * uActive) * uLens;
-
-	// The quiet area dims; ink is dimmed less (it is the visitor's own, and it does not stay).
-	float open = quietOpen(uv);
-	col *= mix(1.0 - uQuiet.w, 1.0, open);
-
-	// The ink: its colour at full strength, covering as much as there is of
-	// it, lit by the field beneath so it takes the light's folds.
-	vec3 dye = texture2D(uDye, screen).rgb * uFluid;
-	float ink = max(dye.r, max(dye.g, dye.b));
-	vec3 hue = dye / max(ink, 1e-4);
-	float cover = 1.0 - exp(-ink * 2.5);
-	col = mix(col, hue * (0.7 + 0.8 * f) * mix(1.0 - uQuiet.w * 0.62, 1.0, open), cover * 0.9);
-
-	col *= 1.0 - uVignette * dot(uv * 0.55, uv * 0.55);
-	col += (hash(gl_FragCoord.xy + fract(uTime)) - 0.5) * uGrain;
-	gl_FragColor = vec4(max(col, 0.0), 1.0);
-}
-`;
-
 /** The glint when none is given: a warm white, as sunlight through water. */
 const GLINT = '#fff3c4';
 
 /** How far into its field the light starts, ms: at the very beginning the folds are all alike. */
-export const HEAD_START = 40_000;
+const HEAD_START = 40_000;
 
 /**
  * The palette and glint as the shader takes them: three Oklab colours, then
@@ -172,7 +77,7 @@ function channels(colors, glint) {
  * @returns {{ colors: string[], glint: string, speed: number, lens: number, prism: boolean, vignette: number, grain: number, scale: number, fluid: import('./fluid.js').FluidOptions | null, stir: import('./fluid.js').StirOptions }}
  *   The light's look, and what `createFluid` (null for no fluid) and `stir` take.
  */
-export function lightSettings(config) {
+function lightSettings(config) {
 	const colors = pickColors(config, [...PALETTES.Lumetri.colors]);
 	const fluid = config.fluid === false ? null : config.fluid === true || config.fluid == null ? {} : config.fluid;
 	return {
@@ -210,7 +115,7 @@ export function lightSettings(config) {
  *   `state`, what the shader reads; `listen()` hears the button (returns how to stop); `frame` moves it all on by `dt`
  *   seconds, to the pointer where it may `follow` it; `recolour` heads for new colours, or takes them `atOnce`.
  */
-export function lightMotion(el, settings) {
+function lightMotion(el, settings) {
 	const follows = settings.lens > 0 && canHover();
 	let glint = settings.glint;
 	let target = channels(settings.colors, glint);
@@ -263,6 +168,106 @@ export function lightMotion(el, settings) {
 	};
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	mouse: 'vec2f', // the lens, in canvas pixels, y up
+	press: 'f32',
+	hover: 'f32',
+	lens: 'f32',
+	prism: 'f32',
+	vignette: 'f32',
+	grain: 'f32',
+	glint: 'vec3f',
+	pal: 'array<vec3f, 3>', // the palette in Oklab, so it loops without muddy midpoints
+	quiet: 'vec4f',
+};
+
+/** The light, its caustics and its lens, and the fluid's ink over it. `dye` and `velocity` are the fluid's, y up; both 0 without one. */
+const SHADER = `
+${WGSL_NOISE}
+${WGSL_OKLAB}
+${WGSL_QUIET}
+// The palette looped through its three colours and back, eased, in sRGB: the pal of WGSL_PALETTE, but with the colour
+// chosen before the one conversion. With a conversion for each, Apple's shader compiler crashes on this shader.
+fn pal(t: f32) -> vec3f {
+	let x = fract(t) * 3.0;
+	let k = smoothstep(0.0, 1.0, fract(x));
+	var lab = mix(u.pal[2], u.pal[0], k);
+	if (x < 1.0) { lab = mix(u.pal[0], u.pal[1], k); } else if (x < 2.0) { lab = mix(u.pal[1], u.pal[2], k); }
+	return fromOklab(lab);
+}
+
+// the light at a point, and the warp field it was folded through
+struct Light { f: f32, r: vec2f }
+
+// The light at one point, pushed by the fluid's flow.
+fn light(uv: vec2f, t: f32, m: vec2f, flow: vec2f) -> Light {
+	let q = vec2f(fbm(uv * 1.3 + vec2f(0.0, t)), fbm(uv * 1.3 + vec2f(5.2, -t)));
+	var r = vec2f(fbm(uv * 1.5 + 2.2 * q + vec2f(1.7, 9.2) + 0.7 * t), fbm(uv * 1.5 + 2.2 * q + vec2f(8.3, 2.8) - 0.5 * t));
+	// The pointer as a lens: d / (|d| + 0.2), a soft push that cannot pinch to a point.
+	let d = uv - m;
+	let lens = exp(-dot(d, d) * 6.0) * (0.12 + 0.3 * u.hover + 0.35 * u.press) * u.lens;
+	r += lens * d / (length(d) + 0.2);
+	r += flow;
+	return Light(fbm(uv * 1.7 + 2.6 * r), r);
+}
+
+// the colour of a light
+fn colourOf(l: Light, t: f32) -> vec3f { return pal(l.f + 0.35 * length(l.r) + t * 0.3); }
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// y up from here on, as the pointer, the fluid and the quiet area have it
+	let px = vec2f(pos.x, u.res.y - pos.y);
+	let uv = (px - 0.5 * u.res) / u.res.y;
+	let m = (u.mouse - 0.5 * u.res) / u.res.y;
+	let t = u.time * 0.05;
+
+	// The fluid's velocity as a push on the light, eased so a hard flick
+	// bends it a long way without tearing it.
+	let screen = px / u.res;
+	let vel = textureSampleLevel(velocity, velocitySampler, screen, 0.0).xy * 0.0009;
+	let flow = vel / (1.0 + length(vel));
+
+	let here = light(uv, t, m, flow);
+	let f = here.f;
+	var col = colourOf(here, t);
+	if (u.prism > 0.5) {
+		// Three samples a hair apart along the flow: red, green and blue part at the edges.
+		let split = 0.012 * normalize(here.r - 0.5 + 1e-4);
+		col.r = colourOf(light(uv + split, t, m, flow), t).r;
+		col.b = colourOf(light(uv - split, t, m, flow), t).b;
+	}
+
+	// Light where the field is dense, deep where it thins.
+	col *= 0.18 + 1.25 * f * f;
+
+	// Caustics: thin bright bands where the field crosses its contours.
+	let bands = pow(abs(sin(f * 16.0 - t * 4.0)), 22.0);
+	col += bands * mix(pal(f + 0.5), u.glint, 0.6) * 0.5 * smoothstep(0.35, 0.75, f);
+
+	// The pointer brightens the light under it.
+	let d = uv - m;
+	col += exp(-dot(d, d) * 9.0) * pal(t + 0.2) * (0.06 + 0.2 * u.hover) * u.lens;
+
+	// The quiet area dims; ink is dimmed less (it is the visitor's own, and it does not stay).
+	let open = quietOpen(uv, u.quiet);
+	col *= mix(1.0 - u.quiet.w, 1.0, open);
+
+	// The ink: its colour at full strength, covering as much as there is of
+	// it, lit by the field beneath so it takes the light's folds.
+	let laid = textureSampleLevel(dye, dyeSampler, screen, 0.0).rgb;
+	let ink = max(laid.r, max(laid.g, laid.b));
+	let hue = laid / max(ink, 1e-4);
+	let cover = 1.0 - exp(-ink * 2.5);
+	col = mix(col, hue * (0.7 + 0.8 * f) * mix(1.0 - u.quiet.w * 0.62, 1.0, open), cover * 0.9);
+
+	col *= 1.0 - u.vignette * dot(uv * 0.55, uv * 0.55);
+	col += (hash(px + fract(u.time)) - 0.5) * u.grain;
+	return vec4f(max(col, vec3f(0.0)), 1.0);
+}
+`;
+
 /**
  * Starts a light field on an element: an opaque canvas inside it, filling it.
  *
@@ -273,53 +278,59 @@ export function lightMotion(el, settings) {
 export function lightField(el, config) {
 	const o = lightSettings(config);
 	const motion = lightMotion(el, o);
-	const start = frameNow() - HEAD_START;
+	/** When its clock began, ms: at the first frame, so the light starts in the same place however long the device takes. */
+	/** @type {number | null} */
+	let start = null;
+	/** The fluid under the light, on the device there is now; null for none. */
 	/** @type {import('./fluid.js').Fluid | null} */
 	let fluid = null;
 	/** @type {ReturnType<typeof stir> | null} */
 	let stirrer = null;
 
 	const { stage, stop } = createStage(el, {
-		fragment: fragment(o.prism),
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: { dye: 'linear', velocity: 'linear' },
 		alpha: false,
 		scale: o.scale,
-		setup({ gl, uniform, still, program }) {
-			if (o.fluid && !still && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) fluid = createFluid(gl, o.fluid);
-			stirrer = fluid ? stir(fluid, el, o.stir) : null;
-			// Making the fluid used its own programs: back to the light's.
-			gl.useProgram(program);
-			gl.uniform1i(uniform('uDye'), 3);
-			gl.uniform1i(uniform('uVel'), 4);
-			gl.uniform1f(uniform('uFluid'), fluid ? 1 : 0);
-			gl.uniform1f(uniform('uLens'), o.lens);
-			gl.uniform1f(uniform('uVignette'), o.vignette);
-			gl.uniform1f(uniform('uGrain'), o.grain);
-
-			const deafen = still ? () => {} : motion.listen();
+		async setup({ gpu, set, bind, keep, still }) {
+			set({ lens: o.lens, prism: o.prism, vignette: o.vignette, grain: o.grain });
+			if (!o.fluid || still) {
+				const none = keep(gpuBytes(gpu)).view;
+				bind({ dye: none, velocity: none });
+				return still ? undefined : motion.listen();
+			}
+			fluid = keep(await createFluid(gpu, o.fluid));
+			const pointer = (stirrer = stir(fluid, el, o.stir));
+			const deafen = motion.listen();
 			return () => {
-				stirrer?.destroy();
+				pointer.destroy();
 				deafen();
 			};
 		},
-		resize({ gl, uniform, canvas }) {
-			fluid?.resize(canvas.width / canvas.height);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
+		resize({ set, canvas }) {
+			const aspect = canvas.width / canvas.height;
+			fluid?.resize(aspect);
+			set({ quiet: quietUniform(config.quiet, aspect) });
 		},
-		update(_stage, _now, dt) {
+		update({ encoder, bind }, _now, dt) {
 			if (!fluid) return;
-			stirrer?.update(dt);
-			if (dt > 0) fluid.step(dt);
-			fluid.bind(3, 4);
+			if (dt > 0) stirrer?.update(dt);
+			fluid.step(encoder, dt);
+			bind({ dye: fluid.dye(), velocity: fluid.velocity() });
 		},
-		uniforms({ gl, uniform, canvas, still }, now, dt) {
+		frame({ set, canvas, still }, now, dt) {
+			start ??= now - HEAD_START;
 			motion.frame(canvas, !still, now, dt);
 			const { mouse, press, active, colours } = motion.state;
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * o.speed);
-			gl.uniform2f(uniform('uMouse'), mouse.x, mouse.y);
-			gl.uniform1f(uniform('uPress'), press);
-			gl.uniform1f(uniform('uActive'), active);
-			gl.uniform3fv(uniform('uPal'), colours.subarray(0, 9));
-			gl.uniform3fv(uniform('uGlint'), colours.subarray(9, 12));
+			set({
+				time: ((now - start) / 1000) * o.speed,
+				mouse: [mouse.x, mouse.y],
+				press,
+				hover: active,
+				pal: paletteList(colours.subarray(0, 9)),
+				glint: colours.subarray(9, 12),
+			});
 		},
 	});
 	if (!stage) return stop;
@@ -329,11 +340,12 @@ export function lightField(el, config) {
 	let started = false;
 	const unwatch = watchColors(el, (next) => {
 		motion.recolour(next, !started || stage.still);
-		stirrer?.setColors(next.colors.map(parseColor));
+		// kept, for a fluid made again on a new device
+		o.stir.colors = next.colors.map(parseColor);
+		stirrer?.setColors(o.stir.colors);
 		if (stage.still && started) stage.redraw();
 	});
 	started = true;
-	if (stage.still) stage.redraw();
 
 	return () => {
 		stop();

@@ -21,7 +21,7 @@
  * which brings its input under 1 before it multiplies, so the GPU's 32-bit
  * floats and the JavaScript twins here agree; `meshPolygons` and
  * `meshStill` draw the same frame as real polygons (an SVG), for the still
- * a page shows before the shader starts and without WebGL.
+ * a page shows before the shader starts and without WebGPU.
  *
  * A slow driver (`breathe`) speeds the clocks, thickens the lines and
  * lifts the macro tier a little and back, over about half a minute, as
@@ -38,12 +38,12 @@
  */
 
 import { createStage } from './stage.js';
-import { GLSL_HASH33, hash33 } from './hash-noise.js';
-import { GLSL_OKLAB, mixOklab, parseColor, toHex, toOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_HASH33, WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, mixOklab, toHex } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { hash33 } from './hash-noise.js';
+import { pickColors } from './palettes.js';
 
 /** Hash without Sine (./hash-noise.js), the seeds' hash. */
 export { hash33 };
@@ -86,7 +86,7 @@ export const MESH_DEFAULTS = {
 const STONE = ['#c1c2bc', '#a67676'];
 
 /** The most inner seeds a cell takes (the shader's loop bound). */
-export const MAX_INNER = 8;
+const MAX_INNER = 8;
 /**
  * The furthest a macro seed rests off its square's centre, along each axis,
  * in cells. With the orbit it is under half a cell (0.42), so every seed
@@ -97,13 +97,13 @@ const JITTER_REACH = 0.22;
 /** The widest a macro seed orbits, along each axis, in cells. */
 const ORBIT_REACH = 0.2;
 /** How fast the macro seeds orbit, cycles a second (the sketch's). */
-export const ORBIT_HZ = 0.03;
+const ORBIT_HZ = 0.03;
 /** How fast the inner seeds pulse, cycles a second (the sketch's). */
-export const PULSE_HZ = 0.05;
+const PULSE_HZ = 0.05;
 /** The pulse's dead zone: the share of its cycle at rest in the middle. */
-export const DEAD_ZONE = 0.08;
+const DEAD_ZONE = 0.08;
 /** How far an inner seed's phase strays from its cell's, a share of the cycle either way. */
-export const PHASE_JITTER = 0.12;
+const PHASE_JITTER = 0.12;
 /** The driver's first slow wave, radians a second. */
 const W1 = 2 * Math.PI * 0.031;
 /** Its second, radians a second. */
@@ -113,130 +113,11 @@ const PHI = 1.3;
 /** How much the driver speeds the clocks (the sketch's). */
 const SPEED_BOOST = 2;
 /** How much the driver thickens the lines (gentler than the sketch's 6, for thin card lines). */
-export const WIDTH_BOOST = 1.2;
+const WIDTH_BOOST = 1.2;
 /** The inner lines' width, a share of the macro lines'. */
-export const INNER_WIDTH = 0.7;
+const INNER_WIDTH = 0.7;
 /** A whole turn, radians. */
 const TAU = 2 * Math.PI;
-
-/**
- * GLSL (ES 1.00): the hash, the seeds and the pulse, the twins of
- * `hash33`, `macroSeed`, `innerSeed` and `pulseWave` below.
- */
-const GLSL_SEEDS = `
-const float TAU = 6.28318530718;
-${GLSL_HASH33}vec2 macroSeed(vec2 c) {
-	vec3 a = hash33(vec3(c, 0.0));
-	vec3 b = hash33(vec3(c, 1.0));
-	float ph = TAU * (${ORBIT_HZ} * uClock + a.z);
-	return c + 0.5 + (a.xy - 0.5) * 2.0 * uJitter + vec2(cos(ph), sin(ph)) * uOrbit * (0.7 + 0.3 * b.x);
-}
-float pulseWave(float t) {
-	float u = clamp((t - ${DEAD_ZONE / 2}) / ${1 - DEAD_ZONE}, 0.0, 1.0);
-	float s = sin(3.14159265 * u);
-	return s * s;
-}
-vec2 innerSeed(vec2 c, vec2 s, vec3 b, float k) {
-	vec3 h = hash33(vec3(c, 2.0 + k));
-	float ang = TAU * ((k + 0.5 + 0.6 * (h.x - 0.5)) / uInner + b.z);
-	float t = fract(${PULSE_HZ} * uClock + b.y + (h.y - 0.5) * ${2 * PHASE_JITTER});
-	float r = uSpread * (0.7 + 0.4 * h.z) * (1.0 - uPulse * (1.0 - pulseWave(t)));
-	return s + r * vec2(cos(ang), sin(ang));
-}
-`;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uCells;
-uniform vec2 uOffset;
-uniform float uClock;
-uniform float uJitter;
-uniform float uOrbit;
-uniform float uInner;
-uniform float uSpread;
-uniform float uPulse;
-uniform vec2 uWidth;
-uniform vec2 uAlpha;
-uniform vec3 uMacro;
-uniform vec3 uInnerCol;
-uniform vec4 uBg;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_SEEDS}
-
-// A line's coverage at d device px from its centre, w device px wide;
-// under a pixel wide it fades rather than thins, so it never breaks up.
-float line(float d, float w) {
-	return clamp(0.5 + 0.5 * max(w, 1.0) - d, 0.0, 1.0) * min(w, 1.0);
-}
-
-void main() {
-	// Counted from the top left, as the still's polygons are.
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	float unit = uRes.x / uCells;
-	vec2 p = px / unit + uOffset;
-	vec2 ip = floor(p);
-
-	// The macro tier: the nearest seed, then the nearest bisector around it.
-	float best = 1e9;
-	vec2 bc = ip;
-	vec2 bs = ip;
-	for (int j = -1; j <= 1; j++)
-		for (int i = -1; i <= 1; i++) {
-			vec2 c = ip + vec2(float(i), float(j));
-			vec2 s = macroSeed(c);
-			float d = dot(s - p, s - p);
-			if (d < best) { best = d; bc = c; bs = s; }
-		}
-	float edge = 1e9;
-	for (int j = -1; j <= 1; j++)
-		for (int i = -1; i <= 1; i++) {
-			if (i == 0 && j == 0) continue;
-			vec2 s = macroSeed(bc + vec2(float(i), float(j)));
-			vec2 n = s - bs;
-			float l = length(n);
-			if (l > 1e-5) edge = min(edge, dot(0.5 * (s + bs) - p, n / l));
-		}
-
-	// The inner tier: the same among only this cell's inner seeds.
-	float iedge = 1e9;
-	if (uInner > 0.5) {
-		vec3 b = hash33(vec3(bc, 1.0));
-		float ib = 1e9;
-		vec2 iseed = bs;
-		float ik = -1.0;
-		for (int k = 0; k < ${MAX_INNER}; k++) {
-			if (float(k) >= uInner) break;
-			vec2 q = innerSeed(bc, bs, b, float(k));
-			float d = dot(q - p, q - p);
-			if (d < ib) { ib = d; iseed = q; ik = float(k); }
-		}
-		for (int k = 0; k < ${MAX_INNER}; k++) {
-			if (float(k) >= uInner) break;
-			if (float(k) == ik) continue;
-			vec2 q = innerSeed(bc, bs, b, float(k));
-			vec2 n = q - iseed;
-			float l = length(n);
-			if (l > 1e-5) iedge = min(iedge, dot(0.5 * (q + iseed) - p, n / l));
-		}
-	}
-
-	vec2 uv = vec2(px.x - 0.5 * uRes.x, 0.5 * uRes.y - px.y) / uRes.y;
-	float hush = mix(1.0 - uQuiet.w, 1.0, quietOpen(uv));
-	float am = line(edge * unit, uWidth.x) * uAlpha.x * hush;
-	float ai = line(iedge * unit, uWidth.y) * uAlpha.y * hush;
-	if (uBg.a > 0.5) {
-		// On the ground: inner, then macro over it, mixed in Oklab.
-		vec3 lab = mix(mix(uBg.rgb, uInnerCol, ai), uMacro, am);
-		gl_FragColor = vec4(fromOklab(lab), 1.0);
-	} else {
-		// No ground: premultiplied, macro over inner.
-		vec3 col = fromOklab(uMacro) * am + fromOklab(uInnerCol) * ai * (1.0 - am);
-		gl_FragColor = vec4(col, am + ai * (1.0 - am));
-	}
-}
-`;
 
 /**
  * The settings over the defaults; a setting left undefined keeps its default.
@@ -244,7 +125,7 @@ void main() {
  * @param {VoronoiMeshConfig} [config] The settings.
  * @returns {typeof MESH_DEFAULTS & VoronoiMeshConfig} Every setting.
  */
-export function withDefaults(config = {}) {
+function withDefaults(config = {}) {
 	const set = Object.fromEntries(Object.entries(config).filter(([, v]) => v !== undefined));
 	return { ...MESH_DEFAULTS, ...set };
 }
@@ -491,7 +372,7 @@ export function meshColors(config) {
 /**
  * One frame as an SVG, the polygons of `meshPolygons` stroked in the
  * line colours over the ground, with the quiet area as a mask: the still
- * a page shows before the shader starts and without WebGL.
+ * a page shows before the shader starts and without WebGPU.
  *
  * @param {VoronoiMeshConfig} config The settings (the same as the shader's).
  * @param {number} width The target's width, CSS px.
@@ -544,7 +425,7 @@ export function meshSvg(config, width, height, time = 0) {
  * One frame as a CSS `background`: the SVG of `meshSvg` as a data URL,
  * stretched to the box, over the ground colour. For the element's
  * `background` (or a card's) so the mesh shows before the shader starts
- * and without WebGL. Made for one size: a box of another shape stretches
+ * and without WebGPU. Made for one size: a box of another shape stretches
  * it, so give the box's own size.
  *
  * @param {VoronoiMeshConfig} config The settings (the same as the shader's).
@@ -559,6 +440,139 @@ export function meshStill(config, width, height, time = 0) {
 	return `url("data:image/svg+xml,${svg}") 0 0 / 100% 100% no-repeat, ${ground}`;
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	/** Macro cells across the width. */
+	cells: 'f32',
+	/** Where the grid starts, in cells. */
+	offset: 'vec2f',
+	/** The seeds' clock, seconds. */
+	clock: 'f32',
+	/** The furthest a macro seed rests off its square's centre, in cells. */
+	jitter: 'f32',
+	/** The widest it orbits, in cells. */
+	orbit: 'f32',
+	/** Inner seeds a macro cell. */
+	inner: 'f32',
+	/** How far out the inner seeds push, in cells. */
+	spread: 'f32',
+	/** How far they pulse, 0–1. */
+	pulse: 'f32',
+	/** The macro and inner lines' widths, canvas px. */
+	width: 'vec2f',
+	/** The macro and inner lines' opacity. */
+	alpha: 'vec2f',
+	/** The macro lines' colour, Oklab. */
+	macroInk: 'vec3f',
+	/** The inner lines' colour, Oklab. */
+	innerInk: 'vec3f',
+	/** The ground, Oklab and its opacity; all 0 for none. */
+	bg: 'vec4f',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+};
+
+/** WGSL: the hash, the seeds and the pulse, which `hash33`, `macroSeed`, `innerSeeds` and `pulseWave` work out in JavaScript. */
+const WGSL_SEEDS = `
+const TAU = 6.28318530718;
+${WGSL_HASH33}
+fn macroSeed(c: vec2f) -> vec2f {
+	let a = hash33(vec3f(c, 0.0));
+	let b = hash33(vec3f(c, 1.0));
+	let ph = TAU * (${ORBIT_HZ} * u.clock + a.z);
+	return c + 0.5 + (a.xy - 0.5) * 2.0 * u.jitter + vec2f(cos(ph), sin(ph)) * u.orbit * (0.7 + 0.3 * b.x);
+}
+fn pulseWave(t: f32) -> f32 {
+	let s = sin(3.14159265 * clamp((t - ${DEAD_ZONE / 2}) / ${1 - DEAD_ZONE}, 0.0, 1.0));
+	return s * s;
+}
+fn innerSeed(c: vec2f, s: vec2f, b: vec3f, k: f32) -> vec2f {
+	let h = hash33(vec3f(c, 2.0 + k));
+	let ang = TAU * ((k + 0.5 + 0.6 * (h.x - 0.5)) / u.inner + b.z);
+	let t = fract(${PULSE_HZ} * u.clock + b.y + (h.y - 0.5) * ${2 * PHASE_JITTER});
+	let r = u.spread * (0.7 + 0.4 * h.z) * (1.0 - u.pulse * (1.0 - pulseWave(t)));
+	return s + r * vec2f(cos(ang), sin(ang));
+}
+`;
+
+/** The shader: the distance from a pixel to its macro cell's border and to its inner cell's, each drawn as a line. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_SEEDS}
+
+// A line's coverage at d device px from its centre, w device px wide;
+// under a pixel wide it fades rather than thins, so it never breaks up.
+fn line(d: f32, w: f32) -> f32 {
+	return clamp(0.5 + 0.5 * max(w, 1.0) - d, 0.0, 1.0) * min(w, 1.0);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// Counted from the top left, as the still's polygons are.
+	let px = pos.xy;
+	let unit = u.res.x / u.cells;
+	let p = px / unit + u.offset;
+	let ip = floor(p);
+
+	// The macro tier: the nearest seed, then the nearest bisector around it.
+	var best = 1e9;
+	var bc = ip;
+	var bs = ip;
+	for (var j = -1; j <= 1; j++) {
+		for (var i = -1; i <= 1; i++) {
+			let c = ip + vec2f(f32(i), f32(j));
+			let s = macroSeed(c);
+			let d = dot(s - p, s - p);
+			if (d < best) { best = d; bc = c; bs = s; }
+		}
+	}
+	var edge = 1e9;
+	for (var j = -1; j <= 1; j++) {
+		for (var i = -1; i <= 1; i++) {
+			if (i == 0 && j == 0) { continue; }
+			let s = macroSeed(bc + vec2f(f32(i), f32(j)));
+			let n = s - bs;
+			let l = length(n);
+			if (l > 1e-5) { edge = min(edge, dot(0.5 * (s + bs) - p, n / l)); }
+		}
+	}
+
+	// The inner tier: the same among only this cell's inner seeds.
+	var iedge = 1e9;
+	if (u.inner > 0.5) {
+		let b = hash33(vec3f(bc, 1.0));
+		var ib = 1e9;
+		var iseed = bs;
+		var ik = -1.0;
+		for (var k = 0; k < ${MAX_INNER}; k++) {
+			if (f32(k) >= u.inner) { break; }
+			let q = innerSeed(bc, bs, b, f32(k));
+			let d = dot(q - p, q - p);
+			if (d < ib) { ib = d; iseed = q; ik = f32(k); }
+		}
+		for (var k = 0; k < ${MAX_INNER}; k++) {
+			if (f32(k) >= u.inner) { break; }
+			if (f32(k) == ik) { continue; }
+			let q = innerSeed(bc, bs, b, f32(k));
+			let n = q - iseed;
+			let l = length(n);
+			if (l > 1e-5) { iedge = min(iedge, dot(0.5 * (q + iseed) - p, n / l)); }
+		}
+	}
+
+	let uv = vec2f(px.x - 0.5 * u.res.x, 0.5 * u.res.y - px.y) / u.res.y;
+	let hush = mix(1.0 - u.quiet.w, 1.0, quietOpen(uv, u.quiet));
+	let am = line(edge * unit, u.width.x) * u.alpha.x * hush;
+	let ai = line(iedge * unit, u.width.y) * u.alpha.y * hush;
+	if (u.bg.a > 0.5) {
+		// On the ground: inner, then macro over it, mixed in Oklab.
+		return vec4f(fromOklab(mix(mix(u.bg.rgb, u.innerInk, ai), u.macroInk, am)), 1.0);
+	}
+	// No ground: premultiplied, macro over inner.
+	return vec4f(fromOklab(u.macroInk) * am + fromOklab(u.innerInk) * ai * (1.0 - am), am + ai * (1.0 - am));
+}
+`;
+
 /**
  * Starts the mesh on an element: a canvas inside it (its first), filling it.
  *
@@ -568,47 +582,44 @@ export function meshStill(config, width, height, time = 0) {
  */
 export function voronoiMesh(el, config) {
 	const o = withDefaults(config);
-	const options = seedOptions(config);
 	const speed = config.speed ?? 1;
+	/** A CSS colour in Oklab. */
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
-	let [macro, inner] = meshColors(config).map(lab);
-	const opaque = Boolean(o.background) && o.background !== 'transparent';
-	const bg = opaque ? [...lab(o.background), 1] : [0, 0, 0, 0];
+	let [macroInk, innerInk] = meshColors(config).map(lab);
 	const start = frameNow();
-	let ratio = 1;
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		still: speed <= 0,
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uCells'), Math.max(0.5, o.cells));
-			gl.uniform2f(uniform('uOffset'), ...(config.offset ?? [0, 0]));
-			gl.uniform1f(uniform('uJitter'), options.jitter);
-			gl.uniform1f(uniform('uOrbit'), options.orbit);
-			gl.uniform1f(uniform('uInner'), options.inner);
-			gl.uniform1f(uniform('uSpread'), options.spread);
-			gl.uniform1f(uniform('uPulse'), options.pulse);
-			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
+		setup({ set }) {
+			set({
+				...seedOptions(config),
+				cells: Math.max(0.5, o.cells),
+				offset: config.offset ?? [0, 0],
+				bg: o.background && o.background !== 'transparent' ? [...lab(o.background), 1] : [0, 0, 0, 0],
+			});
 		},
-		resize({ gl, uniform, canvas, ratio: r }) {
-			ratio = r;
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
+		resize({ set, canvas }) {
+			set({ quiet: quietUniform(config.quiet, canvas.width / canvas.height) });
 		},
-		uniforms({ gl, uniform }, now) {
+		frame({ set, ratio }, now) {
 			const t = ((now - start) / 1000) * Math.max(0, speed);
 			const drive = driveAt(t, o.breathe);
 			const w = o.width * (1 + drive * WIDTH_BOOST) * ratio;
-			gl.uniform1f(uniform('uClock'), clockAt(t, o.breathe));
-			gl.uniform2f(uniform('uWidth'), w, w * INNER_WIDTH);
-			gl.uniform2f(uniform('uAlpha'), Math.min(1, o.opacity[0] * (1 + drive)), o.inner > 0 ? o.opacity[1] : 0);
-			gl.uniform3f(uniform('uMacro'), macro[0], macro[1], macro[2]);
-			gl.uniform3f(uniform('uInnerCol'), inner[0], inner[1], inner[2]);
+			set({
+				clock: clockAt(t, o.breathe),
+				width: [w, w * INNER_WIDTH],
+				alpha: [Math.min(1, o.opacity[0] * (1 + drive)), o.inner > 0 ? o.opacity[1] : 0],
+				macroInk,
+				innerInk,
+			});
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		[macro, inner] = meshColors({ colors: next.colors }).map(lab);
+		[macroInk, innerInk] = meshColors({ colors: next.colors }).map(lab);
 		if (stage.still) stage.redraw();
 	});
 	return () => {

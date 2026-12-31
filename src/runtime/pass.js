@@ -1,5 +1,5 @@
 /**
- * @module @arraypress/effects-astro/gpu-pass
+ * @module @arraypress/effects-astro/pass
  *
  * One drawing step on the GPU: a shader, its settings and its pictures. A
  * pass says what it takes (`uniforms` by name and type, `textures` by name)

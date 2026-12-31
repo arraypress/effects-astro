@@ -43,20 +43,13 @@ export interface FlutedBokehConfig {
 }
 
 /** The glass, in the order the shader numbers it. */
-export declare const BOKEH_GLASS: readonly ['reeds', 'blocks'];
+export const BOKEH_GLASS: readonly ['reeds', 'blocks'];
 
 /** The most lights the shader draws. */
-export declare const MAX_LIGHTS: 8;
+export const MAX_LIGHTS: 8;
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const BOKEH_DEFAULTS: Required<Omit<FlutedBokehConfig, 'colors' | 'palette' | 'speed' | 'quiet'>>;
-
-/** The glass block, in half-blocks: its lens (`slice`, `reach`, `flat`) and its edge (`joint`, `round`, `border`). */
-export declare const BOKEH_BLOCK: { slice: number; reach: number; flat: number; joint: number; round: number; border: number };
-/** The blocks' tone curve: how much brighter than white a light's heart is, and the curve that brings it back. */
-export declare const BOKEH_TONE: { core: number; gain: number; toe: number };
-/** The settings, filled with the defaults, with the glass's number and the count of lights. */
-export declare function bokehSettings(config: FlutedBokehConfig): typeof BOKEH_DEFAULTS & { modeIndex: number; speed: number; count: number };
+export const BOKEH_DEFAULTS: Required<Omit<FlutedBokehConfig, 'colors' | 'palette' | 'speed' | 'quiet'>>;
 
 /** One light: where it sits (shares of the width and height), its size (a share of `size`), its colour (an index into the colours) and its phase. */
 export interface BokehLight {
@@ -66,32 +59,31 @@ export interface BokehLight {
 	color: number;
 	phase: number;
 }
-/** Where a light is at a moment (seconds, already at its speed) and how fast its glow falls off: its centre (shares of the width and height), and 1.4 over its radius squared. */
-export declare function bokehLightAt(o: ReturnType<typeof bokehSettings>, light: BokehLight, time: number, aspect: number): [number, number, number];
 
 /** The lights: where each sits (shares of the width and height), its size (a share of `size`), its colour's index and its phase. */
-export declare function bokehLights(config: FlutedBokehConfig): { x: number; y: number; r: number; color: number; phase: number }[];
+export function bokehLights(config: FlutedBokehConfig): { x: number; y: number; r: number; color: number; phase: number }[];
 
 /** The light behind the glass at a point (shares of the width and height): red, green and blue, 0 and up. */
-export declare function bokehAt(config: FlutedBokehConfig, x: number, y: number, aspect: number, time?: number): [number, number, number];
+export function bokehAt(config: FlutedBokehConfig, x: number, y: number, aspect: number, time?: number): [number, number, number];
 
 /** Where behind the reeds a point looks: the share of the width it shows, and where in its flute it is (−1 to 1). */
-export declare function reedSample(x: number, flutes: number, squeeze: number): { x: number; local: number };
+export function reedSample(x: number, flutes: number, squeeze: number): { x: number; local: number };
 
 /**
  * Where behind a wall of glass blocks a point looks (the lens, before the pressed waves wobble it): shares of the width
  * and height, and where in its block the point is (−1 to 1 each way). The middle of a block shows a slice about its
  * centre; its rim sees past the block's own edge.
  */
-export declare function blockSample(x: number, y: number, across: number, down: number, squeeze: number): { x: number; y: number; localX: number; localY: number };
+export function blockSample(x: number, y: number, across: number, down: number, squeeze: number): { x: number; y: number; localX: number; localY: number };
+
 /** How far the lights are turned down behind the blocks so a wall of them does not burn out (1 for the reeds). */
-export declare function blockExposure(config: FlutedBokehConfig, aspect?: number): number;
+export function blockExposure(config: FlutedBokehConfig, aspect?: number): number;
 
 /** The lights' colours as the shader takes them: two to four. */
-export declare function bokehColors(config: FlutedBokehConfig): string[];
+export function bokehColors(config: FlutedBokehConfig): string[];
 
-/** A CSS `background` that stands in for the lights before the shader starts and without WebGL. */
-export declare function bokehStill(config: FlutedBokehConfig, aspect?: number): string;
+/** A CSS `background` that stands in for the lights before the shader starts and without WebGPU. */
+export function bokehStill(config: FlutedBokehConfig, aspect?: number): string;
 
 /** Starts the lights and the glass on an element (its first canvas). Returns a function that stops it. */
-export declare function flutedBokeh(el: HTMLElement, config: FlutedBokehConfig): () => void;
+export function flutedBokeh(el: HTMLElement, config: FlutedBokehConfig): () => void;

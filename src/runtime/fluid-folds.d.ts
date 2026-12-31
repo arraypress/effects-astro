@@ -37,25 +37,22 @@ export interface FluidFoldsConfig {
 }
 
 /** The styles, in the order the shader numbers them. */
-export declare const FOLD_STYLES: readonly ['liquid', 'dunes'];
+export const FOLD_STYLES: readonly ['liquid', 'dunes'];
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const FOLD_DEFAULTS: Required<Omit<FluidFoldsConfig, 'colors' | 'palette' | 'speed' | 'quiet'>>;
-
-/** The settings, filled with the defaults, with the style's number. */
-export declare function foldSettings(config: FluidFoldsConfig): typeof FOLD_DEFAULTS & { styleIndex: number; speed: number };
+export const FOLD_DEFAULTS: Required<Omit<FluidFoldsConfig, 'colors' | 'palette' | 'speed' | 'quiet'>>;
 
 /** The folds' height at a point (heights from the top left), 0–1: a crest near 1, the hollow behind it near 0. */
-export declare function foldHeight(config: FluidFoldsConfig, x: number, y: number, time?: number): number;
+export function foldHeight(config: FluidFoldsConfig, x: number, y: number, time?: number): number;
 
 /** Where on the colour ramp a point is, 0–1 round deep, mid, hot and back. */
-export declare function foldHue(config: FluidFoldsConfig, x: number, y: number, time?: number): number;
+export function foldHue(config: FluidFoldsConfig, x: number, y: number, time?: number): number;
 
 /** The three colours as the shader takes them: deep, mid and hot (fewer repeat). */
-export declare function foldColors(config: FluidFoldsConfig): [string, string, string];
+export function foldColors(config: FluidFoldsConfig): [string, string, string];
 
-/** A CSS `background` that stands in for the folds before the shader starts and without WebGL. */
-export declare function foldsStill(config: FluidFoldsConfig): string;
+/** A CSS `background` that stands in for the folds before the shader starts and without WebGPU. */
+export function foldsStill(config: FluidFoldsConfig): string;
 
 /** Starts the folds on an element (its first canvas). Returns a function that stops it. */
-export declare function fluidFolds(el: HTMLElement, config: FluidFoldsConfig): () => void;
+export function fluidFolds(el: HTMLElement, config: FluidFoldsConfig): () => void;

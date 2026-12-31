@@ -1,13 +1,5 @@
 import type { Rgb } from './color.js';
-
-/** The velocity grid, cells a side. */
-export const SIM: number;
-/** The dye grid, cells a side. */
-export const DYE: number;
-/** How many rounds the pressure is solved in, each step. */
-export const PRESSURE_ITERATIONS: number;
-/** Pressure carried into the next solve, a share of the last. */
-export const PRESSURE: number;
+import type { Gpu } from './gpu.js';
 
 export interface FluidOptions {
 	/** Swirl kept alive between strokes (vorticity confinement). Default 28. */
@@ -20,26 +12,29 @@ export interface FluidOptions {
 	diffusion?: number;
 }
 
+/** A fluid on the GPU: its velocity and the dye it carries, both with y up (their first row is the bottom). */
 export interface Fluid {
 	/**
 	 * Pushes the fluid at (x, y) (0–1 across, 0–1 up) by (dx, dy), in
 	 * velocity-grid cells a second, and adds `dye` ([0, 0, 0] for none).
-	 * `radius` is a share of the height (default 0.0025).
+	 * `radius` is a share of the height (default 0.0025). It is laid at the
+	 * next `step`, so it may be called at any time.
 	 */
 	splat(x: number, y: number, dx: number, dy: number, dye: Rgb, radius?: number): void;
-	/** Moves the fluid on by `dt` seconds. */
-	step(dt: number): void;
-	/** Binds the dye and the velocity to texture units for another shader. */
-	bind(dyeUnit: number, velocityUnit: number): void;
+	/** Lays the splats that are waiting, then moves the fluid on by `dt` seconds (0 only lays them). */
+	step(encoder: GPUCommandEncoder, dt: number): void;
+	/** The dye now, for another shader to read. */
+	dye(): GPUTextureView;
+	/** The velocity now, in cells a second, for another shader to read. */
+	velocity(): GPUTextureView;
 	/** The target's width over height, so splats stay round. */
 	resize(aspect: number): void;
+	/** Frees its textures and buffers. */
+	destroy(): void;
 }
 
-/** A fluid's character, with every default filled in. */
-export function fluidOptions(options?: FluidOptions): Required<FluidOptions>;
-
-/** A Stable Fluids solve on a WebGL 2 context; null where half-float targets cannot be drawn to. */
-export function createFluid(gl: WebGL2RenderingContext, options?: FluidOptions): Fluid | null;
+/** A Stable Fluids solve, still and clear, its shaders compiled. */
+export function createFluid(gpu: Gpu, options?: FluidOptions): Promise<Fluid>;
 
 export interface StirOptions {
 	/** The ink's palette, looped through as it is laid. */
@@ -67,3 +62,6 @@ export function stir(fluid: Pick<Fluid, 'splat'>, el: HTMLElement, options: Stir
 	setColors(colors: Rgb[]): void;
 	destroy(): void;
 };
+
+/** WGSL: `cellAt(pos, size)`, a pixel of a field as 0–1 coordinates: itself (`uv`) and its four neighbours (`l`, `r`, `t`, `b`), one cell away. */
+export const WGSL_CELL: string;

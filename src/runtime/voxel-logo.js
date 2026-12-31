@@ -13,19 +13,20 @@
  * DDA, cell to cell), so the solid is exact at any size.
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background shows.
+ * WebGPU it removes its canvas and the element's background shows.
  */
 
 import { createStage } from './stage.js';
+import { gpuBytes } from './texture.js';
+import { canHover } from './device.js';
+import { pointerIn } from './pointer.js';
+import { watchColors } from './mount.js';
+import { frameNow } from './loop.js';
 import { drawShape } from './shape.js';
 import { createTrackers } from './trackers.js';
 import { projectPoint } from './points.js';
 import { parseColor } from './color.js';
-import { canHover } from './device.js';
-import { pointerIn } from './pointer.js';
-import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
-import { frameNow } from './loop.js';
 
 /**
  * @typedef {object} VoxelLogoConfig
@@ -44,97 +45,6 @@ import { frameNow } from './loop.js';
  * @property {number} [rock=1] How far it rocks and turns towards the pointer.
  */
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform sampler2D uMask;
-uniform vec3 uGrid;
-uniform vec2 uTurn;
-uniform vec4 uArea;
-uniform vec3 uInk;
-uniform vec3 uPaper;
-uniform float uDither;
-uniform float uSize;
-
-// Is the cell at (x, y, z) filled? Columns of the shape, uGrid.z deep.
-bool filled(vec3 c) {
-	if (c.x < 0.0 || c.y < 0.0 || c.z < 0.0 || c.x >= uGrid.x || c.y >= uGrid.y || c.z >= uGrid.z) return false;
-	return texture2D(uMask, vec2((c.x + 0.5) / uGrid.x, 1.0 - (c.y + 0.5) / uGrid.y)).r > 0.5;
-}
-
-vec3 turnY(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
-vec3 turnX(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x, c * v.y - s * v.z, s * v.y + c * v.z); }
-
-// The ordered dither's threshold at a pixel: a 4 x 4 Bayer matrix.
-float bayer(vec2 px) {
-	vec2 p = mod(floor(px), 4.0);
-	float i = p.y * 4.0 + p.x;
-	vec4 row = p.y < 1.0 ? vec4(0.0, 8.0, 2.0, 10.0) : p.y < 2.0 ? vec4(12.0, 4.0, 14.0, 6.0) : p.y < 3.0 ? vec4(3.0, 11.0, 1.0, 9.0) : vec4(15.0, 7.0, 13.0, 5.0);
-	float v = p.x < 1.0 ? row.x : p.x < 2.0 ? row.y : p.x < 3.0 ? row.z : row.w;
-	return (v + 0.5) / 16.0;
-}
-
-// How light the solid is at a pixel: 0 where there is none.
-float shade(vec2 uv) {
-	// The area the solid fills, as a square view onto the grid, centred.
-	vec2 local = (uv - uArea.xy) / uArea.zw * 2.0 - 1.0;
-	float size = max(uGrid.x, uGrid.y);
-	vec2 aspect = vec2(uArea.z * uRes.x, uArea.w * uRes.y);
-	local *= aspect / max(aspect.x, aspect.y);
-	// A camera in front, a little perspective; the grid turned about its centre.
-	vec3 origin = vec3(local * 0.5 * size * 1.15 / uSize, -size * 2.2);
-	vec3 dir = normalize(vec3(local * 0.12, 1.0));
-	vec3 centre = uGrid * 0.5;
-	origin = turnX(turnY(origin, -uTurn.x), -uTurn.y) + centre;
-	dir = turnX(turnY(dir, -uTurn.x), -uTurn.y);
-	// Into the grid's box.
-	vec3 inv = 1.0 / dir;
-	vec3 t0 = (vec3(0.0) - origin) * inv;
-	vec3 t1 = (uGrid - origin) * inv;
-	vec3 tmin = min(t0, t1);
-	vec3 tmax = max(t0, t1);
-	float enter = max(max(tmin.x, tmin.y), tmin.z);
-	float leave = min(min(tmax.x, tmax.y), tmax.z);
-	if (leave < max(enter, 0.0)) return 0.0;
-	vec3 pos = origin + dir * (max(enter, 0.0) + 1e-3);
-	vec3 cell = floor(pos);
-	vec3 step_ = sign(dir);
-	vec3 delta = abs(inv);
-	vec3 side = (step_ * (cell - pos) + step_ * 0.5 + 0.5) * delta;
-	vec3 normal = -step_ * vec3(greaterThanEqual(tmin, vec3(enter)));
-	for (int i = 0; i < 160; i++) {
-		if (filled(cell)) {
-			// Lit by the way the face points, and outlined where cubes meet.
-			vec3 n = normalize(turnY(turnX(normal, uTurn.y), uTurn.x));
-			float light = 0.35 + 0.65 * max(dot(n, normalize(vec3(-0.4, 0.6, -0.7))), 0.0);
-			vec3 hit = origin + dir * (dot(side - delta, vec3(equal(abs(normal), vec3(1.0)))) - 1e-3);
-			vec3 f = fract(hit);
-			vec2 face = abs(normal.x) > 0.5 ? f.yz : abs(normal.y) > 0.5 ? f.xz : f.xy;
-			float edge = min(min(face.x, 1.0 - face.x), min(face.y, 1.0 - face.y));
-			return light * smoothstep(0.03, 0.09, edge);
-		}
-		if (side.x < side.y && side.x < side.z) {
-			cell.x += step_.x; side.x += delta.x; normal = vec3(-step_.x, 0.0, 0.0);
-		} else if (side.y < side.z) {
-			cell.y += step_.y; side.y += delta.y; normal = vec3(0.0, -step_.y, 0.0);
-		} else {
-			cell.z += step_.z; side.z += delta.z; normal = vec3(0.0, 0.0, -step_.z);
-		}
-		if (cell.x < -1.0 || cell.y < -1.0 || cell.z < -1.0 || cell.x > uGrid.x || cell.y > uGrid.y || cell.z > uGrid.z) break;
-	}
-	return 0.0;
-}
-
-void main() {
-	vec2 px = gl_FragCoord.xy;
-	float s = shade(px / uRes);
-	// Two inks: the shade against the dither's threshold, or smooth without one.
-	float ink = uDither > 0.0 ? step(bayer(px / uDither), s * 1.1) : s;
-	gl_FragColor = vec4(mix(uPaper, uInk, ink), 1.0);
-}
-`;
-
 /** The default colours: mint ink on near-black paper. */
 const COLORS = ['#a7f3d0', '#08090a'];
 /** Where the solid sits by default: the right half, so copy can sit on the left. */
@@ -149,7 +59,7 @@ const MARKER = 28;
  * @returns {{ colors: string[], area: { x: number, y: number, width: number, height: number }, size: number, cells: number, depth: number, dither: number, markers: number, rock: number }}
  *   All of them but the shape's own.
  */
-export function voxelSettings(config) {
+function voxelSettings(config) {
 	return {
 		colors: pickColors(config, COLORS, (p) => [p.colors[0], COLORS[1]]),
 		area: config.area ?? AREA,
@@ -168,7 +78,7 @@ export function voxelSettings(config) {
  * @param {string[]} colors The ink, then the paper.
  * @returns {{ ink: import('./color.js').Rgb, paper: import('./color.js').Rgb }} Their channels.
  */
-export const voxelColors = (colors) => ({ ink: parseColor(colors[0]), paper: parseColor(colors[1] ?? COLORS[1]) });
+const voxelColors = (colors) => ({ ink: parseColor(colors[0]), paper: parseColor(colors[1] ?? COLORS[1]) });
 
 /**
  * The shape at one pixel a cube: drawn into a square, so cubes stay cubes.
@@ -177,7 +87,7 @@ export const voxelColors = (colors) => ({ ink: parseColor(colors[0]), paper: par
  * @param {number} cells Cubes across.
  * @returns {Promise<import('./shape.js').Mask>} It: a cube wherever a pixel is more than half covered.
  */
-export const voxelMask = (config, cells) => drawShape({ text: config.text, font: config.font, src: config.src, padding: 0.04 }, cells, cells);
+const voxelMask = (config, cells) => drawShape({ text: config.text, font: config.font, src: config.src, padding: 0.04 }, cells, cells);
 
 /**
  * How the solid turns: a slow rock, leaning towards the pointer when there is one, easing frame by frame.
@@ -187,7 +97,7 @@ export const voxelMask = (config, cells) => drawShape({ text: config.text, font:
  *   vertical (`x`) and the horizontal (`y`) axis, radians, and `step`, which moves it on a frame: `t` seconds in, with the pointer over the
  *   element (or null).
  */
-export function voxelTurn(rock) {
+function voxelTurn(rock) {
 	/** @type {ReturnType<typeof voxelTurn>} */
 	const turn = {
 		x: 0,
@@ -212,7 +122,7 @@ export function voxelTurn(rock) {
  * @returns {{ place: (t: number, turn: { x: number, y: number }, aspect: number) => void, destroy: () => void }} `place` puts them round the
  *   solid `t` seconds in, on a canvas `aspect` times as wide as it is tall; `destroy` removes them.
  */
-export function voxelMarkers(el, { markers: count, area, size }) {
+function voxelMarkers(el, { markers: count, area, size }) {
 	const markers = createTrackers(el, count, { kind: 'marker' });
 	return {
 		place(t, turn, aspect) {
@@ -232,6 +142,86 @@ export function voxelMarkers(el, { markers: count, area, size }) {
 	};
 }
 
+/** The solid: a ray a pixel, lit where it lands, and dithered to two inks. */
+const SOLID = `
+// Is the cell at (x, y, z) filled? Columns of the shape, u.grid.z deep.
+fn filled(c: vec3f) -> bool {
+	if (any(c < vec3f(0.0)) || any(c >= u.grid)) { return false; }
+	return textureLoad(cubes, vec2i(vec2f(c.x, u.grid.y - 1.0 - c.y)), 0).r > 0.5;
+}
+
+fn turnY(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
+fn turnX(v: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return vec3f(v.x, c * v.y - s * v.z, s * v.y + c * v.z); }
+
+// The ordered dither's threshold at a pixel: a 4 x 4 Bayer matrix.
+const BAYER = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+fn bayer(px: vec2f) -> f32 {
+	let p = vec2u(floor(px)) % 4u;
+	var rows = BAYER;
+	return (rows[p.y * 4u + p.x] + 0.5) / 16.0;
+}
+
+// How light the solid is at a pixel: 0 where there is none.
+fn shade(uv: vec2f) -> f32 {
+	// The area the solid fills, as a square view onto the grid, centred.
+	var local = (uv - u.area.xy) / u.area.zw * 2.0 - 1.0;
+	let size = max(u.grid.x, u.grid.y);
+	let aspect = u.area.zw * u.res;
+	local *= aspect / max(aspect.x, aspect.y);
+	// A camera in front, a little perspective; the grid turned about its centre.
+	var origin = vec3f(local * 0.5 * size * 1.15 / u.size, -size * 2.2);
+	var dir = normalize(vec3f(local * 0.12, 1.0));
+	origin = turnX(turnY(origin, -u.turn.x), -u.turn.y) + u.grid * 0.5;
+	dir = turnX(turnY(dir, -u.turn.x), -u.turn.y);
+	// Into the grid's box.
+	let inv = 1.0 / dir;
+	let t0 = (vec3f(0.0) - origin) * inv;
+	let t1 = (u.grid - origin) * inv;
+	let tmin = min(t0, t1);
+	let tmax = max(t0, t1);
+	let enter = max(max(tmin.x, tmin.y), tmin.z);
+	let leave = min(min(tmax.x, tmax.y), tmax.z);
+	if (leave < max(enter, 0.0)) { return 0.0; }
+	let pos = origin + dir * (max(enter, 0.0) + 1e-3);
+	var cell = floor(pos);
+	let way = sign(dir);
+	let delta = abs(inv);
+	var side = (way * (cell - pos) + way * 0.5 + 0.5) * delta;
+	var normal = -way * vec3f(tmin >= vec3f(enter));
+	for (var i = 0; i < 160; i++) {
+		if (filled(cell)) {
+			// Lit by the way the face points, and outlined where cubes meet.
+			let n = normalize(turnY(turnX(normal, u.turn.y), u.turn.x));
+			let light = 0.35 + 0.65 * max(dot(n, normalize(vec3f(-0.4, 0.6, -0.7))), 0.0);
+			let hit = origin + dir * (dot(side - delta, vec3f(abs(normal) == vec3f(1.0))) - 1e-3);
+			let f = fract(hit);
+			var face = f.xy;
+			if (abs(normal.x) > 0.5) { face = f.yz; } else if (abs(normal.y) > 0.5) { face = f.xz; }
+			let edge = min(min(face.x, 1.0 - face.x), min(face.y, 1.0 - face.y));
+			return light * smoothstep(0.03, 0.09, edge);
+		}
+		if (side.x < side.y && side.x < side.z) {
+			cell.x += way.x; side.x += delta.x; normal = vec3f(-way.x, 0.0, 0.0);
+		} else if (side.y < side.z) {
+			cell.y += way.y; side.y += delta.y; normal = vec3f(0.0, -way.y, 0.0);
+		} else {
+			cell.z += way.z; side.z += delta.z; normal = vec3f(0.0, 0.0, -way.z);
+		}
+		if (any(cell < vec3f(-1.0)) || any(cell > u.grid)) { break; }
+	}
+	return 0.0;
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = vec2f(pos.x, u.res.y - pos.y);
+	let s = shade(px / u.res);
+	// Two inks: the shade against the dither's threshold, or smooth without one.
+	var ink = s;
+	if (u.dither > 0.0) { ink = step(bayer(px / u.dither), s * 1.1); }
+	return vec4f(mix(u.paper, u.ink, ink), 1.0);
+}
+`;
+
 /**
  * Starts a voxel logo on an element: an opaque canvas inside it, filling it.
  *
@@ -241,63 +231,36 @@ export function voxelMarkers(el, { markers: count, area, size }) {
  */
 export function voxelLogo(el, config) {
 	const o = voxelSettings(config);
-	const { area } = o;
+	const { area, cells } = o;
 	let colors = voxelColors(o.colors);
 	const start = frameNow();
 	const turn = voxelTurn(o.rock);
 	const markers = o.markers ? voxelMarkers(el, o) : null;
-	/** The grid's size in cells, once the shape is drawn. */
-	let grid = [0, 0, 0];
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SOLID,
+		uniforms: { grid: 'vec3f', turn: 'vec2f', area: 'vec4f', ink: 'vec3f', paper: 'vec3f', dither: 'f32', size: 'f32' },
+		textures: { cubes: 'nearest' },
 		alpha: false,
-		setup({ gl, uniform }) {
-			gl.uniform1i(uniform('uMask'), 0);
-			gl.uniform1f(uniform('uSize'), o.size);
-			gl.uniform4f(uniform('uArea'), area.x, 1 - area.y - area.height, area.width, area.height);
-			const texture = gl.createTexture();
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, texture);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 1, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array([0]));
-			const { cells } = o;
-			voxelMask(config, cells)
-				.then((mask) => {
-					const bytes = Uint8Array.from(mask.alpha);
-					gl.activeTexture(gl.TEXTURE0);
-					gl.bindTexture(gl.TEXTURE_2D, texture);
-					gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-					gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, cells, cells, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, bytes);
-					grid = [cells, cells, o.depth];
-					if (stage?.still) stage.redraw();
-				})
-				.catch((error) => console.warn('[effects-astro]', error));
-			return () => markers?.destroy();
+		async setup({ gpu, set, bind, keep }) {
+			const mask = await voxelMask(config, cells);
+			const cubes = gpuBytes(gpu, { channels: 1 });
+			cubes.write(mask.alpha, cells, cells);
+			bind({ cubes: keep(cubes).view });
+			set({ grid: [cells, cells, o.depth], size: o.size, area: [area.x, 1 - area.y - area.height, area.width, area.height] });
 		},
-		resize({ gl, uniform, ratio }) {
-			gl.uniform1f(uniform('uDither'), o.dither * ratio);
+		resize({ set, ratio }) {
+			set({ dither: o.dither * ratio });
 		},
-		uniforms({ gl, uniform, still }, now) {
-			const t = (now - start) / 1000;
-			turn.step(t, !still && canHover() ? pointerIn(el) : null);
-			gl.uniform1f(uniform('uTime'), t);
-			gl.uniform3f(uniform('uGrid'), grid[0] || 1, grid[1] || 1, grid[2] || 1);
-			gl.uniform2f(uniform('uTurn'), turn.x, turn.y);
-			gl.uniform3fv(uniform('uInk'), colors.ink);
-			gl.uniform3fv(uniform('uPaper'), colors.paper);
+		frame({ set, canvas }, now, dt) {
+			const time = (now - start) / 1000;
+			if (dt > 0) turn.step(time, canHover() ? pointerIn(el) : null);
+			set({ turn: [turn.x, turn.y], ...colors });
+			markers?.place(time, turn, canvas.width / canvas.height);
 		},
-		after({ canvas }, now) {
-			if (grid[0]) markers?.place((now - start) / 1000, turn, canvas.width / canvas.height);
-		},
+		giveUp: () => markers?.destroy(),
 	});
-	if (!stage) {
-		markers?.destroy();
-		return stop;
-	}
+	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
 		colors = voxelColors(next.colors);
@@ -306,5 +269,6 @@ export function voxelLogo(el, config) {
 	return () => {
 		stop();
 		unwatch();
+		markers?.destroy();
 	};
 }

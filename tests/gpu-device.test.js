@@ -7,13 +7,13 @@ import { fakeBrowser, fakeElement, settle } from './fake-gpu.js';
 
 test('without WebGPU nothing is thrown, the canvas goes and the still stays; with it, a lost device is replaced; lost over and over, it gives up', async () => {
 	fakeBrowser({ off: true });
-	const { createGpuStage } = await import('../src/runtime/gpu-stage.js');
+	const { createStage } = await import('../src/runtime/stage.js');
 	const { getGpu, hasGpu } = await import('../src/runtime/gpu.js');
 	const { holdFrames } = await import('../src/runtime/loop.js');
 	const shader = '@fragment fn fs() -> @location(0) vec4f { return vec4f(u.res, 0.0, 1.0); }';
 	assert.equal(hasGpu(), false);
 	const bare = fakeElement();
-	const none = createGpuStage(bare, { shader });
+	const none = createStage(bare, { shader });
 	assert.equal(none.stage, null);
 	assert.equal(bare.canvas, null);
 	none.stop();
@@ -22,7 +22,7 @@ test('without WebGPU nothing is thrown, the canvas goes and the still stays; wit
 	const el = fakeElement();
 	let setups = 0;
 	let cleaned = 0;
-	const { stop } = createGpuStage(el, { shader, setup: () => { setups++; return () => cleaned++; } });
+	const { stop } = createStage(el, { shader, setup: () => { setups++; return () => cleaned++; } });
 	const hold = holdFrames(el, { ratio: 1 });
 	await settle();
 	hold.seek(0);

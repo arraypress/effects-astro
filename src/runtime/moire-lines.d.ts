@@ -44,7 +44,7 @@ export interface MoireLinesConfig {
 }
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const MOIRE_DEFAULTS: {
+export const MOIRE_DEFAULTS: {
 	background: string;
 	fans: MoireFan[];
 	lines: number;
@@ -59,25 +59,20 @@ export declare const MOIRE_DEFAULTS: {
 	seed: number;
 };
 
-/** The most fans the shader draws. */
-export declare const MAX_FANS: number;
-/** The settings, filled with the defaults, with two or three fans. */
-export declare function moireSettings(config: MoireLinesConfig): typeof MOIRE_DEFAULTS & { speed: number };
-
 /** Each fan's point and how far it is from the canvas's middle, in heights from the middle (x right, y down). */
-export declare function fansIn(config: MoireLinesConfig, aspect: number): { x: number; y: number; reach: number }[];
+export function fansIn(config: MoireLinesConfig, aspect: number): { x: number; y: number; reach: number }[];
 
 /** Each fan's middle line at a time, where it crosses the canvas's middle, in radians (0 to the right, down positive). */
-export declare function turnsAt(config: MoireLinesConfig, aspect: number, time?: number): number[];
+export function turnsAt(config: MoireLinesConfig, aspect: number, time?: number): number[];
 
 /** A fan's lines at a point (heights from the middle, y down): how much of a pixel they cover there, times how bright the fan is. */
-export declare function fanAt(config: MoireLinesConfig, index: number, x: number, y: number, view: { aspect: number; height: number; time?: number }): number;
+export function fanAt(config: MoireLinesConfig, index: number, x: number, y: number, view: { aspect: number; height: number; time?: number }): number;
 
 /** The three colours as the shader takes them: the first fan's, the second's, and where they meet. */
-export declare function moireColors(config: MoireLinesConfig): [string, string, string];
+export function moireColors(config: MoireLinesConfig): [string, string, string];
 
-/** A CSS `background` that stands in before the shader starts and without WebGL (`aspect`, width over height, default 0.8). */
-export declare function moireStill(config: MoireLinesConfig, aspect?: number): string;
+/** A CSS `background` that stands in before the shader starts and without WebGPU (`aspect`, width over height, default 0.8). */
+export function moireStill(config: MoireLinesConfig, aspect?: number): string;
 
 /** Starts the fans on an element (its first canvas). Returns a function that stops it. */
-export declare function moireLines(el: HTMLElement, config: MoireLinesConfig): () => void;
+export function moireLines(el: HTMLElement, config: MoireLinesConfig): () => void;

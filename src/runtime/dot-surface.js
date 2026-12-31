@@ -21,12 +21,12 @@
  */
 
 import { createStage } from './stage.js';
-import { createPoints, GLSL_PROJECT } from './points.js';
-import { GLSL_OKLAB, parseColor, toOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { createPoints, WGSL_PROJECT } from './points.js';
+import { WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
 import { canHover, isMobileGpu } from './device.js';
 import { pointerIn, pressAt } from './pointer.js';
 import { watchColors } from './mount.js';
+import { parseColor, toOklab } from './color.js';
 import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
 
@@ -51,11 +51,11 @@ import { frameNow } from './loop.js';
 /** Most colours a gradient takes. */
 export const MAX_COLORS = 5;
 /** Most click rings alive at once. */
-export const MAX_RINGS = 8;
+const MAX_RINGS = 8;
 /** Seconds a ring lasts. */
 const RING_LIFE = 3.2;
 /** How fast a ring runs out, sheet units a second (the frame is 2 units tall). */
-export const RING_SPEED = 0.6;
+const RING_SPEED = 0.6;
 /** Where the sheet's far edge sits on screen when flat: clip-space y, 1 the top. */
 const FAR_EDGE = 0.3;
 /** Where its near edge sits: below the bottom, so it never shows. */
@@ -76,7 +76,7 @@ const SWELL_HEIGHT = 0.16;
  * @returns {{ colors: string[], across: boolean, pitch: number, dot: number, amplitude: number, speed: number, tilt: number, light: [number, number, number], interactive: boolean }}
  *   `across` when the gradient runs left to right, `pitch` wider on phones, `amplitude` in sheet units, `tilt` in radians.
  */
-export function surfaceSettings(config) {
+function surfaceSettings(config) {
 	return {
 		colors: !config.colors?.length && config.color ? [config.color] : pickColors(config, [COLOR]),
 		across: config.gradient === 'width',
@@ -185,7 +185,7 @@ export function gradientUniform(colors) {
  * @param {number} speed How fast the sheet rolls.
  * @returns {SheetMotion} It, before anything has touched it.
  */
-export function sheetMotion(tilt, speed) {
+function sheetMotion(tilt, speed) {
 	/** Where the swell is heading. */
 	let goal = { x: 0, z: 0 };
 	/** @type {{ x: number, z: number, t0: number }[]} */
@@ -232,157 +232,127 @@ export function sheetMotion(tilt, speed) {
 	return motion;
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	ratio: 'f32',
+	tilt: 'f32',
+	amp: 'f32',
+	dot: 'f32',
+	light: 'vec3f',
+	ink: `array<vec3f, ${MAX_COLORS}>`,
+	inks: 'f32',
+	across: 'f32',
+	pointer: 'vec4f',
+	rings: `array<vec4f, ${MAX_RINGS}>`,
+	quiet: 'vec4f',
+};
+
 /**
  * Each dot: placed on the rolling sheet, lit, sized and coloured. `p` is
  * (x, z, depth 0–1, across 0–1) from `sheetGrid`.
  */
-const VERTEX = `
-precision highp float;
-attribute vec4 p;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uRatio;
-uniform vec2 uShift;
-uniform float uTilt;
-uniform float uAmp;
-uniform float uDot;
-uniform float uMaxPoint;
-uniform vec3 uLight;
-uniform vec3 uInk[${MAX_COLORS}];
-uniform float uInks;
-uniform float uAcross;
-uniform vec4 uPointer;
-uniform vec4 uRings[${MAX_RINGS}];
-varying vec3 vColour;
-varying float vAlpha;
-varying float vSize;
-${GLSL_PROJECT}
-${GLSL_OKLAB}
-${GLSL_QUIET}
+const DOT = `
+${WGSL_PROJECT}
+${WGSL_OKLAB}
+${WGSL_QUIET}
 
 // One Gerstner swell: direction, wavelength, height (a share of the whole)
 // and how fast it runs. Adds its height and slope to h, and its orbit to d.
-void swell(vec2 at, vec2 dir, float len, float amp, float rate, float phase, inout vec3 h, inout vec2 d) {
-	float k = 6.2831853 / len;
-	float a = dot(at, dir) * k - uTime * rate + phase;
-	float s = sin(a), c = cos(a);
-	h += vec3(amp * s, amp * k * c * dir);
+fn swell(at: vec2f, dir: vec2f, len: f32, amp: f32, rate: f32, phase: f32, h: ptr<function, vec3f>, d: ptr<function, vec2f>) {
+	let k = 6.2831853 / len;
+	let a = dot(at, dir) * k - u.time * rate + phase;
+	let s = sin(a);
+	let c = cos(a);
+	*h += vec3f(amp * s, amp * k * c * dir);
 	// The orbit: towards the crest as it passes, so crests gather dots.
-	d += dir * (amp * 0.8 * c);
+	*d += dir * (amp * 0.8 * c);
 }
 
 // The gradient's colour at t, 0–1, in Oklab.
-vec3 ink(float t) {
-	float x = clamp(t, 0.0, 1.0) * (uInks - 1.0);
-	float i = min(floor(x), max(uInks - 2.0, 0.0));
-	vec3 a = uInk[0], b = uInk[0];
-	for (int n = 0; n < ${MAX_COLORS - 1}; n++) {
-		if (float(n) == i) { a = uInk[n]; b = uInk[n + 1]; }
-	}
-	return uInks > 1.0 ? mix(a, b, x - i) : a;
+fn ink(t: f32) -> vec3f {
+	let x = clamp(t, 0.0, 1.0) * (u.inks - 1.0);
+	let i = min(floor(x), max(u.inks - 2.0, 0.0));
+	return mix(u.ink[u32(i)], u.ink[u32(i) + 1u], x - i);
 }
 
-void main() {
-	vec2 at = p.xy;
-	// The swells: h is (height, slope across, slope back), in units of uAmp.
-	vec3 h = vec3(0.0);
-	vec2 d = vec2(0.0);
-	swell(at, vec2(0.55, 0.84), 1.55, 0.40, 0.24, 0.0, h, d);
-	swell(at, vec2(0.96, -0.28), 2.3, 0.30, 0.17, 1.7, h, d);
-	swell(at, vec2(-0.5, 0.87), 1.05, 0.19, 0.29, 4.1, h, d);
-	swell(at, vec2(0.12, -0.99), 0.72, 0.11, 0.36, 2.3, h, d);
-	h *= uAmp;
-	d *= uAmp;
-	float lift = 0.0;
-	float glow = 0.0;
+fn particle(p: vec4f) -> Particle {
+	let at = p.xy;
+	// The swells: h is (height, slope across, slope back), in units of u.amp.
+	var h = vec3f(0.0);
+	var d = vec2f(0.0);
+	swell(at, vec2f(0.55, 0.84), 1.55, 0.40, 0.24, 0.0, &h, &d);
+	swell(at, vec2f(0.96, -0.28), 2.3, 0.30, 0.17, 1.7, &h, &d);
+	swell(at, vec2f(-0.5, 0.87), 1.05, 0.19, 0.29, 4.1, &h, &d);
+	swell(at, vec2f(0.12, -0.99), 0.72, 0.11, 0.36, 2.3, &h, &d);
+	h *= u.amp;
+	d *= u.amp;
+	var glow = 0.0;
 
 	// The pointer's swell: a soft mound with a faint ring round it.
-	vec2 toP = at - uPointer.xy;
-	float dp = length(toP);
-	float mound = exp(-dp * dp / (uPointer.w * uPointer.w)) * uPointer.z;
-	float ring = 1.0 + 0.25 * cos(dp * 14.0 - uTime * 2.2);
-	h.x += mound * 0.08 * ring;
-	h.yz += toP * (-2.0 / (uPointer.w * uPointer.w)) * mound * 0.08;
-	lift += mound * 0.22;
+	let toP = at - u.pointer.xy;
+	let dp = length(toP);
+	let mound = exp(-dp * dp / (u.pointer.w * u.pointer.w)) * u.pointer.z;
+	let ring = 1.0 + 0.25 * cos(dp * 14.0 - u.time * 2.2);
+	h += vec3f(mound * 0.08 * ring, toP * (-2.0 / (u.pointer.w * u.pointer.w)) * mound * 0.08);
+	let lift = mound * 0.22;
 
 	// The click rings: a crest running outward, widening and fading.
-	for (int n = 0; n < ${MAX_RINGS}; n++) {
-		vec4 r = uRings[n];
-		if (r.w <= 0.0) continue;
-		vec2 off = at - r.xy;
-		float dist = length(off) + 1e-4;
-		float radius = r.z * ${RING_SPEED.toFixed(2)};
-		float width = 0.09 + r.z * 0.05;
-		float o = (dist - radius) / width;
-		if (abs(o) > 3.0) continue;
-		float g = exp(-o * o) * r.w;
-		h.x += g * 0.035;
-		h.yz += (off / dist) * (-2.0 * o / width) * g * 0.035;
+	for (var n = 0; n < ${MAX_RINGS}; n++) {
+		let r = u.rings[n];
+		if (r.w <= 0.0) { continue; }
+		let off = at - r.xy;
+		let dist = length(off) + 1e-4;
+		let radius = r.z * ${RING_SPEED.toFixed(2)};
+		let width = 0.09 + r.z * 0.05;
+		let o = (dist - radius) / width;
+		if (abs(o) > 3.0) { continue; }
+		let g = exp(-o * o) * r.w;
+		h += vec3f(g * 0.035, (off / dist) * (-2.0 * o / width) * g * 0.035);
 		// Dots are pushed out ahead of the crest and drawn back behind it: the grid visibly bends as it passes.
 		d += (off / dist) * (-o * g * 0.03);
 		glow += g;
 	}
 
 	// Lighting: how far the slope turns the sheet towards the light, from flat.
-	vec3 n = normalize(vec3(-h.y, 1.0, -h.z));
-	vec3 L = normalize(uLight);
-	float lit = 0.48 + (dot(n, L) - L.y) * 2.1 + h.x * 2.0 + lift;
-	float b = min(1.0, smoothstep(0.0, 1.0, lit) + glow * 0.5);
+	let n = normalize(vec3f(-h.y, 1.0, -h.z));
+	let L = normalize(u.light);
+	let lit = 0.48 + (dot(n, L) - L.y) * 2.1 + h.x * 2.0 + lift;
+	let b = min(1.0, smoothstep(0.0, 1.0, lit) + glow * 0.5);
 
 	// Place it: on the sheet, turned towards the camera, in perspective.
-	vec3 v = vec3(at.x + d.x, h.x, at.y + d.y);
-	v = rotateX(v, -uTilt);
-	float aspect = uRes.x / uRes.y;
-	vec4 pos = project(v, aspect);
-	gl_Position = pos + vec4(uShift * pos.w, 0.0, 0.0);
-	vec2 ndc = pos.xy / pos.w;
+	let v = rotateX(vec3f(at.x + d.x, h.x, at.y + d.y), -u.tilt);
+	let aspect = u.res.x / u.res.y;
+	let pos = project(v, aspect);
+	let ndc = pos.xy / pos.w;
 
 	// Fading out: into the distance, towards the sides, and in the quiet area.
-	float fade = (1.0 - smoothstep(0.4, 1.0, p.z)) * (1.0 - smoothstep(0.62, 1.04, abs(ndc.x)));
-	float quiet = mix(1.0 - uQuiet.w, 1.0, quietOpen(vec2(ndc.x * aspect, ndc.y) * 0.5));
-	fade *= quiet;
+	let quiet = mix(1.0 - u.quiet.w, 1.0, quietOpen(vec2f(ndc.x * aspect, ndc.y) * 0.5, u.quiet));
+	let fade = (1.0 - smoothstep(0.4, 1.0, p.z)) * (1.0 - smoothstep(0.62, 1.04, abs(ndc.x))) * quiet;
 
 	// Size: from a pinpoint in the troughs to the full dot on a lit crest,
-	// nearer dots larger. Below a pixel and a half the sprite stays that
+	// nearer dots larger. Below a pixel and a half the dot stays that
 	// size and fades instead, so pinpoints stay round rather than flicker.
-	float size = uDot * mix(0.2, 1.0, b * (0.4 + 0.6 * b)) * (1.0 + 0.3 * min(glow, 1.0)) * mix(0.55, 1.0, fade) / pos.w * uRatio;
-	float shown = max(size, 1.5 * uRatio);
-	vSize = min(shown, uMaxPoint - 1.0);
-	gl_PointSize = vSize + 1.0;
-	vAlpha = mix(0.3, 1.0, b) * fade * (size / shown) * (size / shown);
+	let size = u.dot * mix(0.2, 1.0, b * (0.4 + 0.6 * b)) * (1.0 + 0.3 * min(glow, 1.0)) * mix(0.55, 1.0, fade) / pos.w * u.ratio;
+	let shown = max(size, 1.5 * u.ratio);
+	let alpha = mix(0.3, 1.0, b) * fade * (size / shown) * (size / shown);
 
 	// Colour: the gradient, lightened a touch on the brightest crests.
-	vec3 lab = ink(mix(p.z, p.w, uAcross));
+	var lab = ink(mix(p.z, p.w, u.across));
 	lab.x += 0.07 * b * b + 0.1 * min(glow, 1.0);
-	vColour = fromOklab(lab);
+	// its square is a pixel wider than the dot: room for a smooth edge
+	return Particle(pos, shown + 1.0, fromOklab(lab), alpha);
 }
 `;
 
-/**
- * A crisp round dot `vSize` px across, anti-aliased over one pixel. Drawn
- * with the MAX blend where the context has it, so overlapping dots merge.
- */
-const DOT = `
-precision highp float;
-varying vec3 vColour;
-varying float vAlpha;
-varying float vSize;
-void main() {
-	float r = length(gl_PointCoord - 0.5) * (vSize + 1.0);
-	float a = clamp(vSize * 0.5 - r + 0.5, 0.0, 1.0) * vAlpha;
-	gl_FragColor = vec4(vColour * a, a);
+/** A crisp round dot, a pixel narrower than its square and anti-aliased over one pixel. */
+const SPRITE = `
+@fragment fn fs(sprite: Sprite) -> @location(0) vec4f {
+	let r = length(sprite.at - 0.5) * sprite.size;
+	let a = clamp((sprite.size - 1.0) * 0.5 - r + 0.5, 0.0, 1.0) * sprite.alpha;
+	return vec4f(sprite.colour * a, a);
 }
 `;
-
-/**
- * The stage's own full-screen pass has nothing to paint (the canvas is
- * transparent and cleared each frame), so its triangle sits beyond the far
- * plane and is clipped away: the dots are drawn after it.
- */
-const NOTHING = {
-	vertex: 'attribute vec2 p; void main() { gl_Position = vec4(p, 2.0, 1.0); }',
-	fragment: 'precision mediump float; void main() { gl_FragColor = vec4(0.0); }',
-};
 
 /**
  * Starts the dot surface on an element (its first canvas is drawn into).
@@ -394,53 +364,29 @@ const NOTHING = {
 export function dotSurface(el, config) {
 	const o = surfaceSettings(config);
 	const motion = sheetMotion(o.tilt, o.speed);
-	let ink = gradientUniform(o.colors);
-	let inks = Math.min(MAX_COLORS, o.colors.length);
-	/** @type {import('./points.js').Points | null} */
-	let points = null;
-	let maxPoint = 64;
-	/** The MAX blend equation, where the context has it. @type {number | null} */
-	let lighter = null;
+	let colors = o.colors;
+	/** What draws the dots, made for each device. */
+	/** @type {import('./points.js').Points} */
+	let points;
 
 	const { stage, stop } = createStage(el, {
-		...NOTHING,
-		setup({ gl }) {
-			points = createPoints(gl, VERTEX, DOT);
-			if (!points) return false;
-			maxPoint = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
-			lighter = 'MAX' in gl ? gl.MAX : (gl.getExtension('EXT_blend_minmax')?.MAX_EXT ?? null);
+		async setup({ gpu, keep }) {
+			// where dots crowd on a crest they merge rather than add up to a hot spot
+			points = keep(await createPoints(gpu, { code: DOT, uniforms: UNIFORMS, sprite: SPRITE, blend: 'max' }));
+			points.set({ tilt: o.tilt, amp: o.amplitude, dot: o.dot, light: o.light, across: o.across });
 		},
 		resize({ canvas, ratio }) {
-			const height = canvas.height / ratio;
-			points?.upload(sheetGrid(canvas.width / canvas.height, o.pitch / (height / 2), o.tilt));
-		},
-		after({ gl, canvas, ratio, still }, _now, dt) {
-			if (!points) return;
 			const aspect = canvas.width / canvas.height;
-			if (!still) {
+			points.set({ res: [canvas.width, canvas.height], ratio, quiet: quietUniform(config.quiet, aspect) });
+			points.upload(sheetGrid(aspect, o.pitch / (canvas.height / ratio / 2), o.tilt));
+		},
+		after({ canvas }, _now, dt, render) {
+			if (dt > 0) {
 				motion.step(dt);
-				if (o.interactive && canHover()) motion.follow(pointerIn(el), aspect, dt);
+				if (o.interactive && canHover()) motion.follow(pointerIn(el), canvas.width / canvas.height, dt);
 			}
-			const u = points.program.uniform;
-			// Where dots crowd on a crest they merge rather than add up to a hot spot.
-			if (lighter) gl.blendEquation(lighter);
-			points.passes(0, () => {
-				gl.uniform2f(u('uRes'), canvas.width, canvas.height);
-				gl.uniform1f(u('uTime'), motion.time);
-				gl.uniform1f(u('uRatio'), ratio);
-				gl.uniform1f(u('uTilt'), o.tilt);
-				gl.uniform1f(u('uAmp'), o.amplitude);
-				gl.uniform1f(u('uDot'), o.dot);
-				gl.uniform1f(u('uMaxPoint'), maxPoint);
-				gl.uniform3f(u('uLight'), ...o.light);
-				gl.uniform3fv(u('uInk'), ink);
-				gl.uniform1f(u('uInks'), inks);
-				gl.uniform1f(u('uAcross'), o.across ? 1 : 0);
-				gl.uniform4f(u('uPointer'), ...motion.pointer);
-				gl.uniform4fv(u('uRings'), motion.rings());
-				gl.uniform4f(u('uQuiet'), ...quietUniform(config.quiet, aspect));
-			});
-			gl.blendEquation(gl.FUNC_ADD);
+			points.set({ time: motion.time, pointer: motion.pointer, rings: motion.rings(), ink: gradientUniform(colors), inks: Math.min(MAX_COLORS, colors.length) });
+			points.draw(render);
 		},
 	});
 	if (!stage) return stop;
@@ -453,8 +399,7 @@ export function dotSurface(el, config) {
 	if (o.interactive && !stage.still) document.addEventListener('pointerdown', press, { passive: true });
 
 	const unwatch = watchColors(el, (next) => {
-		ink = gradientUniform(next.colors);
-		inks = Math.min(MAX_COLORS, next.colors.length);
+		colors = next.colors;
 		if (stage.still) stage.redraw();
 	});
 	return () => {

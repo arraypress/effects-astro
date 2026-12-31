@@ -18,20 +18,20 @@
  * steps and pixels; the stage lowers the resolution while frames run slow. With prefers-reduced-motion, one still frame.
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background (the scene as
+ * WebGPU it removes its canvas and the element's background (the scene as
  * a gradient, `oceanBackdrop`) shows.
  */
 
 import { createStage } from './stage.js';
 import { parseColor } from './color.js';
-import { canHover, isMobileGpu, pixelRatio } from './device.js';
-import { quietUniform } from './glsl.js';
+import { canHover, pixelRatio, isMobileGpu } from './device.js';
 import { watchColors } from './mount.js';
-import { pointerIn } from './pointer.js';
 import { oceanLook } from './ocean/presets.js';
-import { oceanShader } from './ocean/shader.js';
+import { oceanShader, oceanUniforms } from './ocean/shader.js';
 import { oceanView, sunDirection } from './ocean/view.js';
 import { wavePhases, waveSet } from './ocean/waves.js';
+import { pointerIn } from './pointer.js';
+import { quietUniform } from './wgsl.js';
 
 /**
  * @typedef {object} OceanConfig
@@ -62,7 +62,7 @@ const RISE = 0.7;
 /** How quickly the camera follows the pointer, per second. */
 const EASE = 1.4;
 /** Where the sea's clock starts, seconds: the waves already built up (the still frame too). */
-export const OCEAN_START = 40;
+const OCEAN_START = 40;
 /** How fast the clouds drift with the wind, sky units a second. */
 const DRIFT = 0.004;
 /** How much high cloud there is with `clouds`, 0–1. */
@@ -73,7 +73,7 @@ const COVER = 0.8;
  *
  * @returns {import('./ocean/shader.js').OceanQuality & { ratio: number }} The budget, with the most pixels per CSS pixel.
  */
-export function oceanQuality() {
+function oceanQuality() {
 	return isMobileGpu() ? MOBILE : DESKTOP;
 }
 
@@ -93,7 +93,7 @@ export function oceanQuality() {
  * @param {import('./ocean/shader.js').OceanQuality} quality The budget (`oceanQuality`).
  * @returns {OceanSea} The sea.
  */
-export function oceanSea(config, quality) {
+function oceanSea(config, quality) {
 	const sea = Math.min(2, Math.max(0, config.waves ?? 1));
 	const waves = waveSet(sea, config.wind ?? 30, quality.waves, quality.geometry);
 	return {
@@ -112,7 +112,7 @@ export function oceanSea(config, quality) {
  * @param {number} time The sea's clock, seconds.
  * @returns {[number, number]} The drift (x, z), in sky units.
  */
-export function cloudDrift({ waves }, time) {
+function cloudDrift({ waves }, time) {
 	return [waves.wind[0] * time * DRIFT, waves.wind[1] * time * DRIFT];
 }
 
@@ -125,7 +125,7 @@ export function cloudDrift({ waves }, time) {
  *   `follow` eases it towards where the pointer is taking it (seconds since the last frame), and back to the middle when
  *   the pointer leaves; `view` is where it is now, for the frame's width over its height.
  */
-export function oceanCamera(el, { height, horizon }) {
+function oceanCamera(el, { height, horizon }) {
 	/** Where the pointer has moved the camera, -1–1 each way. */
 	const pan = { x: 0, y: 0 };
 	return {
@@ -158,70 +158,64 @@ export function ocean(el, config) {
 	let time = OCEAN_START;
 
 	/**
-	 * Sets the uniforms that only change with the colours or the frame's shape.
+	 * The look's sun, sky and water as the shader takes them, for the frame's shape.
 	 *
-	 * @param {import('./stage.js').Stage} stage The stage, its program bound.
+	 * @returns {Record<string, number | number[]>} The settings.
 	 */
-	const setLook = ({ gl, uniform: u }) => {
-		for (const [name, key] of /** @type {const} */ ([
-			['uZenith', 'zenith'],
-			['uHorizon', 'horizon'],
-			['uGlow', 'glow'],
-			['uLight', 'light'],
-			['uDeep', 'deep'],
-			['uScatter', 'scatter'],
-			['uCloud', 'cloud'],
-		])) {
-			gl.uniform3fv(u(name), parseColor(look[key]));
-		}
-		gl.uniform1f(u('uPower'), look.power);
-		gl.uniform1f(u('uSize'), look.size);
-		gl.uniform1f(u('uHaze'), look.haze);
-		gl.uniform1f(u('uExposure'), look.exposure);
-		gl.uniform1f(u('uStars'), look.stars);
-		gl.uniform3fv(u('uSun'), sunDirection(oceanView({ height, horizon, aspect }), horizon, look, config.sun));
-	};
+	const lookSettings = () => ({
+		zenith: parseColor(look.zenith),
+		horizon: parseColor(look.horizon),
+		glow: parseColor(look.glow),
+		light: parseColor(look.light),
+		deep: parseColor(look.deep),
+		scatter: parseColor(look.scatter),
+		cloud: parseColor(look.cloud),
+		power: look.power,
+		size: look.size,
+		haze: look.haze,
+		exposure: look.exposure,
+		stars: look.stars,
+		sun: sunDirection(oceanView({ height, horizon, aspect }), horizon, look, config.sun),
+	});
+	let sky = lookSettings();
 
 	const { stage, stop } = createStage(el, {
-		fragment: oceanShader(quality),
+		shader: oceanShader(quality),
+		uniforms: oceanUniforms(quality),
 		alpha: false,
 		scale: Math.min(1, quality.ratio / pixelRatio()),
-		setup(stage) {
-			const { gl, uniform: u } = stage;
-			gl.uniform4fv(u('uShape'), waves.shape);
-			gl.uniform1f(u('uCrest'), waves.crest);
-			gl.uniform1f(u('uSlope'), waves.slope);
-			gl.uniform1f(u('uClouds'), sea.clouds);
-			gl.uniform1f(u('uFoam'), sea.foam);
-			gl.uniform2fv(u('uWind'), waves.wind);
+		setup({ set }) {
+			set({ shape: waves.shape, crest: waves.crest, slope: waves.slope, clouds: sea.clouds, foam: sea.foam, wind: waves.wind });
 		},
-		resize(stage) {
-			aspect = stage.canvas.width / stage.canvas.height;
-			setLook(stage);
-			stage.gl.uniform4f(stage.uniform('uQuiet'), ...quietUniform(config.quiet, aspect));
+		resize({ set, canvas }) {
+			aspect = canvas.width / canvas.height;
+			sky = lookSettings();
+			set({ quiet: quietUniform(config.quiet, aspect) });
 		},
-		uniforms({ gl, uniform: u, still }, _now, dt) {
+		frame({ set, still }, _now, dt) {
 			if (!still) {
 				time += dt * speed;
 				if (interactive && canHover()) camera.follow(dt);
 			}
 			const view = camera.view(aspect);
-			gl.uniform3fv(u('uEye'), view.eye);
-			gl.uniform3fv(u('uRight'), view.right);
-			gl.uniform3fv(u('uUp'), view.up);
-			gl.uniform3fv(u('uFwd'), view.forward);
-			gl.uniform2f(u('uLens'), view.focal, view.shift);
-			gl.uniform2fv(u('uMotion'), wavePhases(waves, time));
-			gl.uniform1f(u('uTime'), time);
-			gl.uniform2f(u('uDrift'), ...cloudDrift(sea, time));
+			set({
+				...sky,
+				eye: view.eye,
+				right: view.right,
+				up: view.up,
+				fwd: view.forward,
+				lens: [view.focal, view.shift],
+				motion: wavePhases(waves, time),
+				time,
+				drift: cloudDrift(sea, time),
+			});
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
 		look = oceanLook({ ...config, colors: next.colors });
-		stage.gl.useProgram(stage.program);
-		setLook(stage);
+		sky = lookSettings();
 		if (stage.still) stage.redraw();
 	});
 	return () => {

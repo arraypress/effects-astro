@@ -17,13 +17,13 @@
  * The focus and the lights are here in plain JavaScript too (`focusAt`,
  * `blurAt`, `discAt`). Transparent until the photo has loaded (the element's
  * own still shows), then opaque; with prefers-reduced-motion (or `speed: 0`)
- * one still frame. Without WebGL nothing is drawn.
+ * one still frame. Without WebGPU nothing is drawn.
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
-import { GLSL_HASH33 } from './hash-noise.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
-import { loadImage, imageTexture, coverScale, GLSL_COVER } from './image.js';
+import { gpuImage } from './texture.js';
+import { WGSL_COVER, WGSL_HASH33, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { loadImage, coverScale } from './image.js';
 import { frameNow } from './loop.js';
 
 /**
@@ -71,7 +71,7 @@ export const MAX_DISCS = 12;
  * @param {Partial<PhotoBokehConfig>} config The settings.
  * @returns {typeof BOKEH_DEFAULTS & { speed: number }} The settings.
  */
-export const bokehSettings = (config) => ({ ...BOKEH_DEFAULTS, speed: 1, ...config });
+const bokehSettings = (config) => ({ ...BOKEH_DEFAULTS, speed: 1, ...config });
 
 /**
  * Where the plane of focus is: a depth from 0 (far) to 1 (near), sweeping back and forth.
@@ -120,115 +120,8 @@ export function discAt(config, i, t) {
 	return { x, y, r: o.size * (0.6 + h(3) * 0.8) };
 }
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform sampler2D uPhoto;
-uniform vec2 uScale;
-uniform float uTexH;
-uniform float uReady;
-uniform float uBlur;
-uniform float uRate;
-uniform float uNear;
-uniform float uDiscs;
-uniform float uSize;
-uniform float uGlow;
-uniform float uBlades;
-uniform float uDrift;
-uniform float uVignette;
-uniform float uGrain;
-uniform float uSeed;
-uniform vec3 uTint[4];
-${GLSL_COVER}
-${GLSL_QUIET}
-${GLSL_HASH33}
-
-// the photo at a box point (0-1, y down), read at a softness (its mipmap bias)
-vec3 photo(vec2 uv, float bias) {
-	vec2 t = coverUv(uv, uScale);
-	return texture2D(uPhoto, vec2(t.x, t.y), bias).rgb;
-}
-
-// a guess at how near a point is: its blurred brightness and colour (the lit, saturated subject nearer), and its height
-float depthAt(vec2 uv) {
-	vec3 c = photo(uv, 5.0);
-	float l = dot(c, vec3(0.299, 0.587, 0.114));
-	float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-	float picture = clamp(l * 0.85 + sat * 0.6, 0.0, 1.0);
-	return clamp(mix(uv.y, picture, uNear), 0.0, 1.0);
-}
-
-float hash1(float n) { return fract(sin(n * 12.9898 + uSeed * 3.1) * 43758.5453); }
-
-// one out-of-focus light: a soft, filled glow (brightest in its middle, no ring at its edge), round or six-bladed
-float disc(vec2 p, vec2 c, float r) {
-	vec2 d = p - c;
-	float dist = length(d);
-	if (uBlades > 0.5) {
-		float a = atan(d.y, d.x);
-		float k = 3.14159265 / 6.0;
-		dist *= cos(k) / cos(mod(a, 2.0 * k) - k);
-	}
-	float x = dist / r;
-	return exp(-x * x * 1.6) * (1.0 - smoothstep(0.9, 1.3, x));
-}
-
-void main() {
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 uv = px / uRes;
-	float aspect = uRes.x / uRes.y;
-	if (uReady < 0.5) { gl_FragColor = vec4(0.0); return; }
-
-	float focus = 0.5 + 0.45 * sin(6.2831853 * uTime * uRate + uSeed * 1.7);
-	float depth = depthAt(uv);
-	float k = smoothstep(0.04, 0.4, abs(depth - focus));
-	float radius = uBlur * k; // heights
-	// a golden-angle disc of taps, read from the mipmap whose texels match their spacing
-	vec3 sum = vec3(0.0);
-	float bias = clamp(log2(max(radius * uTexH / 3.0, 1.0)), 0.0, 6.0);
-	const int TAPS = 20;
-	for (int i = 0; i < TAPS; i++) {
-		float f = (float(i) + 0.5) / float(TAPS);
-		float a = float(i) * 2.39996323;
-		vec2 off = vec2(cos(a), sin(a)) * sqrt(f) * radius;
-		off.x /= aspect;
-		sum += photo(uv + off, bias);
-	}
-	vec3 col = sum / float(TAPS);
-
-	// the lights drift through, tinted from the photo's highlights, added like light
-	vec2 p = vec2(uv.x * aspect, uv.y);
-	vec3 lights = vec3(0.0);
-	for (int i = 0; i < ${MAX_DISCS}; i++) {
-		if (float(i) >= uDiscs) break;
-		float fi = float(i) + 1.0;
-		float rise = uDrift * (0.6 + hash1(fi * 7.0 + 2.0) * 0.8);
-		float y = 1.15 - mod(hash1(fi * 7.0 + 1.0) * 1.3 + uTime * rise, 1.3);
-		float x = hash1(fi * 7.0) + 0.03 * sin(uTime * 0.4 + float(i) * 1.9);
-		float r = uSize * (0.6 + hash1(fi * 7.0 + 3.0) * 0.8);
-		vec3 tint = uTint[0];
-		if (mod(float(i), 4.0) > 0.5) tint = uTint[1];
-		if (mod(float(i), 4.0) > 1.5) tint = uTint[2];
-		if (mod(float(i), 4.0) > 2.5) tint = uTint[3];
-		lights += tint * disc(p, vec2(x * aspect, y), r) * (0.5 + 0.5 * hash1(fi * 7.0 + 5.0));
-	}
-	// brighter where they pass over the photo's own highlights, as light out of focus would be
-	float lum = dot(col, vec3(0.299, 0.587, 0.114));
-	col = 1.0 - (1.0 - col) * (1.0 - clamp(lights * uGlow * (0.75 + lum * 1.6), 0.0, 1.0));
-
-	// a little quieter where the copy sits, darker toward the edges, and grain
-	vec2 q = vec2((uv.x - 0.5) * aspect, 0.5 - uv.y);
-	col *= mix(1.0 - uQuiet.w * 0.45, 1.0, quietOpen(q));
-	float v = length((uv - 0.5) * vec2(aspect, 1.0));
-	col *= 1.0 - uVignette * smoothstep(0.35, 0.95, v);
-	col += (hash33(vec3(px, floor(uTime * 24.0))).x - 0.5) * uGrain;
-	gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
-
 /**
- * A CSS `background` that stands in before the shader starts and without WebGL: the photo itself, covering.
+ * A CSS `background` that stands in before the shader starts and without WebGPU: the photo itself, covering.
  *
  * @param {Pick<PhotoBokehConfig, 'src'>} config The settings.
  * @returns {string} The CSS background.
@@ -272,7 +165,7 @@ const TINT_COPY = 24;
  * @param {CanvasImageSource} image The photo.
  * @returns {[number, number, number][]} Four colours, 0–1.
  */
-export function photoTints(image) {
+function photoTints(image) {
 	const small = document.createElement('canvas');
 	small.width = TINT_COPY;
 	small.height = TINT_COPY;
@@ -280,6 +173,107 @@ export function photoTints(image) {
 	context.drawImage(image, 0, 0, TINT_COPY, TINT_COPY);
 	return highlightTints(context.getImageData(0, 0, TINT_COPY, TINT_COPY).data);
 }
+
+/** What the shader reads, as `u.name`. Those named after a setting are that setting. */
+const UNIFORMS = {
+	time: 'f32', // seconds, at its speed
+	scale: 'vec2f', // how the photo is cropped to cover (`coverScale`)
+	texH: 'f32', // the photo's height, pixels
+	blur: 'f32',
+	rate: 'f32',
+	near: 'f32',
+	discs: 'f32',
+	size: 'f32',
+	glow: 'f32',
+	blades: 'f32', // 1 for six-bladed lights, 0 for round ones
+	drift: 'f32',
+	vignette: 'f32',
+	grain: 'f32',
+	seed: 'f32',
+	quiet: 'vec4f', // `quietUniform`
+	tint: 'array<vec3f, 4>', // the lights' colours, sRGB
+};
+
+/** The fragment shader: the photo blurred by its guessed depth, then the lights, the vignette and the grain. */
+const SHADER = `
+${WGSL_COVER}
+${WGSL_QUIET}
+${WGSL_HASH33}
+
+// the photo at a box point (0-1, y down), read at a softness (its mipmap bias)
+fn at(uv: vec2f, bias: f32) -> vec3f { return textureSampleBias(photo, photoSampler, coverUv(uv, u.scale), bias).rgb; }
+
+// a guess at how near a point is: its blurred brightness and colour (the lit, saturated subject nearer), and its height
+fn depthAt(uv: vec2f) -> f32 {
+	let c = at(uv, 5.0);
+	let l = dot(c, vec3f(0.299, 0.587, 0.114));
+	let sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+	let picture = clamp(l * 0.85 + sat * 0.6, 0.0, 1.0);
+	return clamp(mix(uv.y, picture, u.near), 0.0, 1.0);
+}
+
+fn hash1(n: f32) -> f32 { return fract(sin(n * 12.9898 + u.seed * 3.1) * 43758.5453); }
+
+// one out-of-focus light: a soft, filled glow (brightest in its middle, no ring at its edge), round or six-bladed
+fn disc(p: vec2f, c: vec2f, r: f32) -> f32 {
+	let d = p - c;
+	var dist = length(d);
+	if (u.blades > 0.5) {
+		let a = atan2(d.y, d.x);
+		let k = 3.14159265 / 6.0;
+		dist *= cos(k) / cos(a - 2.0 * k * floor(a / (2.0 * k)) - k); // the angle is negative over half the light: not %
+	}
+	let x = dist / r;
+	return exp(-x * x * 1.6) * (1.0 - smoothstep(0.9, 1.3, x));
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = pos.xy;
+	let uv = px / u.res;
+	let aspect = u.res.x / u.res.y;
+
+	let focus = 0.5 + 0.45 * sin(6.2831853 * u.time * u.rate + u.seed * 1.7);
+	let depth = depthAt(uv);
+	let k = smoothstep(0.04, 0.4, abs(depth - focus));
+	let radius = u.blur * k; // heights
+	// a golden-angle disc of taps, read from the mipmap whose texels match their spacing
+	var sum = vec3f(0.0);
+	let bias = clamp(log2(max(radius * u.texH / 3.0, 1.0)), 0.0, 6.0);
+	const TAPS = 20;
+	for (var i = 0; i < TAPS; i++) {
+		let f = (f32(i) + 0.5) / f32(TAPS);
+		let a = f32(i) * 2.39996323;
+		let off = vec2f(cos(a), sin(a)) * sqrt(f) * radius;
+		sum += at(uv + vec2f(off.x / aspect, off.y), bias);
+	}
+	var col = sum / f32(TAPS);
+
+	// the lights drift through, tinted from the photo's highlights, added like light
+	let p = vec2f(uv.x * aspect, uv.y);
+	var lights = vec3f(0.0);
+	for (var i = 0; i < ${MAX_DISCS}; i++) {
+		if (f32(i) >= u.discs) { break; }
+		let fi = f32(i) + 1.0;
+		let rise = u.drift * (0.6 + hash1(fi * 7.0 + 2.0) * 0.8);
+		let sunk = hash1(fi * 7.0 + 1.0) * 1.3 + u.time * rise;
+		let y = 1.15 - (sunk - 1.3 * floor(sunk / 1.3));
+		let x = hash1(fi * 7.0) + 0.03 * sin(u.time * 0.4 + f32(i) * 1.9);
+		let r = u.size * (0.6 + hash1(fi * 7.0 + 3.0) * 0.8);
+		lights += u.tint[i % 4] * disc(p, vec2f(x * aspect, y), r) * (0.5 + 0.5 * hash1(fi * 7.0 + 5.0));
+	}
+	// brighter where they pass over the photo's own highlights, as light out of focus would be
+	let lum = dot(col, vec3f(0.299, 0.587, 0.114));
+	col = 1.0 - (1.0 - col) * (1.0 - clamp(lights * u.glow * (0.75 + lum * 1.6), vec3f(0.0), vec3f(1.0)));
+
+	// a little quieter where the copy sits, darker toward the edges, and grain
+	let q = vec2f((uv.x - 0.5) * aspect, 0.5 - uv.y);
+	col *= mix(1.0 - u.quiet.w * 0.45, 1.0, quietOpen(q, u.quiet));
+	let v = length((uv - 0.5) * vec2f(aspect, 1.0));
+	col *= 1.0 - u.vignette * smoothstep(0.35, 0.95, v);
+	col += (hash33(vec3f(px, floor(u.time * 24.0))).x - 0.5) * u.grain;
+	return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
 
 /**
  * Starts the rack focus on an element: a canvas inside it (its first), the photo loaded from `src`.
@@ -291,74 +285,44 @@ export function photoTints(image) {
 export function photoBokeh(el, config) {
 	const o = bokehSettings(config);
 	const start = frameNow();
-	let ready = false;
 	let imageAspect = 1;
-	let aspect = 0.8;
-	let texH = 512;
-	let tints = new Float32Array(12);
-	/** @type {WebGLTexture | null} */
-	let texture = null;
+	/** Loaded once, whatever happens to the device. */
+	/** @type {Promise<HTMLImageElement> | null} */
+	let photo = null;
 
-	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+	return createStage(el, {
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: { photo: 'linear' },
 		alpha: true,
 		still: o.speed <= 0,
 		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
-		setup({ gl, uniform }) {
-			gl.uniform1i(uniform('uPhoto'), 0);
-			gl.uniform1f(uniform('uBlur'), o.blur);
-			gl.uniform1f(uniform('uRate'), o.rate);
-			gl.uniform1f(uniform('uNear'), o.near);
-			gl.uniform1f(uniform('uDiscs'), Math.min(MAX_DISCS, Math.max(0, o.discs)));
-			gl.uniform1f(uniform('uSize'), o.size);
-			gl.uniform1f(uniform('uGlow'), o.glow);
-			gl.uniform1f(uniform('uBlades'), o.shape === 'blades' ? 1 : 0);
-			gl.uniform1f(uniform('uDrift'), o.drift);
-			gl.uniform1f(uniform('uVignette'), o.vignette);
-			gl.uniform1f(uniform('uGrain'), o.grain);
-			gl.uniform1f(uniform('uSeed'), o.seed);
-			return () => gl.deleteTexture(texture);
-		},
-		resize({ gl, uniform, canvas }) {
-			aspect = canvas.width / canvas.height;
-			gl.uniform2fv(uniform('uScale'), coverScale(imageAspect, aspect));
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, aspect));
-		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, o.speed));
-			gl.uniform1f(uniform('uReady'), ready ? 1 : 0);
-			gl.uniform1f(uniform('uTexH'), texH);
-			gl.uniform3fv(uniform('uTint[0]'), tints);
-			if (texture) {
-				gl.activeTexture(gl.TEXTURE0);
-				gl.bindTexture(gl.TEXTURE_2D, texture);
-			}
-		},
-	});
-	if (!stage) return stop;
-
-	let alive = true;
-	loadImage(o.src)
-		.then((image) => {
-			if (!alive) return;
-			const { gl, uniform, program } = stage;
-			gl.activeTexture(gl.TEXTURE0);
-			texture = imageTexture(gl, image, { mipmap: true });
+		async setup({ gpu, set, bind, keep }) {
+			set({
+				blur: o.blur,
+				rate: o.rate,
+				near: o.near,
+				discs: Math.min(MAX_DISCS, Math.max(0, o.discs)),
+				size: o.size,
+				glow: o.glow,
+				blades: o.shape === 'blades',
+				drift: o.drift,
+				vignette: o.vignette,
+				grain: o.grain,
+				seed: o.seed,
+			});
+			const image = await (photo ??= loadImage(config.src));
 			imageAspect = image.naturalWidth / image.naturalHeight;
-			texH = image.naturalHeight;
 			// the lights take the photo's highlights
-			tints = new Float32Array(photoTints(image).flat());
-			gl.useProgram(program);
-			gl.uniform2fv(uniform('uScale'), coverScale(imageAspect, aspect));
-			ready = true;
-			stage.redraw();
-		})
-		.catch((error) => {
-			// the still stays
-			console.warn('[effects-astro]', error);
-		});
-	return () => {
-		alive = false;
-		stop();
-	};
+			set({ texH: image.naturalHeight, tint: photoTints(image) });
+			bind({ photo: keep(await gpuImage(gpu, image, { mipmap: true })).view });
+		},
+		resize({ set, canvas }) {
+			const aspect = canvas.width / canvas.height;
+			set({ scale: coverScale(imageAspect, aspect), quiet: quietUniform(config.quiet, aspect) });
+		},
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, o.speed) });
+		},
+	}).stop;
 }

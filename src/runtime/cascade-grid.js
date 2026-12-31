@@ -21,7 +21,7 @@
  * `latticeCell`, `cascadeCells`), so a page can draw a still that agrees.
  *
  * Clear between the cells, or the `background` colour. A `quiet` area
- * calms the cells behind copy. Without WebGL nothing is drawn; with
+ * calms the cells behind copy. Without WebGPU nothing is drawn; with
  * prefers-reduced-motion, or `speed: 0`, it is one still frame.
  *
  * After `hex_spectrogram_bg` and `circle_grid_bg`, Processing sketches
@@ -33,12 +33,12 @@
  */
 
 import { createStage } from './stage.js';
-import { GLSL_GRADIENT_NOISE, gnoise } from './hash-noise.js';
-import { GLSL_OKLAB, mixOklab, parseColor, toHex, toOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_GRADIENT_NOISE, WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, mixOklab, toHex } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { gnoise } from './hash-noise.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {object} CascadeGridConfig
@@ -92,108 +92,15 @@ const SKETCH = ['#c9c9c9', '#97cd3a'];
 const ROW = { hex: Math.sqrt(3) / 2, dot: 1 };
 
 /** How `fill` is passed to the shader. */
-export const FILLS = { solid: 0, outline: 1, core: 2 };
+const FILLS = { solid: 0, outline: 1, core: 2 };
 
 /** Spectrum and cascade axes by direction, as `uDir`: the spectrum index is `dot(xy, (col, row))`, the cascade index `dot(zw, (col, row))`. */
-export const DIRECTIONS = {
+const DIRECTIONS = {
 	right: [0, 1, 1, 0],
 	left: [0, 1, -1, 0],
 	down: [1, 0, 0, 1],
 	up: [1, 0, 0, -1],
 };
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uPitch;
-uniform float uHex;
-uniform float uTime;
-uniform float uLag;
-uniform float uEvolve;
-uniform float uScale;
-uniform vec2 uRange;
-uniform float uTilt;
-uniform vec2 uOffset;
-uniform vec4 uDir;
-uniform vec2 uSize;
-uniform vec2 uStroke;
-uniform vec2 uAlpha;
-uniform float uFill;
-uniform vec3 uLo;
-uniform vec3 uHi;
-uniform vec4 uBg;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_GRADIENT_NOISE}
-
-// A band's level at a moment: two octaves of noise over (band, time), spread
-// to about the sketches' Perlin noise (most of it 0.3-0.7), the window
-// stretched to 0-1, and the tilt lifting the low end (h 0 to 0.5).
-float cascadeLevel(float a, float b, float h, float t) {
-	float s = (t - b * uLag) * uEvolve + uOffset.y;
-	vec2 p = vec2(a * uScale + uOffset.x, s);
-	float n = 0.5 + 2.2 * ((2.0 * gnoise(p) + gnoise(p * 2.03 + 17.0)) / 3.0 - 0.5);
-	float v = clamp((n - uRange.x) / (uRange.y - uRange.x), 0.0, 1.0);
-	float lift = uTilt * max(0.0, 1.0 - 2.0 * h);
-	if (lift > 0.0) v += lift * gnoise(vec2(a * 0.3 + 50.0 + uOffset.x, s * 1.7));
-	return clamp(v, 0.0, 1.0);
-}
-
-// A pointy-top hexagon's distance, its apothem r (iq's, turned a quarter).
-float sdHex(vec2 p, float r) {
-	const vec3 k = vec3(-0.866025404, 0.5, 0.577350269);
-	p = abs(p.yx);
-	p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
-	p -= vec2(clamp(p.x, -k.z * r, k.z * r), r);
-	return length(p) * sign(p.y);
-}
-
-void main() {
-	// x from the left edge, y down from the middle row.
-	vec2 px = vec2(gl_FragCoord.x, 0.5 * uRes.y - gl_FragCoord.y);
-	float rowH = uPitch * mix(1.0, 0.866025404, uHex);
-	// The nearest cell centre, in the two rows either side of the point (one column in each).
-	float r0 = floor(px.y / rowH);
-	float best = 1e9;
-	vec2 cell = vec2(0.0);
-	vec2 centre = vec2(0.0);
-	for (int i = 0; i < 2; i++) {
-		float r = r0 + float(i);
-		float shift = uHex * 0.5 * mod(r, 2.0);
-		float c = floor(px.x / uPitch - shift);
-		vec2 at = vec2((c + 0.5 + shift) * uPitch, r * rowH);
-		vec2 d = px - at;
-		float dist = dot(d, d);
-		if (dist < best) { best = dist; cell = vec2(c, r); centre = at; }
-	}
-
-	float a = dot(uDir.xy, cell);
-	float b = dot(uDir.zw, cell);
-	// How far up the spectrum: from the bottom (rows), or from the left (columns).
-	float h = uDir.x > 0.5 ? centre.x / uRes.x : 0.5 - centre.y / uRes.y;
-	float v = cascadeLevel(a, b, h, uTime);
-	vec2 q = vec2(centre.x - 0.5 * uRes.x, -centre.y) / uRes.y;
-	v *= mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-
-	float rad = 0.5 * uPitch * mix(uSize.x, uSize.y, v);
-	vec2 d = px - centre;
-	float sd = uHex > 0.5 ? sdHex(d, rad) : length(d) - rad;
-	float w = 0.5 * uPitch * mix(uStroke.x, uStroke.y, v);
-	float op = mix(uAlpha.x, uAlpha.y, v);
-	vec3 col = fromOklab(mix(uLo, uHi, v));
-	// Solid: the shape. Outline and core: a ring on its edge, at least a pixel wide.
-	float alpha = op * (uFill < 0.5 ? clamp(0.5 - sd, 0.0, 1.0) : clamp(0.5 - (abs(sd) - max(w, 0.5)), 0.0, 1.0));
-	vec3 ink = col * alpha;
-	if (uFill > 1.5) {
-		// The solid core, grown with the level, over the outline.
-		float cd = uHex > 0.5 ? sdHex(d, rad * v) : length(d) - rad * v;
-		float core = clamp(0.5 - cd, 0.0, 1.0) * v * uAlpha.y;
-		ink = fromOklab(uHi) * core + ink * (1.0 - core);
-		alpha = core + alpha * (1.0 - core);
-	}
-	gl_FragColor = vec4(ink + uBg.rgb * uBg.a * (1.0 - alpha), alpha + uBg.a * (1.0 - alpha));
-}
-`;
 
 /**
  * The settings with every default filled in, the cell's own included.
@@ -343,7 +250,7 @@ export function cascadeColors(config) {
 
 /**
  * A CSS `background` showing the grid at rest, for before the shader
- * starts and without WebGL: the idle cells as dots (an idle hexagon reads
+ * starts and without WebGPU: the idle cells as dots (an idle hexagon reads
  * as one) over the `background` colour, in the shader's lattice. Without
  * a width it can only place cells by `pitch`, so with `cols` it is the
  * ground alone.
@@ -368,6 +275,122 @@ export function cascadeStill(config, width) {
 	return `${dot} 0 50% / ${tile}, ${dot} ${px(pitch / 2)} calc(50% + ${px(rowHeight)}) / ${tile}, ${ground}`;
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	/** A cell's width, canvas px. */
+	pitch: 'f32',
+	/** 1 for staggered hexagons, 0 for dots on a square grid. */
+	hex: 'f32',
+	/** Seconds, at the effect's speed. */
+	time: 'f32',
+	/** Seconds between one column and the next. */
+	lag: 'f32',
+	/** How fast the spectrum changes, noise units a second. */
+	evolve: 'f32',
+	/** Noise units a row. */
+	scale: 'f32',
+	/** The noise window stretched to 0–1. */
+	range: 'vec2f',
+	/** How much busier the low rows are. */
+	tilt: 'f32',
+	/** Where the noise starts: a band and a time shift. */
+	offset: 'vec2f',
+	/** The spectrum axis and the cascade axis, each as (column, row). */
+	dir: 'vec4f',
+	/** A cell's size, idle and reactive, a share of the cell. */
+	size: 'vec2f',
+	/** The outline's width, idle and reactive, a share of the cell. */
+	stroke: 'vec2f',
+	/** A cell's opacity, idle and reactive. */
+	alpha: 'vec2f',
+	/** How a cell is drawn, by its number in FILLS. */
+	fill: 'f32',
+	/** An idle cell's colour, Oklab. */
+	lo: 'vec3f',
+	/** A reactive one's, Oklab. */
+	hi: 'vec3f',
+	/** The ground behind the cells, sRGB and its opacity; all 0 for none. */
+	bg: 'vec4f',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+};
+
+/** The shader: the nearest cell, its band's level, and the cell drawn at that level. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_GRADIENT_NOISE}
+
+// A band's level at a moment: two octaves of noise over (band, time), spread
+// to about the sketches' Perlin noise (most of it 0.3-0.7), the window
+// stretched to 0-1, and the tilt lifting the low end (h 0 to 0.5).
+fn cascadeLevel(a: f32, b: f32, h: f32, t: f32) -> f32 {
+	let s = (t - b * u.lag) * u.evolve + u.offset.y;
+	let p = vec2f(a * u.scale + u.offset.x, s);
+	let n = 0.5 + 2.2 * ((2.0 * gnoise(p) + gnoise(p * 2.03 + 17.0)) / 3.0 - 0.5);
+	var v = clamp((n - u.range.x) / (u.range.y - u.range.x), 0.0, 1.0);
+	let lift = u.tilt * max(0.0, 1.0 - 2.0 * h);
+	if (lift > 0.0) { v += lift * gnoise(vec2f(a * 0.3 + 50.0 + u.offset.x, s * 1.7)); }
+	return clamp(v, 0.0, 1.0);
+}
+
+// A pointy-top hexagon's distance, its apothem r (iq's, turned a quarter).
+fn sdHex(point: vec2f, r: f32) -> f32 {
+	let k = vec3f(-0.866025404, 0.5, 0.577350269);
+	var p = abs(point.yx);
+	p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
+	p -= vec2f(clamp(p.x, -k.z * r, k.z * r), r);
+	return length(p) * sign(p.y);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// x from the left edge, y down from the middle row.
+	let px = vec2f(pos.x, pos.y - 0.5 * u.res.y);
+	let rowH = u.pitch * mix(1.0, 0.866025404, u.hex);
+	// The nearest cell centre, in the two rows either side of the point (one column in each).
+	let r0 = floor(px.y / rowH);
+	var best = 1e9;
+	var cell = vec2f(0.0);
+	var centre = vec2f(0.0);
+	for (var i = 0; i < 2; i++) {
+		let r = r0 + f32(i);
+		// rows above the middle are negative: r - 2 floor(r / 2), as % would take their sign
+		let shift = u.hex * 0.5 * (r - 2.0 * floor(r / 2.0));
+		let c = floor(px.x / u.pitch - shift);
+		let at = vec2f((c + 0.5 + shift) * u.pitch, r * rowH);
+		let d = px - at;
+		let dist = dot(d, d);
+		if (dist < best) { best = dist; cell = vec2f(c, r); centre = at; }
+	}
+
+	let a = dot(u.dir.xy, cell);
+	let b = dot(u.dir.zw, cell);
+	// How far up the spectrum: from the bottom (rows), or from the left (columns).
+	let h = select(0.5 - centre.y / u.res.y, centre.x / u.res.x, u.dir.x > 0.5);
+	var v = cascadeLevel(a, b, h, u.time);
+	let q = vec2f(centre.x - 0.5 * u.res.x, -centre.y) / u.res.y;
+	v *= mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+
+	let rad = 0.5 * u.pitch * mix(u.size.x, u.size.y, v);
+	let d = px - centre;
+	let sd = select(length(d) - rad, sdHex(d, rad), u.hex > 0.5);
+	let w = 0.5 * u.pitch * mix(u.stroke.x, u.stroke.y, v);
+	let op = mix(u.alpha.x, u.alpha.y, v);
+	let col = fromOklab(mix(u.lo, u.hi, v));
+	// Solid: the shape. Outline and core: a ring on its edge, at least a pixel wide.
+	var alpha = op * select(clamp(0.5 - (abs(sd) - max(w, 0.5)), 0.0, 1.0), clamp(0.5 - sd, 0.0, 1.0), u.fill < 0.5);
+	var ink = col * alpha;
+	if (u.fill > 1.5) {
+		// The solid core, grown with the level, over the outline.
+		let cd = select(length(d) - rad * v, sdHex(d, rad * v), u.hex > 0.5);
+		let core = clamp(0.5 - cd, 0.0, 1.0) * v * u.alpha.y;
+		ink = fromOklab(u.hi) * core + ink * (1.0 - core);
+		alpha = core + alpha * (1.0 - core);
+	}
+	return vec4f(ink + u.bg.rgb * u.bg.a * (1.0 - alpha), alpha + u.bg.a * (1.0 - alpha));
+}
+`;
+
 /**
  * Starts the grid on an element: a canvas inside it (its first), filling it.
  *
@@ -378,37 +401,37 @@ export function cascadeStill(config, width) {
 export function cascadeGrid(el, config) {
 	const o = cascadeOptions(config);
 	const speed = config.speed ?? 1;
+	/** A CSS colour in Oklab. */
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let [lo, hi] = cascadeColors(config).map(lab);
-	const bg = config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0];
 	const start = frameNow();
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		still: speed <= 0,
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uHex'), o.cell === 'hex' ? 1 : 0);
-			gl.uniform1f(uniform('uLag'), o.lag);
-			gl.uniform1f(uniform('uEvolve'), o.evolve);
-			gl.uniform1f(uniform('uScale'), o.scale);
-			gl.uniform2f(uniform('uRange'), o.range[0], Math.max(o.range[1], o.range[0] + 1e-3));
-			gl.uniform1f(uniform('uTilt'), o.tilt);
-			gl.uniform2f(uniform('uOffset'), o.offset[0], o.offset[1]);
-			gl.uniform4fv(uniform('uDir'), DIRECTIONS[o.direction]);
-			gl.uniform2f(uniform('uSize'), o.idle, o.reactive);
-			gl.uniform2f(uniform('uStroke'), o.stroke[0], o.stroke[1]);
-			gl.uniform2f(uniform('uAlpha'), o.opacity[0], o.opacity[1]);
-			gl.uniform1f(uniform('uFill'), FILLS[o.fill]);
-			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
+		setup({ set }) {
+			set({
+				hex: o.cell === 'hex',
+				lag: o.lag,
+				evolve: o.evolve,
+				scale: o.scale,
+				range: [o.range[0], Math.max(o.range[1], o.range[0] + 1e-3)],
+				tilt: o.tilt,
+				offset: o.offset,
+				dir: DIRECTIONS[o.direction],
+				size: [o.idle, o.reactive],
+				stroke: o.stroke,
+				alpha: o.opacity,
+				fill: FILLS[o.fill],
+				bg: config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0],
+			});
 		},
-		resize({ gl, uniform, canvas, ratio }) {
-			gl.uniform1f(uniform('uPitch'), latticeOf(config, canvas.width, ratio).pitch);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
+		resize({ set, canvas, ratio }) {
+			set({ pitch: latticeOf(config, canvas.width, ratio).pitch, quiet: quietUniform(config.quiet, canvas.width / canvas.height) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, speed));
-			gl.uniform3f(uniform('uLo'), lo[0], lo[1], lo[2]);
-			gl.uniform3f(uniform('uHi'), hi[0], hi[1], hi[2]);
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, speed), lo, hi });
 		},
 	});
 	if (!stage) return stop;

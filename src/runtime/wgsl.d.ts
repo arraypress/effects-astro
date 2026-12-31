@@ -18,3 +18,7 @@ export declare const WGSL_GRADIENT_NOISE: string;
 export declare const WGSL_NOISE_FIELD: string;
 /** WGSL: `bayer8(cell)`, the 8 × 8 ordered-dither threshold 0–63/64 at a dot. */
 export declare const WGSL_BAYER: string;
+/** Three colours as `pal` takes them, in Oklab: nine channels (`paletteList` makes them a list). Fewer than three repeat. */
+export declare function paletteUniform(colors: string[]): Float32Array;
+/** A quiet area as `quietOpen` takes it: centre (centred, in heights, y up), radius and depth; all 0 for none. */
+export declare function quietUniform(quiet: { x?: number; y?: number; radius?: number; depth?: number } | null | undefined, aspect: number): [number, number, number, number];

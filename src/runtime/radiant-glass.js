@@ -18,17 +18,17 @@
  * motion gets a still frame.
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background shows.
+ * WebGPU it removes its canvas and the element's background shows.
  */
 
 import { createStage } from './stage.js';
-import { parseColor, toOklab, GLSL_OKLAB } from './color.js';
+import { WGSL_NOISE, WGSL_OKLAB } from './wgsl.js';
+import { parseColor, toOklab } from './color.js';
+import { watchColors } from './mount.js';
+import { frameNow } from './loop.js';
 import { canHover } from './device.js';
 import { pointerIn } from './pointer.js';
-import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
-import { GLSL_NOISE } from './glsl.js';
-import { frameNow } from './loop.js';
 
 /**
  * @typedef {object} RadiantGlassConfig
@@ -44,136 +44,6 @@ import { frameNow } from './loop.js';
  * @property {number} [rim=1] How bright the rim line is; 0 for none.
  * @property {number} [speed=1] How fast the lights drift.
  */
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform vec2 uPtr;
-uniform vec3 uGround;
-uniform vec3 uLights[4];
-uniform vec3 uHot;
-uniform vec2 uCenter;
-uniform float uFlip;
-uniform float uUnit;
-uniform vec3 uTiles[4];
-uniform float uCount;
-uniform float uAngle;
-uniform float uRound;
-uniform float uFrost;
-uniform float uGlow;
-uniform float uRim;
-${GLSL_OKLAB}
-${GLSL_NOISE}
-
-// A rounded box's signed distance and its outward direction, in the box's frame.
-vec3 roundBox(vec2 q, float b, float r) {
-	vec2 s = sign(q);
-	vec2 e = abs(q) - b + r;
-	vec2 out_ = max(e, 0.0);
-	float lo = length(out_);
-	vec2 n = lo > 0.0 ? out_ / lo : (e.x > e.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
-	return vec3(lo + min(max(e.x, e.y), 0.0) - r, n * s);
-}
-
-// The lights at a point, widened by a blur: their weighted colour (Oklab) and their sum.
-// Each is a long soft streak turning slowly; blurring one only widens it.
-vec4 lights(vec2 x, float blur) {
-	vec3 lab = vec3(0.0);
-	float total = 0.0, sharp = 0.0;
-	float bb = blur * blur;
-	for (int i = 0; i < 5; i++) {
-		float k = float(i);
-		// The first, the broadest and strongest, keeps to the tile nearest the copy.
-		vec2 home = vec2(cos(k * 2.4) * uFlip, sin(k * 2.4)) * (0.2 + 0.1 * mod(k, 2.0));
-		vec2 drift = vec2(sin(uTime * (0.21 + k * 0.037) + k * 1.7), cos(uTime * (0.17 + k * 0.029) + k * 2.3)) * (i == 0 ? 0.1 : 0.2);
-		// Each leans its own way with the pointer, so the light shifts within the tiles rather than leaving them.
-		vec2 at = uCenter + (home + drift + uPtr * (mod(k, 2.0) - 0.5) * (0.8 + k * 0.2)) * uUnit;
-		float turn = k * 1.1 + uTime * (0.05 + k * 0.013);
-		vec2 d = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * (x - at);
-		vec2 v = (i == 0 ? vec2(0.2, 0.12) : vec2(0.17 + 0.04 * mod(k, 3.0), 0.07 + 0.02 * mod(k, 2.0))) * uUnit;
-		v *= v;
-		vec2 w = v + bb;
-		float weight = exp(-0.5 * dot(d * d, 1.0 / w)) * sqrt(v.x * v.y / (w.x * w.y)) * (i == 0 ? 1.4 : 1.0);
-		// Two colours, one along each long side, as a lens splits white light;
-		// weighted to the strongest light more than its share, so two meet without going grey.
-		vec3 tint = mix(uLights[i - (i / 4) * 4], uLights[i - ((i + 1) / 4) * 4 + 1], smoothstep(-1.2, 1.2, d.y / sqrt(w.y)));
-		lab += tint * weight * weight;
-		sharp += weight * weight;
-		total += weight;
-	}
-	return vec4(lab / max(sharp, 1e-6), total);
-}
-
-// The lights as colour: their mix, running to the hot colour as they strengthen, at their strength.
-vec3 shade(vec4 l, float gain) {
-	float s = l.a * gain;
-	vec3 lab = l.rgb;
-	// Richer where it is dim, so a fading light glows rather than greys or browns.
-	lab.yz *= 1.0 + 0.45 * (1.0 - smoothstep(0.1, 0.9, s));
-	lab = mix(lab, uHot, smoothstep(0.55, 1.5, s) * 0.9);
-	// A steep curve: a light holds its colour, then falls away to dark.
-	return fromOklab(lab) * (1.0 - exp(-pow(s, 1.6) * 2.6));
-}
-
-// Where the glass at a point of a tile looks: a touch magnified, and drawn
-// in toward the cluster's middle, so every tile sees the lights.
-vec2 view(vec2 x, vec2 c) { return uCenter + (c - uCenter) * 0.7 + (x - c) * 0.82; }
-
-void main() {
-	vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
-	float px = 1.0 / uRes.y;
-	float cs = cos(uAngle), sn = sin(uAngle);
-	mat2 toTile = mat2(cs, -sn, sn, cs);
-
-	// The nearest tile: its distance, outward direction and centre; and how far the next one is.
-	float d = 1e3, next = 1e3;
-	vec2 n = vec2(0.0);
-	vec2 c = uCenter;
-	for (int i = 0; i < 4; i++) {
-		if (float(i) >= uCount) break;
-		vec2 at = uCenter + uTiles[i].xy * uUnit;
-		float b = 0.194 * uUnit * uTiles[i].z;
-		vec3 t = roundBox(toTile * (p - at), b, b * uRound);
-		if (t.x < d) { next = d; d = t.x; n = t.yz; c = at; } else next = min(next, t.x);
-	}
-	n = n * toTile;
-
-	vec3 col = uGround;
-	// The halo: the light just inside the nearest edge, spread and fading away
-	// from it; none in the gaps, where another tile is about as near.
-	if (d > 0.0) {
-		vec2 edge = p - n * d;
-		vec3 halo = shade(lights(view(edge, c), 0.16 * uUnit), 1.0);
-		float open = smoothstep(0.0, 0.16 * uUnit, next - d);
-		col += halo * exp(-d / (0.055 * uUnit)) * 0.38 * open * uGlow;
-	}
-	// Through the glass: the lights behind, frosted, and bent outward near the
-	// edge, so the rim gathers light from beyond it. Only where there is glass.
-	if (d < px) {
-		float inner = max(-d, 0.0);
-		float bend = 1.0 - clamp(inner / (0.07 * uUnit), 0.0, 1.0);
-		bend *= bend;
-		vec2 look = view(p, c) + n * bend * 0.09 * uUnit;
-		vec3 glass = shade(lights(look, 0.04 * uFrost * uUnit), 1.0);
-		// A dark seam just inside the rim, where the glass turns away.
-		glass *= mix(0.4, 1.0, smoothstep(0.0, 0.009 * uUnit, inner));
-		glass += uGround;
-		// The rim: a hairline, cool on the edges facing away from the copy, warm on
-		// those facing it, and brighter where the light behind is.
-		float line = 1.0 - smoothstep(0.0, 1.4 * px, abs(d + 0.8 * px));
-		if (line > 0.0) {
-			float face = dot(n, normalize(vec2(uFlip, 0.45))) * 0.5 + 0.5;
-			vec3 rimCol = fromOklab(mix(uLights[1], uLights[0], smoothstep(0.2, 0.8, face)));
-			glass += (rimCol + shade(lights(p, 0.12 * uUnit), 1.0)) * 0.7 * line * uRim;
-		}
-		col = mix(col, glass, smoothstep(px, -px, d));
-	}
-
-	col += (hash(gl_FragCoord.xy + fract(uTime * 7.0)) - 0.5) * (1.5 / 255.0);
-	gl_FragColor = vec4(col, 1.0);
-}
-`;
 
 /** The default lights: amber, blue, and white where they gather. */
 const COLORS = ['#ffb27a', '#4a68ff', '#fbf7ff'];
@@ -202,7 +72,7 @@ const SHAPES = {
 };
 
 /** Where the lights' clock starts, seconds: they sit well there, and a still frame stays there. */
-export const RADIANT_START = 8;
+const RADIANT_START = 8;
 
 /**
  * The settings as the shader takes them, filled with the defaults.
@@ -212,7 +82,7 @@ export const RADIANT_START = 8;
  *   The settings: four tiles (x, y and size; the last ones empty), how many there are, and `flip`, -1 when everything
  *   mirrors because the cluster is on the right.
  */
-export function radiantSettings(config) {
+function radiantSettings(config) {
 	const tiles = LAYOUTS[config.layout ?? 'cross'] ?? LAYOUTS.cross;
 	const [angle, round] = SHAPES[config.shape ?? 'diamond'] ?? SHAPES.diamond;
 	const flip = config.side === 'right' ? -1 : 1;
@@ -237,7 +107,7 @@ export function radiantSettings(config) {
  * @param {RadiantGlassConfig} config The settings (`colors`, `palette`).
  * @returns {string[]} The colours.
  */
-export function radiantColors(config) {
+function radiantColors(config) {
 	return pickColors(config, COLORS, (p) => [...p.colors, p.glint]);
 }
 
@@ -248,7 +118,7 @@ export function radiantColors(config) {
  * @param {string[]} list The colours, the hot one last.
  * @returns {{ lights: number[][], hot: number[] }} Four lights, and the hot colour.
  */
-export function radiantLights(list) {
+function radiantLights(list) {
 	const lights = list.length > 1 ? list.slice(0, -1) : list;
 	return {
 		lights: [0, 1, 2, 3].map((i) => toOklab(parseColor(lights[i % lights.length]))),
@@ -264,7 +134,7 @@ export function radiantLights(list) {
  * @param {number} aspect The canvas's width over its height.
  * @returns {{ center: [number, number], unit: number }} Its middle (centred, in heights) and its size.
  */
-export function radiantPlace(o, aspect) {
+function radiantPlace(o, aspect) {
 	const unit = o.size * Math.min(1, Math.max(0.5, aspect / 1.68));
 	const x = 0.385 * unit - aspect / 2;
 	return { center: [x * o.flip, 0], unit };
@@ -277,7 +147,7 @@ export function radiantPlace(o, aspect) {
  * @returns {(still: boolean) => [number, number]} Eases it on a frame, and gives the shift (x right, y up; a still
  *   never shifts).
  */
-export function radiantPointer(el) {
+function radiantPointer(el) {
 	const ptr = { x: 0, y: 0 };
 	return (still) => {
 		const p = !still && canHover() ? pointerIn(el) : null;
@@ -287,6 +157,153 @@ export function radiantPointer(el) {
 		return [ptr.x, ptr.y];
 	};
 }
+
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	ptr: 'vec2f',
+	ground: 'vec3f',
+	lights: 'array<vec3f, 4>',
+	hot: 'vec3f',
+	center: 'vec2f',
+	flip: 'f32',
+	unit: 'f32',
+	tiles: 'array<vec3f, 4>',
+	count: 'f32',
+	angle: 'f32',
+	round: 'f32',
+	frost: 'f32',
+	glow: 'f32',
+	rim: 'f32',
+};
+
+/** The fragment shader, in WGSL. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_NOISE}
+
+// A rounded box's signed distance and its outward direction, in the box's frame.
+fn roundBox(q: vec2f, b: f32, r: f32) -> vec3f {
+	let s = sign(q);
+	let e = abs(q) - b + r;
+	let beyond = max(e, vec2f(0.0));
+	let lo = length(beyond);
+	var n = select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), e.x > e.y);
+	if (lo > 0.0) { n = beyond / lo; }
+	return vec3f(lo + min(max(e.x, e.y), 0.0) - r, n * s);
+}
+
+// The lights at a point, widened by a blur: their weighted colour (Oklab) and their sum.
+// Each is a long soft streak turning slowly; blurring one only widens it.
+fn lights(x: vec2f, blur: f32) -> vec4f {
+	var lab = vec3f(0.0);
+	var total = 0.0;
+	var sharp = 0.0;
+	let bb = blur * blur;
+	for (var i = 0; i < 5; i++) {
+		let k = f32(i);
+		let first = i == 0;
+		// The first, the broadest and strongest, keeps to the tile nearest the copy.
+		let home = vec2f(cos(k * 2.4) * u.flip, sin(k * 2.4)) * (0.2 + 0.1 * (k % 2.0));
+		let drift = vec2f(sin(u.time * (0.21 + k * 0.037) + k * 1.7), cos(u.time * (0.17 + k * 0.029) + k * 2.3)) * select(0.2, 0.1, first);
+		// Each leans its own way with the pointer, so the light shifts within the tiles rather than leaving them.
+		let at = u.center + (home + drift + u.ptr * ((k % 2.0) - 0.5) * (0.8 + k * 0.2)) * u.unit;
+		let turn = k * 1.1 + u.time * (0.05 + k * 0.013);
+		let d = mat2x2f(cos(turn), sin(turn), -sin(turn), cos(turn)) * (x - at);
+		var v = select(vec2f(0.17 + 0.04 * (k % 3.0), 0.07 + 0.02 * (k % 2.0)), vec2f(0.2, 0.12), first) * u.unit;
+		v *= v;
+		let w = v + bb;
+		let weight = exp(-0.5 * dot(d * d, 1.0 / w)) * sqrt(v.x * v.y / (w.x * w.y)) * select(1.0, 1.4, first);
+		// Two colours, one along each long side, as a lens splits white light;
+		// weighted to the strongest light more than its share, so two meet without going grey.
+		let tint = mix(u.lights[i % 4], u.lights[(i + 1) % 4], smoothstep(-1.2, 1.2, d.y / sqrt(w.y)));
+		lab += tint * weight * weight;
+		sharp += weight * weight;
+		total += weight;
+	}
+	return vec4f(lab / max(sharp, 1e-6), total);
+}
+
+// The lights as colour: their mix, running to the hot colour as they strengthen, at their strength.
+fn shade(l: vec4f, gain: f32) -> vec3f {
+	let s = l.a * gain;
+	// Richer where it is dim, so a fading light glows rather than greys or browns.
+	let rich = 1.0 + 0.45 * (1.0 - smoothstep(0.1, 0.9, s));
+	var lab = l.rgb * vec3f(1.0, rich, rich);
+	lab = mix(lab, u.hot, smoothstep(0.55, 1.5, s) * 0.9);
+	// A steep curve: a light holds its colour, then falls away to dark.
+	return fromOklab(lab) * (1.0 - exp(-pow(s, 1.6) * 2.6));
+}
+
+// Where the glass at a point of a tile looks: a touch magnified, and drawn
+// in toward the cluster's middle, so every tile sees the lights.
+fn view(x: vec2f, c: vec2f) -> vec2f { return u.center + (c - u.center) * 0.7 + (x - c) * 0.82; }
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// Heights from the bottom, as the tiles, the lights and the pointer are measured.
+	let frag = vec2f(pos.x, u.res.y - pos.y);
+	let p = (frag - 0.5 * u.res) / u.res.y;
+	let px = 1.0 / u.res.y;
+	let cs = cos(u.angle);
+	let sn = sin(u.angle);
+	let toTile = mat2x2f(cs, -sn, sn, cs);
+
+	// The nearest tile: its distance, outward direction and centre; and how far the next one is.
+	var d = 1e3;
+	var next = 1e3;
+	var n = vec2f(0.0);
+	var c = u.center;
+	for (var i = 0; i < 4; i++) {
+		if (f32(i) >= u.count) { break; }
+		let at = u.center + u.tiles[i].xy * u.unit;
+		let b = 0.194 * u.unit * u.tiles[i].z;
+		let t = roundBox(toTile * (p - at), b, b * u.round);
+		if (t.x < d) {
+			next = d;
+			d = t.x;
+			n = t.yz;
+			c = at;
+		} else {
+			next = min(next, t.x);
+		}
+	}
+	n = n * toTile;
+
+	var col = u.ground;
+	// The halo: the light just inside the nearest edge, spread and fading away
+	// from it; none in the gaps, where another tile is about as near.
+	if (d > 0.0) {
+		let edge = p - n * d;
+		let halo = shade(lights(view(edge, c), 0.16 * u.unit), 1.0);
+		let open = smoothstep(0.0, 0.16 * u.unit, next - d);
+		col += halo * exp(-d / (0.055 * u.unit)) * 0.38 * open * u.glow;
+	}
+	// Through the glass: the lights behind, frosted, and bent outward near the
+	// edge, so the rim gathers light from beyond it. Only where there is glass.
+	if (d < px) {
+		let inner = max(-d, 0.0);
+		var bend = 1.0 - clamp(inner / (0.07 * u.unit), 0.0, 1.0);
+		bend *= bend;
+		let look = view(p, c) + n * bend * 0.09 * u.unit;
+		var glass = shade(lights(look, 0.04 * u.frost * u.unit), 1.0);
+		// A dark seam just inside the rim, where the glass turns away.
+		glass *= mix(0.4, 1.0, smoothstep(0.0, 0.009 * u.unit, inner));
+		glass += u.ground;
+		// The rim: a hairline, cool on the edges facing away from the copy, warm on
+		// those facing it, and brighter where the light behind is.
+		let line = 1.0 - smoothstep(0.0, 1.4 * px, abs(d + 0.8 * px));
+		if (line > 0.0) {
+			let face = dot(n, normalize(vec2f(u.flip, 0.45))) * 0.5 + 0.5;
+			let rimCol = fromOklab(mix(u.lights[1], u.lights[0], smoothstep(0.2, 0.8, face)));
+			glass += (rimCol + shade(lights(p, 0.12 * u.unit), 1.0)) * 0.7 * line * u.rim;
+		}
+		col = mix(col, glass, 1.0 - smoothstep(-px, px, d));
+	}
+
+	col += (hash(frag + fract(u.time * 7.0)) - 0.5) * (1.5 / 255.0);
+	return vec4f(col, 1.0);
+}
+`;
 
 /**
  * Starts radiant glass on an element: an opaque canvas inside it, filling it.
@@ -299,32 +316,37 @@ export function radiantGlass(el, config) {
 	const o = radiantSettings(config);
 	const start = frameNow();
 	const shifting = radiantPointer(el);
+	/**
+	 * How far the lights have shifted with the pointer: worked out on the first frame, then as time passes.
+	 *
+	 * @type {[number, number] | null}
+	 */
+	let ptr = null;
 	let lab = radiantLights(radiantColors(config));
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
-		setup({ gl, uniform }) {
-			gl.uniform3fv(uniform('uGround'), parseColor(o.ground));
-			gl.uniform3fv(uniform('uTiles'), new Float32Array(o.tiles.flat()));
-			gl.uniform1f(uniform('uCount'), o.count);
-			gl.uniform1f(uniform('uFlip'), o.flip);
-			gl.uniform1f(uniform('uAngle'), o.angle);
-			gl.uniform1f(uniform('uRound'), o.round);
-			gl.uniform1f(uniform('uFrost'), o.frost);
-			gl.uniform1f(uniform('uGlow'), o.glow);
-			gl.uniform1f(uniform('uRim'), o.rim);
+		setup({ set }) {
+			set({
+				ground: parseColor(o.ground),
+				tiles: o.tiles,
+				count: o.count,
+				flip: o.flip,
+				angle: o.angle,
+				round: o.round,
+				frost: o.frost,
+				glow: o.glow,
+				rim: o.rim,
+			});
 		},
-		resize({ gl, uniform, canvas }) {
-			const { center, unit } = radiantPlace(o, canvas.width / canvas.height);
-			gl.uniform2f(uniform('uCenter'), ...center);
-			gl.uniform1f(uniform('uUnit'), unit);
+		resize({ set, canvas }) {
+			set(radiantPlace(o, canvas.width / canvas.height));
 		},
-		uniforms({ gl, uniform, still }, now) {
-			gl.uniform1f(uniform('uTime'), RADIANT_START + (still ? 0 : ((now - start) / 1000) * o.speed));
-			gl.uniform2f(uniform('uPtr'), ...shifting(still));
-			gl.uniform3fv(uniform('uLights'), new Float32Array(lab.lights.flat()));
-			gl.uniform3fv(uniform('uHot'), lab.hot);
+		frame({ set, still }, now, dt) {
+			if (!ptr || dt > 0) ptr = shifting(still);
+			set({ time: RADIANT_START + (still ? 0 : ((now - start) / 1000) * o.speed), ptr, ...lab });
 		},
 	});
 	if (!stage) return stop;

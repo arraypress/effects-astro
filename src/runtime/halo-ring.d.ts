@@ -28,13 +28,6 @@ export interface HaloRingConfig {
 	quiet?: { x?: number; y?: number; radius?: number; depth?: number } | null;
 }
 
-/** The default colours: amber, coral and electric blue. */
-export const COLORS: string[];
-/** The default ground: near black, a touch cool. */
-export const BACKGROUND: string;
-/** Corners an outline has. */
-export const CORNERS: number;
-
 /** The ring's sizes in pixels for a canvas: hexagon inradius and half length (`reach`), rectangle half size, circle radius and corner radius; `upright` when the shape is measured on its side for a tall canvas and turned a quarter (the hexagon and rectangle then stretch along the longer side). */
 export function ringSize(
 	width: number,
@@ -63,12 +56,6 @@ export interface RingPose {
 	/** The pointer as the ring follows it, and how strongly (0–1). */
 	ptr: [number, number, number];
 }
-
-/** The ring's motion, its clock and its lean towards the pointer over `el`: `step` moves it on by `dt` seconds, `pose` gives it as it stands. */
-export function ringMotion(
-	el: HTMLElement,
-	config: HaloRingConfig,
-): { step: (dt: number) => void; pose: (size: ReturnType<typeof ringSize>, width: number, height: number) => RingPose };
 
 /** Starts a halo ring in `el`'s canvas. Returns a function that stops it. */
 export function haloRing(el: HTMLElement, config: HaloRingConfig): () => void;

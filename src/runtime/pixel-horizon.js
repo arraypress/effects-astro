@@ -16,17 +16,17 @@
  *
  * Clear where there are no blocks (or the `background` colour), so it lays
  * over any ground. A `quiet` area clears the blocks behind copy. Without
- * WebGL nothing is drawn; with prefers-reduced-motion it is one still frame.
+ * WebGPU nothing is drawn; with prefers-reduced-motion it is one still frame.
  */
 
 import { createStage } from './stage.js';
-import { GLSL_GRADIENT_NOISE, GLSL_HASH33, gnoise, hash33 } from './hash-noise.js';
-import { GLSL_OKLAB, parseColor, toOklab, toHex } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
-import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
-import { frameNow } from './loop.js';
 import { dotCanvas } from './dot-canvas.js';
+import { WGSL_GRADIENT_NOISE, WGSL_HASH33, WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, toHex } from './color.js';
+import { watchColors } from './mount.js';
+import { frameNow } from './loop.js';
+import { gnoise, hash33 } from './hash-noise.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {'bottom' | 'left' | 'top' | 'right'} HorizonSide
@@ -66,57 +66,13 @@ export const HORIZON_DEFAULTS = {
 /** The default colours: an acid green. */
 const ACID = ['#1aff00', '#1aff00'];
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform vec2 uSize;
-uniform float uTime;
-uniform float uSide;
-uniform float uLevel;
-uniform float uSpread;
-uniform float uSway;
-uniform float uWander;
-uniform float uRate;
-uniform float uSeed;
-uniform vec3 uFill;
-uniform vec3 uEdge;
-uniform vec4 uBg;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_HASH33}
-${GLSL_GRADIENT_NOISE}
-
-void main() {
-	// One pixel a block, counted from the top left.
-	vec2 cell = vec2(floor(gl_FragCoord.x), floor(uRes.y - gl_FragCoord.y));
-	vec2 f = (cell + 0.5) / uSize;
-	// across: 0 at the side the colour fills from, 1 at the far one; along: 0–1 down the frontier.
-	float across = uSide < 0.5 ? 1.0 - f.y : uSide < 1.5 ? f.x : uSide < 2.5 ? f.y : 1.0 - f.x;
-	float along = uSide < 0.5 || (uSide > 1.5 && uSide < 2.5) ? f.x : f.y;
-	float t = uTime;
-	float front = uLevel + uSway * sin(6.2831853 * t * 0.05 + uSeed) + uWander * (gnoise(vec2(along * 2.5 + uSeed, t * 0.08)) - 0.5) * 2.0;
-	float chance = clamp((front + 0.5 * uSpread - across) / max(uSpread, 0.001), 0.0, 1.0);
-
-	vec3 h = hash33(vec3(cell, uSeed));
-	float tick = floor(t * uRate * (0.6 + 0.8 * h.x) + h.y * 11.0);
-	float roll = hash33(vec3(cell + tick * 0.618, uSeed + 2.0)).x;
-	float lit = step(roll, chance) * step(0.001, chance);
-
-	vec2 q = vec2(f.x - 0.5, 0.5 - f.y) * vec2(uSize.x / uSize.y, 1.0);
-	lit *= step(0.5, mix(1.0 - uQuiet.w, 1.0, quietOpen(q)));
-
-	vec3 col = fromOklab(mix(uEdge, uFill, smoothstep(0.0, 1.0, chance)));
-	gl_FragColor = vec4(col * lit + uBg.rgb * uBg.a * (1.0 - lit), lit + uBg.a * (1.0 - lit));
-}
-`;
-
 /**
  * The settings, filled with the defaults, with the side's number.
  *
  * @param {PixelHorizonConfig} config The settings.
  * @returns {typeof HORIZON_DEFAULTS & { sideIndex: number }} The settings.
  */
-export function horizonSettings(config) {
+function horizonSettings(config) {
 	const o = { ...HORIZON_DEFAULTS, ...config };
 	return { ...o, sideIndex: Math.max(0, HORIZON_SIDES.indexOf(o.side)) };
 }
@@ -175,7 +131,7 @@ export function horizonColors(config) {
 
 /**
  * A CSS `background` that stands in for the horizon before the shader
- * starts and without WebGL: the solid colour up to the frontier, a
+ * starts and without WebGPU: the solid colour up to the frontier, a
  * two-block checker along it, and the quiet area left to the ground.
  *
  * @param {PixelHorizonConfig} config The settings (`colors`/`palette`, `background`, `side`, `block`, `level`, `spread`, `quiet`).
@@ -206,6 +162,67 @@ export function horizonStill(config) {
 		.join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	/** The element in blocks, which may end part of the way through one. */
+	size: 'vec2f',
+	/** Seconds, at the effect's speed. */
+	time: 'f32',
+	/** Which side the colour fills from, its place in HORIZON_SIDES. */
+	side: 'f32',
+	/** Where the frontier's middle sits, a share of the way across. */
+	level: 'f32',
+	/** How deep the broken band is, a share of the way across. */
+	spread: 'f32',
+	/** How far the frontier swings, a share of the way across. */
+	sway: 'f32',
+	/** How far it wanders along its length, a share of the way across. */
+	wander: 'f32',
+	/** How often a block in the band rolls again, times a second. */
+	rate: 'f32',
+	/** Which random blocks. */
+	seed: 'f32',
+	/** The solid colour, Oklab. */
+	fill: 'vec3f',
+	/** The colour the blocks fade to at the frontier, Oklab. */
+	edge: 'vec3f',
+	/** The ground behind the blocks, sRGB and its opacity; all 0 for none. */
+	bg: 'vec4f',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+};
+
+/** The shader, run once a block: its chance by where it is, and its roll. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_HASH33}
+${WGSL_GRADIENT_NOISE}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// One pixel a block, counted from the top left.
+	let cell = floor(pos.xy);
+	let f = (cell + 0.5) / u.size;
+	// across: 0 at the side the colour fills from, 1 at the far one; along: 0–1 down the frontier.
+	let across = select(select(select(1.0 - f.x, f.y, u.side < 2.5), f.x, u.side < 1.5), 1.0 - f.y, u.side < 0.5);
+	let along = select(f.y, f.x, u.side < 0.5 || (u.side > 1.5 && u.side < 2.5));
+	let t = u.time;
+	let front = u.level + u.sway * sin(6.2831853 * t * 0.05 + u.seed) + u.wander * (gnoise(vec2f(along * 2.5 + u.seed, t * 0.08)) - 0.5) * 2.0;
+	let chance = clamp((front + 0.5 * u.spread - across) / max(u.spread, 0.001), 0.0, 1.0);
+
+	let h = hash33(vec3f(cell, u.seed));
+	let tick = floor(t * u.rate * (0.6 + 0.8 * h.x) + h.y * 11.0);
+	let roll = hash33(vec3f(cell + tick * 0.618, u.seed + 2.0)).x;
+	var lit = step(roll, chance) * step(0.001, chance);
+
+	let q = vec2f(f.x - 0.5, 0.5 - f.y) * vec2f(u.size.x / u.size.y, 1.0);
+	lit *= step(0.5, mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet)));
+
+	let col = fromOklab(mix(u.edge, u.fill, smoothstep(0.0, 1.0, chance)));
+	return vec4f(col * lit + u.bg.rgb * u.bg.a * (1.0 - lit), lit + u.bg.a * (1.0 - lit));
+}
+`;
+
 /**
  * Starts the horizon on an element: a canvas inside it (its first), one
  * pixel a block, scaled up to cover it with square pixels.
@@ -217,39 +234,38 @@ export function horizonStill(config) {
 export function pixelHorizon(el, config) {
 	const o = horizonSettings(config);
 	const speed = config.speed ?? 1;
+	/** A CSS colour in Oklab. */
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let [fill, edge] = horizonColors(config).map(lab);
-	const bg = config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0];
 	const blocks = dotCanvas(el, Math.max(1, o.block));
 	const start = frameNow();
 	const canvas = el.querySelector('canvas');
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		still: speed <= 0,
 		// One pixel a block already: never lower it further.
 		adaptive: false,
 		scale: blocks.scale,
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uSide'), o.sideIndex);
-			gl.uniform1f(uniform('uLevel'), o.level);
-			gl.uniform1f(uniform('uSpread'), o.spread);
-			gl.uniform1f(uniform('uSway'), o.sway);
-			gl.uniform1f(uniform('uWander'), o.wander);
-			gl.uniform1f(uniform('uRate'), o.rate);
-			gl.uniform1f(uniform('uSeed'), o.seed);
-			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
+		setup({ set }) {
+			set({
+				side: o.sideIndex,
+				level: o.level,
+				spread: o.spread,
+				sway: o.sway,
+				wander: o.wander,
+				rate: o.rate,
+				seed: o.seed,
+				bg: config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0],
+			});
 		},
 		resize(run) {
-			const { gl, uniform } = run;
 			const [w, h] = blocks.fit(run);
-			gl.uniform2f(uniform('uSize'), w, h);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
+			run.set({ size: [w, h], quiet: quietUniform(config.quiet, w / h) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, speed));
-			gl.uniform3f(uniform('uFill'), fill[0], fill[1], fill[2]);
-			gl.uniform3f(uniform('uEdge'), edge[0], edge[1], edge[2]);
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, speed), fill, edge });
 		},
 	});
 	if (!stage) return stop;

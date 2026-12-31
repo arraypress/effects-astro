@@ -34,18 +34,19 @@
  * element's `data-colors` (`setColors`); a quiet area can dim the light
  * behind a headline. Transparent where nothing is lit. Still with
  * prefers-reduced-motion; on phones the lines draw at three-quarters of
- * the pixel ratio; without WebGL, the canvas is removed and the section
+ * the pixel ratio; without WebGPU, the canvas is removed and the section
  * shows.
  *
  * From the waveform-player site's hero backgrounds.
  */
 
 import { createStage } from './stage.js';
-import { mixOklab, parseColor } from './color.js';
-import { canHover, isMobileGpu } from './device.js';
-import { pointerIn } from './pointer.js';
+import { gpuBytes } from './texture.js';
+import { isMobileGpu, canHover } from './device.js';
 import { watchColors } from './mount.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_QUIET, quietUniform } from './wgsl.js';
+import { mixOklab, parseColor } from './color.js';
+import { pointerIn } from './pointer.js';
 import { pickColors } from './palettes.js';
 import { audioSignal } from './audio.js';
 import { sampleAt, smoothInto } from './audio-meter.js';
@@ -92,275 +93,21 @@ import { frameNow } from './loop.js';
  */
 
 /** SignalLines' settings when none are given, its colours aside. */
-export const LINE_DEFAULTS = Object.freeze({ pulse: '#fafafa', lines: 7, amplitude: 1, speed: 1, pulses: 1, glow: 1, grain: 0.5, depth: 1, bend: 1 });
+const LINE_DEFAULTS = Object.freeze({ pulse: '#fafafa', lines: 7, amplitude: 1, speed: 1, pulses: 1, glow: 1, grain: 0.5, depth: 1, bend: 1 });
 /** WaveBars' settings when none are given, its colours aside. */
-export const BAR_DEFAULTS = Object.freeze({ step: 8, bar: 3, height: 0.34, every: 2, sweep: true, grain: 0.4, peaks: true, glow: 1, scrub: 1 });
+const BAR_DEFAULTS = Object.freeze({ step: 8, bar: 3, height: 0.34, every: 2, sweep: true, grain: 0.4, peaks: true, glow: 1, scrub: 1 });
 /** SignalLines' default colours: sea-glass, ice and pale gold. */
 const LINE_COLORS = ['#4fd1c5', '#d6ecff', '#f2c58a'];
 /** WaveBars' default colours: teal, ice and apricot. */
 const BAR_COLORS = ['#2dd4bf', '#d6ecff', '#f6b26b'];
 /** Most pulses running at once. */
-export const PULSES = 4;
+const PULSES = 4;
 /** Texels across the colour gradient: plenty for a smooth blend across any screen. */
-export const GRADIENT = 256;
-/** Texture unit of the colour gradient. */
-const INK_UNIT = 0;
-/** Texture unit of the bars' heights. */
-const BARS_UNIT = 1;
-/** Texture unit of the sound's waveform, for the lines. */
-const WAVE_UNIT = 1;
+const GRADIENT = 256;
 /** Points across the sound's waveform: the trace smoothed onto this many has no visible corners. */
-export const WAVE_POINTS = 256;
+const WAVE_POINTS = 256;
 /** How much of the light full grain moves. */
 const GRAIN = 0.45;
-
-/**
- * GLSL shared by both: the colour gradient (`ink(u)`, linear light, u 0–1
- * from the left), the quiet area (GLSL_QUIET), and `present(light)`, which
- * tone-maps summed light, lays moving grain in it, dithers it and writes it
- * premultiplied, its alpha its brightest channel, so what is not lit stays
- * transparent.
- */
-const GLSL_LIGHT = `${GLSL_QUIET}
-uniform sampler2D uInk;
-uniform float uSeed;
-uniform float uGrain;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-vec3 ink(float u) { return pow(texture2D(uInk, vec2(clamp(u, 0.0, 1.0), 0.5)).rgb, vec3(2.2)); }
-vec4 present(vec3 light) {
-	light *= mix(1.0 - uQuiet.w, 1.0, quietOpen((gl_FragCoord.xy - 0.5 * uRes) / uRes.y));
-	// A soft toe: faint light fades smoothly to nothing rather than to a grey edge.
-	light = light * light / (light + 0.003);
-	if (max(light.r, max(light.g, light.b)) < 0.00001) return vec4(0.0);
-	light *= 1.0 + (hash(gl_FragCoord.xy + uSeed) - 0.5) * uGrain;
-	vec3 c = pow(1.0 - exp(-light), vec3(1.0 / 2.2));
-	c = clamp(c + (hash(gl_FragCoord.yx + uSeed * 1.7) - 0.5) / 255.0, 0.0, 1.0);
-	return vec4(c, max(c.r, max(c.g, c.b)));
-}
-`;
-
-/**
- * SignalLines' pass: every line measured at every pixel, with its pulses,
- * the pointer's lens and lamp, and a sheen where lines cross.
- *
- * @param {number} lines How many lines (a loop bound, so compiled in).
- * @returns {string} GLSL.
- */
-function linesFragment(lines) {
-	return `
-precision highp float;
-#define LINES ${lines}
-#define PULSES ${PULSES}
-uniform vec2 uRes;
-uniform float uRatio;
-uniform float uTime;
-uniform float uAmp;
-uniform float uGlow;
-uniform float uDepth;
-uniform float uBend;
-uniform vec3 uPointer;
-uniform vec4 uPulse[PULSES];
-uniform vec3 uPulseInk;
-uniform sampler2D uWave;
-uniform float uLive;
-uniform float uLevel;
-${GLSL_LIGHT}
-float H;
-float W;
-
-// The sound's waveform under line L at x (CSS px), -1–1: each line reads
-// it stretched and shifted its own way, there and back so it has no seam.
-float wave(float L, float x) {
-	float s = x / W * (0.55 + 0.12 * L) + L * 0.173;
-	vec4 t = texture2D(uWave, vec2(abs(fract(s * 0.5) * 2.0 - 1.0), 0.5));
-	return (t.r * 255.0 * 256.0 + t.g * 255.0) / 65535.0 * 2.0 - 1.0;
-}
-
-// A line at x (CSS px): its height (CSS px, up), slope, and loudness 0.32–1.
-vec3 lineAt(float L, float x) {
-	float k = L / float(LINES - 1);
-	float amp = H * (0.24 - 0.16 * k) * uAmp;
-	float pace = 0.75 - 0.35 * k;
-	float ph = L * 1.1;
-	float a1 = x * 0.0032 - uTime * 0.45 + ph;
-	float a2 = x * 0.0016 + uTime * 0.22;
-	float u = sin(a1) * 0.7 + sin(a2) * 0.3;
-	// Following sound, the loudness is the sound's, and its waveform rides the line.
-	float env = mix(0.32 + 0.68 * abs(u), 0.3 + 0.7 * uLevel, uLive);
-	float dEnv = 0.68 * sign(u) * (cos(a1) * 0.00224 + cos(a2) * 0.00048) * (1.0 - uLive);
-	float b1 = x * 0.006 + uTime * pace + ph;
-	float b2 = x * 0.015 - uTime * pace * 0.8 + ph * 1.5;
-	float b3 = x * 0.033 + uTime * pace * 1.4 + ph;
-	float shape = sin(b1) * 0.55 + sin(b2) * 0.3 + sin(b3) * 0.16;
-	float dShape = cos(b1) * 0.0033 + cos(b2) * 0.0045 + cos(b3) * 0.00528;
-	float own = 1.0 - 0.6 * uLive;
-	float y = H * 0.5 + amp * env * shape * own;
-	float slope = amp * (dEnv * shape + env * dShape) * own;
-	if (uLive > 0.0) {
-		float tall = uLive * H * 0.2 * uAmp * mix(1.0, 0.4, k) * (0.15 + 0.85 * uLevel);
-		float w0 = wave(L, x);
-		y += tall * w0;
-		slope += tall * (wave(L, x + 1.5) - w0) / 1.5;
-	}
-	// The pointer's lens: lines near it spread away from it.
-	vec2 d = vec2(x, y) - uPointer.xy;
-	float m = 0.6 * uBend * uPointer.z * exp(-(d.x * d.x + d.y * d.y) / 26000.0);
-	return vec3(y + d.y * m, slope * (1.0 + m) - d.y * m * d.x / 13000.0, env);
-}
-
-void main() {
-	H = uRes.y / uRatio;
-	W = uRes.x / uRatio;
-	vec2 p = gl_FragCoord.xy / uRatio;
-	vec3 light = vec3(0.0);
-
-	// The pulses' heads: a hot point with a soft bloom and a thin flare along
-	// the line, and a light that the lines near it catch.
-	float heads = 0.0;
-	for (int i = 0; i < PULSES; i++) {
-		vec4 q = uPulse[i];
-		if (q.w <= 0.0) continue;
-		vec2 d = p - vec2(q.y, lineAt(q.x, q.y).x);
-		float r2 = dot(d, d);
-		heads += q.w * exp(-r2 / 18000.0);
-		light += uPulseInk * q.w * (exp(-r2 / 10.0) * 2.0 + exp(-sqrt(r2) / 14.0) * 0.14 * uGlow + exp(-abs(d.y) / 1.2 - abs(d.x) / 36.0) * 0.22 * uGlow);
-	}
-
-	if (abs(p.y - H * 0.5) < H * 0.26 * uAmp + 200.0) {
-		vec2 toLamp = p - uPointer.xy;
-		float boost = 1.0 + heads * 2.4 + uPointer.z * uBend * 0.9 * exp(-dot(toLamp, toLamp) / 30000.0);
-		vec3 tint = ink(p.x / W);
-		float sum = 0.0;
-		float squares = 0.0;
-		for (int i = 0; i < LINES; i++) {
-			float L = float(i);
-			float k = L / float(LINES - 1);
-			vec3 l = lineAt(L, p.x);
-			float dist = (p.y - l.x) * inversesqrt(1.0 + l.y * l.y);
-			// Depth: back lines blur (a wider core, dimmer) and fringe.
-			float sigma = max(0.6 + uDepth * 3.6 * k * k, 0.55 / uRatio);
-			float energy = (0.35 + 0.65 * l.z) * mix(1.0, 0.45, k) * sqrt(0.6 / sigma);
-			float fringe = uDepth * (0.15 + 1.4 * k);
-			vec3 o = vec3(dist - fringe, dist, dist + fringe);
-			vec3 core = exp(-o * o / (2.0 * sigma * sigma));
-			float halo = exp(-abs(dist) / mix(6.0, 13.0, k));
-			// Pulses running along this line: a bright run with a tail behind it,
-			// its front sharp on the line and soft in the light round it.
-			float run = 0.0;
-			float runGlow = 0.0;
-			for (int j = 0; j < PULSES; j++) {
-				vec4 q = uPulse[j];
-				float a = q.y - p.x;
-				float on = step(abs(q.x - L), 0.5) * q.w;
-				float tail = exp(-max(a, 0.0) * 3.0 / max(q.z, 1.0));
-				run += on * tail * exp(min(a, 0.0) / 3.0);
-				runGlow += on * tail * exp(min(a, 0.0) / 24.0);
-			}
-			// Further back, a little cooler and greyer, as distance does.
-			vec3 hue = mix(tint, vec3(0.55, 0.62, 0.72) * dot(tint, vec3(0.3, 0.55, 0.15)), k * 0.35);
-			light += hue * (core * 1.35 + halo * 0.09 * uGlow) * energy * boost;
-			light += uPulseInk * (run * core.g * 2.6 + runGlow * halo * 0.3 * uGlow) * mix(1.0, 0.5, k);
-			float c = core.g * energy;
-			sum += c;
-			squares += c * c;
-		}
-		// Where lines cross, the palette's other end shimmers in.
-		float crossing = clamp(sum * sum - squares, 0.0, 1.0);
-		light += ink(fract(p.x / W + 0.5 + 0.2 * sin(uTime * 0.4 + p.x * 0.012))) * crossing * 0.7;
-	}
-	gl_FragColor = present(light);
-}
-`;
-}
-
-/** WaveBars' pass: each pixel's bar and two neighbours either side (for their glow), each over its reflection with its peak marks, and the playhead. */
-const BARS_FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uRatio;
-uniform sampler2D uBars;
-uniform float uCount;
-uniform float uStep;
-uniform float uBar;
-uniform float uMax;
-uniform float uPlay;
-uniform float uTrail;
-uniform float uGlow;
-uniform float uPeaks;
-uniform vec2 uScrub;
-${GLSL_LIGHT}
-
-#define GAP 1.0
-
-// A bar's height and peak mark, each 0–1, from 16 bits apiece.
-vec2 barAt(float b) {
-	vec4 t = texture2D(uBars, vec2((b + 0.5) / uCount, 0.5));
-	return vec2(t.r * 255.0 * 256.0 + t.g * 255.0, t.b * 255.0 * 256.0 + t.a * 255.0) / 65535.0;
-}
-
-// Distance (CSS px) to a bar rising from the gap: x across from its middle,
-// s up from the gap, m its length, r its radius.
-float capsule(float x, float s, float m, float r) {
-	return length(vec2(x, max(abs(s - m * 0.5) - (m * 0.5 - r), 0.0))) - r;
-}
-
-// Distance (CSS px) to a peak cap: as wide as a bar, 1.5px tall, rounded.
-float cap(float x, float y, float r) {
-	vec2 q = abs(vec2(x, y)) - vec2(r - 0.75, 0.0);
-	return length(max(q, 0.0)) - 0.75;
-}
-
-// Coverage of a shape at a distance (CSS px), smoothed over a device pixel.
-float edge(float d) { return clamp(0.5 - d * uRatio, 0.0, 1.0); }
-
-void main() {
-	float W = uRes.x / uRatio;
-	float H = uRes.y / uRatio;
-	vec2 p = gl_FragCoord.xy / uRatio;
-	float v = p.y - H * 0.5;
-	float off = (W - uCount * uStep) * 0.5;
-	float i = floor((p.x - off) / uStep);
-	float r = uBar * 0.5;
-	// Up from the gap over the middle, and down from it into the reflection.
-	float up = v - GAP;
-	float down = -v - GAP;
-	vec3 light = vec3(0.0);
-	for (int j = -2; j <= 2; j++) {
-		float b = i + float(j);
-		if (b < 0.0 || b >= uCount) continue;
-		vec2 bar = barAt(b);
-		float bx = off + (b + 0.5) * uStep;
-		float m = max(bar.x * uMax, r * 2.0);
-		float dx = p.x - bx;
-		// Lit by the playhead as it plays them (a tail of light behind it,
-		// a glimmer just ahead), and by the pointer scrubbing.
-		float behind = uPlay - bx;
-		float lit = behind >= 0.0 ? exp(-behind / uTrail) : exp(behind / 9.0) * 0.6;
-		lit = max(lit, uScrub.y * exp(-(bx - uScrub.x) * (bx - uScrub.x) / 2400.0) * 0.7);
-		vec3 tint = ink(bx / W);
-		// Unplayed bars are muted; played ones take the full colour. Each is
-		// brighter towards its tip, and a played tip runs hot.
-		vec3 tone = mix(vec3(dot(tint, vec3(0.3, 0.59, 0.11))), tint, 0.6) * 0.17 + tint * 1.6 * lit;
-		float along = clamp(up / m, 0.0, 1.0);
-		// The bar, and its reflection: dimmer, fading as it goes down.
-		float d = capsule(dx, up, m, r);
-		float e = capsule(dx, down, m, r);
-		light += (tone * (0.55 + 0.6 * along) + vec3(0.9, 0.95, 1.0) * lit * lit * smoothstep(0.4, 1.0, along) * 0.9) * (edge(d) + exp(-max(d, 0.0) / 4.0) * 0.16 * uGlow);
-		light += tone * (edge(e) + exp(-max(e, 0.0) / 4.0) * 0.1 * uGlow) * 0.36 * (1.0 - 0.8 * clamp(down / m, 0.0, 1.0));
-		// The peak marks: a short cap over the bar, and its reflection.
-		float mark = max(bar.y * uMax, m) + 3.5;
-		vec3 markInk = mix(tint, vec3(1.0), 0.4) * (0.18 + 1.3 * lit) * uPeaks;
-		light += markInk * (edge(cap(dx, up - mark, r)) + edge(cap(dx, down - mark, r)) * 0.22);
-	}
-	// The playhead: a fine bright line with a soft column of light round it,
-	// reaching a little past the bar it is playing, dimmer in the reflection.
-	float d = abs(p.x - uPlay);
-	float playing = barAt(clamp(floor((uPlay - off) / uStep), 0.0, uCount - 1.0)).x * uMax;
-	float reach = exp(-pow(abs(v) / (playing + 24.0), 8.0)) * (v < 0.0 ? 0.45 : 1.0);
-	light += mix(ink(uPlay / W), vec3(1.0), 0.55) * reach * (exp(-d * d / 0.7) * 1.5 + (exp(-d / 7.0) * 0.1 + exp(-d / 32.0) * 0.025) * uGlow);
-	gl_FragColor = present(light);
-}
-`;
 
 /**
  * A left-to-right gradient through some colours, mixed in Oklab so the
@@ -370,7 +117,7 @@ void main() {
  * @returns {Uint8Array} GRADIENT RGBA texels.
  * @throws {TypeError} When a colour is not hex.
  */
-export function gradient(colors) {
+function gradient(colors) {
 	const rgb = colors.map(parseColor);
 	const bytes = new Uint8Array(GRADIENT * 4);
 	for (let i = 0; i < GRADIENT; i++) {
@@ -380,25 +127,6 @@ export function gradient(colors) {
 		bytes.set([...c.map((v) => Math.round(v * 255)), 255], i * 4);
 	}
 	return bytes;
-}
-
-/**
- * Makes a texture on a unit, filtered and clamped, not yet filled.
- *
- * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
- * @param {number} unit Its texture unit.
- * @param {number} filter gl.LINEAR or gl.NEAREST.
- * @returns {WebGLTexture} The texture, bound on its unit.
- */
-function makeTexture(gl, unit, filter) {
-	const texture = /** @type {WebGLTexture} */ (gl.createTexture());
-	gl.activeTexture(gl.TEXTURE0 + unit);
-	gl.bindTexture(gl.TEXTURE_2D, texture);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-	return texture;
 }
 
 /**
@@ -413,44 +141,6 @@ function pack16(value, data, at) {
 	const v = Math.round(Math.min(1, Math.max(0, value)) * 65535);
 	data[at] = v >> 8;
 	data[at + 1] = v & 255;
-}
-
-/**
- * The colour gradient both effects read (`uInk`): made on INK_UNIT, and
- * filled again when the element's `data-colors` changes (redrawing a still
- * frame).
- *
- * @param {import('./stage.js').Stage} stage The stage, its program bound.
- * @param {HTMLElement} el The effect's element, for `data-colors`.
- * @param {string[]} colors The colours to start with.
- * @returns {() => void} Stops following `data-colors` and frees the texture.
- */
-function inkGradient(stage, el, colors) {
-	const { gl, uniform } = stage;
-	const texture = makeTexture(gl, INK_UNIT, gl.LINEAR);
-	gl.uniform1i(uniform('uInk'), INK_UNIT);
-
-	/**
-	 * Fills the texture with a gradient through some colours.
-	 *
-	 * @param {string[]} next The colours.
-	 */
-	const fill = (next) => {
-		gl.activeTexture(gl.TEXTURE0 + INK_UNIT);
-		gl.bindTexture(gl.TEXTURE_2D, texture);
-		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, GRADIENT, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, gradient(next));
-	};
-	fill(colors);
-	let started = false;
-	const unwatch = watchColors(el, (next) => {
-		fill(next.colors);
-		if (started && stage.still) stage.redraw();
-	});
-	started = true;
-	return () => {
-		unwatch();
-		gl.deleteTexture(texture);
-	};
 }
 
 /**
@@ -541,7 +231,7 @@ function startColors(config, fallback) {
  * @param {SignalLinesConfig} config The settings given.
  * @returns {LineSettings} The settings to draw with.
  */
-export function lineSettings(config) {
+function lineSettings(config) {
 	const d = LINE_DEFAULTS;
 	return {
 		colors: startColors(config, LINE_COLORS),
@@ -579,7 +269,7 @@ export function lineSettings(config) {
  * @param {WaveBarsConfig} config The settings given.
  * @returns {BarSettings} The settings to draw with.
  */
-export function barSettings(config) {
+function barSettings(config) {
 	const d = BAR_DEFAULTS;
 	const step = Math.max(2, config.step ?? d.step);
 	return {
@@ -629,7 +319,7 @@ export function barSettings(config) {
  *   `listen` starts following the sound (not for a still frame) and returns what stops it; `read` moves everything on by
  *   `dt` seconds to the time `now` (ms).
  */
-export function lineMotion(el, { lines, speed, pulses: rate, bend }, source) {
+function lineMotion(el, { lines, speed, pulses: rate, bend }, source) {
 	/** @type {{ line: number, x: number, speed: number, len: number, strength: number }[]} */
 	const pulses = [];
 	const pointer = follower(el, bend > 0);
@@ -729,7 +419,7 @@ function take(i, seed) {
  *   `listen` starts following the sound (not for a still frame) and returns what stops it; `resize` fits the bars to a
  *   width (CSS px) and gives how many there are; `read` moves everything on by `dt` seconds to the time `now` (ms).
  */
-export function barMotion(el, { step, every, sweep, scrub }, source) {
+function barMotion(el, { step, every, sweep, scrub }, source) {
 	const pointer = follower(el, scrub > 0);
 	/**
 	 * Each bar's shown height, the take it heads for, its peak mark, how long the mark still holds, and how fast it falls.
@@ -846,6 +536,281 @@ export function barMotion(el, { step, every, sweep, scrub }, source) {
 	};
 }
 
+/** What both shaders read, as `u.name`. Those named after a setting are that setting. */
+const LIGHT_UNIFORMS = {
+	ratio: 'f32', // device pixels to a CSS pixel
+	seed: 'f32', // where this frame's grain is taken from
+	grain: 'f32', // how much of the light the grain moves
+	glow: 'f32',
+	quiet: 'vec4f', // the quiet area (`quietUniform`)
+};
+
+/**
+ * What both shaders share: the colour gradient (`ink(at)`, linear light,
+ * 0–1 from the left), and `present(light, frag)`, which dims the quiet area,
+ * tone-maps the summed light, lays moving grain in it, dithers it and gives
+ * it premultiplied, its alpha its brightest channel, so what is not lit
+ * stays clear.
+ */
+const WGSL_LIGHT = `${WGSL_QUIET}
+fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn ink(at: f32) -> vec3f { return pow(textureSampleLevel(inks, inksSampler, vec2f(clamp(at, 0.0, 1.0), 0.5), 0.0).rgb, vec3f(2.2)); }
+fn present(lit: vec3f, frag: vec2f) -> vec4f {
+	var light = lit * mix(1.0 - u.quiet.w, 1.0, quietOpen((frag - 0.5 * u.res) / u.res.y, u.quiet));
+	// A soft toe: faint light fades smoothly to nothing rather than to a grey edge.
+	light = light * light / (light + 0.003);
+	if (max(light.r, max(light.g, light.b)) < 0.00001) { return vec4f(0.0); }
+	light *= 1.0 + (hash(frag + u.seed) - 0.5) * u.grain;
+	var c = pow(1.0 - exp(-light), vec3f(1.0 / 2.2));
+	c = clamp(c + (hash(frag.yx + u.seed * 1.7) - 0.5) / 255.0, vec3f(0.0), vec3f(1.0));
+	return vec4f(c, max(c.r, max(c.g, c.b)));
+}
+`;
+
+/** What the lines' shader reads besides. */
+const LINE_UNIFORMS = {
+	...LIGHT_UNIFORMS,
+	time: 'f32', // the lines' clock, seconds
+	lines: 'f32',
+	amplitude: 'f32',
+	depth: 'f32',
+	bend: 'f32',
+	pointer: 'vec3f', // the pointer: x, y (CSS px) and how present it is, 0–1
+	pulses: `array<vec4f, ${PULSES}>`, // each pulse: its line, its head's x and its tail's length (CSS px), and its strength
+	pulseInk: 'vec3f', // `pulse`, linear light
+	live: 'f32', // how far the lines follow the sound, 0–1
+	level: 'f32', // how loud it is, 0–1
+};
+
+/** The lines' shader: every line measured at every pixel, with its pulses, the pointer's lens and lamp, and a sheen where lines cross. */
+const LINE_SHADER = `
+${WGSL_LIGHT}
+
+// The sound's waveform under line L at x (CSS px), -1–1: each line reads
+// it stretched and shifted its own way, there and back so it has no seam.
+fn waveAt(L: f32, x: f32) -> f32 {
+	let s = x / (u.res.x / u.ratio) * (0.55 + 0.12 * L) + L * 0.173;
+	let t = textureSampleLevel(wave, waveSampler, vec2f(abs(fract(s * 0.5) * 2.0 - 1.0), 0.5), 0.0);
+	return (t.r * 255.0 * 256.0 + t.g * 255.0) / 65535.0 * 2.0 - 1.0;
+}
+
+// A line at x (CSS px): its height (CSS px, up), slope, and loudness 0.32–1.
+fn lineAt(L: f32, x: f32) -> vec3f {
+	let H = u.res.y / u.ratio;
+	let k = L / (u.lines - 1.0);
+	let amp = H * (0.24 - 0.16 * k) * u.amplitude;
+	let pace = 0.75 - 0.35 * k;
+	let ph = L * 1.1;
+	let a1 = x * 0.0032 - u.time * 0.45 + ph;
+	let a2 = x * 0.0016 + u.time * 0.22;
+	let swell = sin(a1) * 0.7 + sin(a2) * 0.3;
+	// Following sound, the loudness is the sound's, and its waveform rides the line.
+	let env = mix(0.32 + 0.68 * abs(swell), 0.3 + 0.7 * u.level, u.live);
+	let dEnv = 0.68 * sign(swell) * (cos(a1) * 0.00224 + cos(a2) * 0.00048) * (1.0 - u.live);
+	let b1 = x * 0.006 + u.time * pace + ph;
+	let b2 = x * 0.015 - u.time * pace * 0.8 + ph * 1.5;
+	let b3 = x * 0.033 + u.time * pace * 1.4 + ph;
+	let shape = sin(b1) * 0.55 + sin(b2) * 0.3 + sin(b3) * 0.16;
+	let dShape = cos(b1) * 0.0033 + cos(b2) * 0.0045 + cos(b3) * 0.00528;
+	let own = 1.0 - 0.6 * u.live;
+	var y = H * 0.5 + amp * env * shape * own;
+	var slope = amp * (dEnv * shape + env * dShape) * own;
+	if (u.live > 0.0) {
+		let tall = u.live * H * 0.2 * u.amplitude * mix(1.0, 0.4, k) * (0.15 + 0.85 * u.level);
+		let w0 = waveAt(L, x);
+		y += tall * w0;
+		slope += tall * (waveAt(L, x + 1.5) - w0) / 1.5;
+	}
+	// The pointer's lens: lines near it spread away from it.
+	let d = vec2f(x, y) - u.pointer.xy;
+	let m = 0.6 * u.bend * u.pointer.z * exp(-(d.x * d.x + d.y * d.y) / 26000.0);
+	return vec3f(y + d.y * m, slope * (1.0 + m) - d.y * m * d.x / 13000.0, env);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let frag = vec2f(pos.x, u.res.y - pos.y);
+	let H = u.res.y / u.ratio;
+	let W = u.res.x / u.ratio;
+	let p = frag / u.ratio;
+	var light = vec3f(0.0);
+
+	// The pulses' heads: a hot point with a soft bloom and a thin flare along
+	// the line, and a light that the lines near it catch.
+	var heads = 0.0;
+	for (var i = 0; i < ${PULSES}; i++) {
+		let q = u.pulses[i];
+		if (q.w <= 0.0) { continue; }
+		let d = p - vec2f(q.y, lineAt(q.x, q.y).x);
+		let r2 = dot(d, d);
+		heads += q.w * exp(-r2 / 18000.0);
+		light += u.pulseInk * q.w * (exp(-r2 / 10.0) * 2.0 + exp(-sqrt(r2) / 14.0) * 0.14 * u.glow + exp(-abs(d.y) / 1.2 - abs(d.x) / 36.0) * 0.22 * u.glow);
+	}
+
+	if (abs(p.y - H * 0.5) < H * 0.26 * u.amplitude + 200.0) {
+		let toLamp = p - u.pointer.xy;
+		let boost = 1.0 + heads * 2.4 + u.pointer.z * u.bend * 0.9 * exp(-dot(toLamp, toLamp) / 30000.0);
+		let tint = ink(p.x / W);
+		var sum = 0.0;
+		var squares = 0.0;
+		for (var L = 0.0; L < u.lines; L += 1.0) {
+			let k = L / (u.lines - 1.0);
+			let l = lineAt(L, p.x);
+			let dist = (p.y - l.x) * inverseSqrt(1.0 + l.y * l.y);
+			// Depth: back lines blur (a wider core, dimmer) and fringe.
+			let sigma = max(0.6 + u.depth * 3.6 * k * k, 0.55 / u.ratio);
+			let energy = (0.35 + 0.65 * l.z) * mix(1.0, 0.45, k) * sqrt(0.6 / sigma);
+			let fringe = u.depth * (0.15 + 1.4 * k);
+			let o = vec3f(dist - fringe, dist, dist + fringe);
+			let core = exp(-o * o / (2.0 * sigma * sigma));
+			let halo = exp(-abs(dist) / mix(6.0, 13.0, k));
+			// Pulses running along this line: a bright run with a tail behind it,
+			// its front sharp on the line and soft in the light round it.
+			var run = 0.0;
+			var runGlow = 0.0;
+			for (var j = 0; j < ${PULSES}; j++) {
+				let q = u.pulses[j];
+				let a = q.y - p.x;
+				let on = step(abs(q.x - L), 0.5) * q.w;
+				let tail = exp(-max(a, 0.0) * 3.0 / max(q.z, 1.0));
+				run += on * tail * exp(min(a, 0.0) / 3.0);
+				runGlow += on * tail * exp(min(a, 0.0) / 24.0);
+			}
+			// Further back, a little cooler and greyer, as distance does.
+			let hue = mix(tint, vec3f(0.55, 0.62, 0.72) * dot(tint, vec3f(0.3, 0.55, 0.15)), k * 0.35);
+			light += hue * (core * 1.35 + halo * 0.09 * u.glow) * energy * boost;
+			light += u.pulseInk * (run * core.g * 2.6 + runGlow * halo * 0.3 * u.glow) * mix(1.0, 0.5, k);
+			let c = core.g * energy;
+			sum += c;
+			squares += c * c;
+		}
+		// Where lines cross, the palette's other end shimmers in.
+		let crossing = clamp(sum * sum - squares, 0.0, 1.0);
+		light += ink(fract(p.x / W + 0.5 + 0.2 * sin(u.time * 0.4 + p.x * 0.012))) * crossing * 0.7;
+	}
+	return present(light, frag);
+}
+`;
+
+/** What the bars' shader reads besides. */
+const BAR_UNIFORMS = {
+	...LIGHT_UNIFORMS,
+	count: 'f32', // how many bars
+	step: 'f32',
+	bar: 'f32',
+	tallest: 'f32', // the tallest bar, CSS px (`height` of the element's)
+	play: 'f32', // the playhead, CSS px across
+	trail: 'f32', // how far behind it the bars stay lit, CSS px
+	peaks: 'f32',
+	scrub: 'vec2f', // the pointer: x (CSS px) and how much it lifts and lights the bars
+};
+
+/** The bars' shader: each pixel's bar and two neighbours either side (for their glow), each over its reflection with its peak marks, and the playhead. */
+const BAR_SHADER = `
+${WGSL_LIGHT}
+
+const GAP = 1.0;
+
+// A bar's height and peak mark, each 0–1, from 16 bits apiece.
+fn barAt(b: f32) -> vec2f {
+	let t = textureLoad(bars, vec2i(i32(b), 0), 0) * 255.0;
+	return vec2f(t.r * 256.0 + t.g, t.b * 256.0 + t.a) / 65535.0;
+}
+
+// Distance (CSS px) to a bar rising from the gap: x across from its middle,
+// s up from the gap, m its length, r its radius.
+fn capsule(x: f32, s: f32, m: f32, r: f32) -> f32 {
+	return length(vec2f(x, max(abs(s - m * 0.5) - (m * 0.5 - r), 0.0))) - r;
+}
+
+// Distance (CSS px) to a peak cap: as wide as a bar, 1.5px tall, rounded.
+fn cap(x: f32, y: f32, r: f32) -> f32 {
+	let q = abs(vec2f(x, y)) - vec2f(r - 0.75, 0.0);
+	return length(max(q, vec2f(0.0))) - 0.75;
+}
+
+// Coverage of a shape at a distance (CSS px), smoothed over a device pixel.
+fn edge(d: f32) -> f32 { return clamp(0.5 - d * u.ratio, 0.0, 1.0); }
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let frag = vec2f(pos.x, u.res.y - pos.y);
+	let W = u.res.x / u.ratio;
+	let H = u.res.y / u.ratio;
+	let p = frag / u.ratio;
+	let v = p.y - H * 0.5;
+	let off = (W - u.count * u.step) * 0.5;
+	let i = floor((p.x - off) / u.step);
+	let r = u.bar * 0.5;
+	// Up from the gap over the middle, and down from it into the reflection.
+	let up = v - GAP;
+	let down = -v - GAP;
+	var light = vec3f(0.0);
+	for (var b = i - 2.0; b <= i + 2.0; b += 1.0) {
+		if (b < 0.0 || b >= u.count) { continue; }
+		let bar = barAt(b);
+		let bx = off + (b + 0.5) * u.step;
+		let m = max(bar.x * u.tallest, r * 2.0);
+		let dx = p.x - bx;
+		// Lit by the playhead as it plays them (a tail of light behind it,
+		// a glimmer just ahead), and by the pointer scrubbing.
+		let behind = u.play - bx;
+		var lit = select(exp(behind / 9.0) * 0.6, exp(-behind / u.trail), behind >= 0.0);
+		lit = max(lit, u.scrub.y * exp(-(bx - u.scrub.x) * (bx - u.scrub.x) / 2400.0) * 0.7);
+		let tint = ink(bx / W);
+		// Unplayed bars are muted; played ones take the full colour. Each is
+		// brighter towards its tip, and a played tip runs hot.
+		let tone = mix(vec3f(dot(tint, vec3f(0.3, 0.59, 0.11))), tint, 0.6) * 0.17 + tint * 1.6 * lit;
+		let along = clamp(up / m, 0.0, 1.0);
+		// The bar, and its reflection: dimmer, fading as it goes down.
+		let d = capsule(dx, up, m, r);
+		let e = capsule(dx, down, m, r);
+		light += (tone * (0.55 + 0.6 * along) + vec3f(0.9, 0.95, 1.0) * lit * lit * smoothstep(0.4, 1.0, along) * 0.9) * (edge(d) + exp(-max(d, 0.0) / 4.0) * 0.16 * u.glow);
+		light += tone * (edge(e) + exp(-max(e, 0.0) / 4.0) * 0.1 * u.glow) * 0.36 * (1.0 - 0.8 * clamp(down / m, 0.0, 1.0));
+		// The peak marks: a short cap over the bar, and its reflection.
+		let mark = max(bar.y * u.tallest, m) + 3.5;
+		let markInk = mix(tint, vec3f(1.0), 0.4) * (0.18 + 1.3 * lit) * u.peaks;
+		light += markInk * (edge(cap(dx, up - mark, r)) + edge(cap(dx, down - mark, r)) * 0.22);
+	}
+	// The playhead: a fine bright line with a soft column of light round it,
+	// reaching a little past the bar it is playing, dimmer in the reflection.
+	let d = abs(p.x - u.play);
+	let playing = barAt(clamp(floor((u.play - off) / u.step), 0.0, u.count - 1.0)).x * u.tallest;
+	let reach = exp(-pow(abs(v) / (playing + 24.0), 8.0)) * select(1.0, 0.45, v < 0.0);
+	light += mix(ink(u.play / W), vec3f(1.0), 0.55) * reach * (exp(-d * d / 0.7) * 1.5 + (exp(-d / 7.0) * 0.1 + exp(-d / 32.0) * 0.025) * u.glow);
+	return present(light, frag);
+}
+`;
+
+/** @typedef {import('./texture.js').Bytes} Bytes */
+
+/**
+ * The colour gradient both shaders read (`inks`), following the element's `data-colors`.
+ *
+ * @param {string[]} start The colours to start with.
+ * @returns {{ on: (gpu: import('./gpu.js').Gpu) => Bytes, watch: (el: HTMLElement, stage: import('./stage.js').StageHandle) => () => void }}
+ *   `on` puts it on a device; `watch` fills it again when the element's colours change, redrawing a still frame, and
+ *   returns what stops that.
+ */
+function inkGradient(start) {
+	let colors = start;
+	/** @type {Bytes | null} */
+	let inks = null;
+	/** Fills the gradient there is with the colours there are. */
+	const fill = () => inks?.write(gradient(colors), GRADIENT, 1);
+	return {
+		on(gpu) {
+			inks = gpuBytes(gpu);
+			fill();
+			return inks;
+		},
+		watch: (el, stage) =>
+			watchColors(el, (next) => {
+				colors = next.colors;
+				fill();
+				if (stage.still) stage.redraw();
+			}),
+	};
+}
+
 /**
  * Starts signal lines on an element (its first canvas is drawn into).
  *
@@ -856,49 +821,36 @@ export function barMotion(el, { step, every, sweep, scrub }, source) {
 export function signalLines(el, config) {
 	const c = lineSettings(config);
 	const motion = lineMotion(el, c, config.audio);
-	/** @type {WebGLTexture | null} */
-	let waveTexture = null;
-	const { stop } = createStage(el, {
-		fragment: linesFragment(c.lines),
+	const ink = inkGradient(c.colors);
+	/** The sound's waveform. */
+	let wave = /** @type {Bytes | null} */ (null);
+	const { stage, stop } = createStage(el, {
+		shader: LINE_SHADER,
+		uniforms: LINE_UNIFORMS,
+		textures: { inks: 'linear', wave: 'linear' },
 		scale: isMobileGpu() ? 0.75 : 1,
-		setup(stage) {
-			const { gl, uniform } = stage;
-			gl.uniform1f(uniform('uAmp'), c.amplitude);
-			gl.uniform1f(uniform('uGlow'), c.glow);
-			gl.uniform1f(uniform('uGrain'), c.grain);
-			gl.uniform1f(uniform('uDepth'), c.depth);
-			gl.uniform1f(uniform('uBend'), c.bend);
-			gl.uniform3fv(uniform('uPulseInk'), c.pulse);
-			const freeInk = inkGradient(stage, el, c.colors);
-			const unhear = motion.listen(stage.still);
-			waveTexture = makeTexture(gl, WAVE_UNIT, gl.LINEAR);
-			gl.uniform1i(uniform('uWave'), WAVE_UNIT);
-			return () => {
-				unhear();
-				freeInk();
-				gl.deleteTexture(waveTexture);
-			};
+		setup({ gpu, set, bind, keep, still }) {
+			set({ lines: c.lines, amplitude: c.amplitude, glow: c.glow, grain: c.grain, depth: c.depth, bend: c.bend, pulseInk: c.pulse });
+			const inks = keep(ink.on(gpu));
+			wave = keep(gpuBytes(gpu));
+			bind({ inks: inks.view, wave: wave.view });
+			return motion.listen(still);
 		},
-		resize({ gl, uniform, canvas }) {
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
+		resize({ set, canvas }) {
+			set({ quiet: quietUniform(config.quiet, canvas.width / canvas.height) });
 		},
-		uniforms({ gl, uniform, canvas, ratio, still }, now, dt) {
-			const f = motion.read({ width: canvas.width / ratio, height: canvas.height / ratio, still }, now, dt);
-			if (f.wave) {
-				gl.activeTexture(gl.TEXTURE0 + WAVE_UNIT);
-				gl.bindTexture(gl.TEXTURE_2D, waveTexture);
-				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, WAVE_POINTS, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.wave);
-			}
-			gl.uniform1f(uniform('uLive'), f.live);
-			gl.uniform1f(uniform('uLevel'), f.level);
-			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform1f(uniform('uTime'), f.time);
-			gl.uniform1f(uniform('uSeed'), f.seed);
-			gl.uniform3fv(uniform('uPointer'), f.pointer);
-			gl.uniform4fv(uniform('uPulse'), f.pulses);
+		frame({ set, bind, canvas, ratio, still }, now, dt) {
+			const { wave: heard, ...frame } = motion.read({ width: canvas.width / ratio, height: canvas.height / ratio, still }, now, dt);
+			if (heard && wave?.write(heard, WAVE_POINTS, 1)) bind({ wave: wave.view });
+			set({ ...frame, ratio });
 		},
 	});
-	return stop;
+	if (!stage) return stop;
+	const unwatch = ink.watch(el, stage);
+	return () => {
+		stop();
+		unwatch();
+	};
 }
 
 /**
@@ -911,48 +863,37 @@ export function signalLines(el, config) {
 export function waveBars(el, config) {
 	const c = barSettings(config);
 	const motion = barMotion(el, c, config.audio);
+	const ink = inkGradient(c.colors);
+	/** The bars' heights and peak marks, and how many there are. */
+	let bars = /** @type {Bytes | null} */ (null);
 	let count = 0;
-	/** @type {WebGLTexture | null} */
-	let heights = null;
-
-	const { stop } = createStage(el, {
-		fragment: BARS_FRAG,
-		setup(stage) {
-			const { gl, uniform } = stage;
-			gl.uniform1f(uniform('uStep'), c.step);
-			gl.uniform1f(uniform('uBar'), c.bar);
-			gl.uniform1f(uniform('uGlow'), c.glow);
-			gl.uniform1f(uniform('uGrain'), c.grain);
-			gl.uniform1f(uniform('uPeaks'), c.peaks ? 1 : 0);
-			gl.uniform1i(uniform('uBars'), BARS_UNIT);
-			heights = makeTexture(gl, BARS_UNIT, gl.NEAREST);
-			const freeInk = inkGradient(stage, el, c.colors);
-			const unhear = motion.listen(stage.still);
-			return () => {
-				unhear();
-				freeInk();
-				gl.deleteTexture(heights);
-			};
+	const { stage, stop } = createStage(el, {
+		shader: BAR_SHADER,
+		uniforms: BAR_UNIFORMS,
+		textures: { inks: 'linear', bars: 'nearest' },
+		setup({ gpu, set, bind, keep, still }) {
+			set({ step: c.step, bar: c.bar, glow: c.glow, grain: c.grain, peaks: c.peaks });
+			const inks = keep(ink.on(gpu));
+			bars = keep(gpuBytes(gpu));
+			bind({ inks: inks.view, bars: bars.view });
+			return motion.listen(still);
 		},
-		resize({ gl, uniform, canvas, ratio }) {
+		resize({ set, canvas, ratio }) {
 			count = motion.resize(canvas.width / ratio);
-			gl.uniform1f(uniform('uCount'), count);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
+			set({ count, quiet: quietUniform(config.quiet, canvas.width / canvas.height) });
 		},
-		uniforms({ gl, uniform, canvas, ratio, still }, now, dt) {
+		frame({ set, bind, canvas, ratio, still }, now, dt) {
 			const width = canvas.width / ratio;
 			const height = canvas.height / ratio;
-			const f = motion.read({ width, height, still }, now, dt);
-			gl.activeTexture(gl.TEXTURE0 + BARS_UNIT);
-			gl.bindTexture(gl.TEXTURE_2D, heights);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, count, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.bars);
-			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform1f(uniform('uMax'), height * c.height);
-			gl.uniform1f(uniform('uPlay'), f.play);
-			gl.uniform1f(uniform('uTrail'), width * 0.22);
-			gl.uniform2f(uniform('uScrub'), f.pointer[0], f.pointer[2] * c.scrub);
-			gl.uniform1f(uniform('uSeed'), f.seed);
+			const { bars: heights, pointer, play, seed } = motion.read({ width, height, still }, now, dt);
+			if (bars?.write(heights, count, 1)) bind({ bars: bars.view });
+			set({ ratio, seed, play, trail: width * 0.22, tallest: height * c.height, scrub: [pointer[0], pointer[2] * c.scrub] });
 		},
 	});
-	return stop;
+	if (!stage) return stop;
+	const unwatch = ink.watch(el, stage);
+	return () => {
+		stop();
+		unwatch();
+	};
 }

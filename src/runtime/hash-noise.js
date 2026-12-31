@@ -22,15 +22,6 @@
  */
 const fract = (n) => n - Math.floor(n);
 
-/** GLSL: `vec3 hash33(vec3 p3)`, three values 0–1 from three inputs. */
-export const GLSL_HASH33 = `
-vec3 hash33(vec3 p3) {
-	p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
-	p3 += dot(p3, p3.yxz + 33.33);
-	return fract((p3.xxy + p3.yxx) * p3.zyx);
-}
-`;
-
 /**
  * Hash without Sine, three in and three out (the shader's `hash33`).
  *
@@ -49,29 +40,6 @@ export function hash33(x, y, z) {
 	c += d;
 	return [fract((a + b) * c), fract((a + a) * b), fract((b + a) * a)];
 }
-
-/**
- * GLSL: `vec2 grad(vec2 p)`, a lattice point's gradient (Hash without
- * Sine, −1 to 1), and `float gnoise(vec2 p)`, gradient noise with a
- * quintic fade, 0–1.
- */
-export const GLSL_GRADIENT_NOISE = `
-vec2 grad(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-	p3 += dot(p3, p3.yzx + 33.33);
-	return -1.0 + 2.0 * fract((p3.xx + p3.yz) * p3.zy);
-}
-float gnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = p - i;
-	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-	float a = dot(grad(i), f);
-	float b = dot(grad(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
-	float c = dot(grad(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
-	float d = dot(grad(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
-	return 0.5 + 0.5 * mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-`;
 
 /**
  * A lattice point's gradient (the shader's `grad`).
@@ -122,27 +90,6 @@ export function gnoise(x, y) {
 	const cd = c + (d - c) * ux;
 	return 0.5 + 0.5 * (ab + (cd - ab) * uy);
 }
-
-/**
- * GLSL: `float noiseField(vec2 p, float evo, float wt)`, five octaves of
- * gradient noise each warped by the sum so far, 0–1. Needs
- * GLSL_GRADIENT_NOISE before it.
- */
-export const GLSL_NOISE_FIELD = `
-float noiseField(vec2 p, float evo, float wt) {
-	float warp = gnoise(p + wt * 0.04);
-	float v = 0.0;
-	float amp = 0.5;
-	float freq = 1.0;
-	for (int i = 0; i < 5; i++) {
-		v += amp * gnoise(p * freq + vec2(warp * 0.3, warp * 0.25) + evo * 0.06);
-		amp *= 0.5;
-		freq *= 2.07;
-		warp = v;
-	}
-	return v;
-}
-`;
 
 /**
  * The warped field (the shader's `noiseField`): five octaves of gradient

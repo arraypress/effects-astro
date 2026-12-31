@@ -21,20 +21,22 @@
  * Inc.; see LICENSE).
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background shows. With
+ * WebGPU it removes its canvas and the element's background shows. With
  * reduced motion it is one still frame, the slab turned a little.
  */
 
 import { createStage } from './stage.js';
-import { drawShape, distanceField, blurField } from './shape.js';
-import { parseColor, toOklab, fromOklab } from './color.js';
-import { canHover } from './device.js';
-import { pointerIn } from './pointer.js';
+import { gpuBytes } from './texture.js';
 import { lightVector } from './glass-optics.js';
+import { parseColor, toOklab, fromOklab } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
+import { latest } from './latest.js';
 import { frameNow } from './loop.js';
 import { withDefaults } from './settings.js';
+import { drawShape, distanceField, blurField } from './shape.js';
+import { canHover } from './device.js';
+import { pointerIn } from './pointer.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {object} GlassGlyphConfig
@@ -62,168 +64,8 @@ import { withDefaults } from './settings.js';
  * @property {number} [sway=1] How far the slab turns on its own and away from the pointer, 0–2; 0 holds it still.
  */
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform sampler2D uSdf;
-uniform vec2 uSdfTexel;
-uniform float uSpread;
-uniform vec2 uCross;
-uniform vec2 uTilt;
-uniform vec3 uGlow;
-uniform vec3 uGlass;
-uniform vec3 uTint;
-uniform vec3 uGround;
-uniform float uRefraction;
-uniform float uBevel;
-uniform float uZoom;
-uniform float uAberration;
-uniform float uFrost;
-uniform float uTintAmount;
-uniform float uHighlight;
-uniform float uFresnel;
-uniform vec2 uLightDir;
-uniform float uGlowAmount;
-uniform float uAmbient;
-uniform float uHalftone;
-
-const float TAU = 6.2831853;
-// How deep the slab is, in heights: how far its back face slides as it turns.
-const float SLAB = 0.15;
-const vec3 LUMA = vec3(0.299, 0.587, 0.114);
-
-// The distance field: 0.5 at the shape's edge, more inside.
-float field(vec2 uv) { return texture2D(uSdf, vec2(uv.x, 1.0 - uv.y)).r; }
-// How far inside the edge, in heights; negative outside.
-float depthAt(vec2 uv) { return (field(uv) - 0.5) * 2.0 * uSpread; }
-
-// One beam of the pinwheel: sharp along its axis at angle 'axis', fading
-// counter-clockwise over about 'width' radians. 'edge' softens the sharp
-// side, in heights.
-float beam(float angle, float r, float axis, float width, float edge) {
-	float s = mod(angle - axis + 3.14159265, TAU) - 3.14159265;
-	float e = edge / max(r, 1e-3);
-	return smoothstep(-e, e, s) * exp(-max(s, 0.0) / width);
-}
-
-// The light behind the glass, 0 dark to about 1: four beams turning out from
-// where they cross. 'soft' (0 sharp, 1 through thick glass) blurs their edges.
-float light(vec2 uv, float soft) {
-	vec2 d = (uv - uCross) * vec2(uRes.x / uRes.y, 1.0);
-	float r = length(d);
-	float a = atan(d.y, d.x);
-	float edge = mix(1.5 / uRes.y, 0.05, soft);
-	float spread = 1.0 + soft * 0.6;
-	// Right and up are the main beams; down and left are their echoes.
-	float b = beam(a, r, 0.0, 0.24 * spread, edge) * 1.0
-		+ beam(a, r, 1.5708, 0.22 * spread, edge) * 0.85
-		+ beam(a, r, -1.5708, 0.18 * spread, edge) * 0.24
-		+ beam(a, r, 3.14159, 0.16 * spread, edge) * 0.18;
-	// Brighter away from the crossing, and a haze round it.
-	b *= smoothstep(0.0, 0.6, r) * 0.8 + 0.2;
-	b += exp(-r * r * 12.0) * 0.06;
-	return b * uGlowAmount;
-}
-
-// The light as the smoked glass shows it: its colour, muted, going pale where it is brightest.
-vec3 lit(vec2 uv, float soft) {
-	float b = light(uv, soft);
-	return uGlass * b + vec3(pow(clamp(b, 0.0, 1.0), 3.0) * 0.15);
-}
-
-// The ground outside the glass: near black, the light only a dim trace of
-// itself ('uAmbient'), dithered into dots with 'uHalftone'.
-vec3 ground(vec2 uv) {
-	float b = light(uv, 0.0);
-	// Dots on a fine grid, as big as the light is bright, mixed in where it fades.
-	vec2 cell = fract(uv * uRes / (4.0 * max(uRes.y / 760.0, 1.0))) - 0.5;
-	float spot = smoothstep(0.08, -0.08, length(cell) - sqrt(clamp(b, 0.0, 1.0)) * 0.62);
-	float fade = smoothstep(0.02, 0.2, b) * (1.0 - smoothstep(0.35, 0.8, b));
-	b = mix(b, spot * min(b * 1.6, 1.0), fade * uHalftone * 0.5);
-	return uGround + uGlow * b * uAmbient;
-}
-
-void main() {
-	vec2 uv = gl_FragCoord.xy / uRes;
-	float aspect = uRes.x / uRes.y;
-	float pxH = 1.0 / uRes.y;
-	vec2 toUv = vec2(1.0 / aspect, 1.0);
-	float d = depthAt(uv);
-	// The light the slab gathers and carries through its body, broad and soft.
-	float carry = light(uv, 1.0);
-
-	// Outside: the dark ground, and a faint haze where the lit glass glows into it.
-	vec3 back = ground(uv) + uGlass * carry * exp(min(d, 0.0) / 0.01) * 0.08;
-
-	// The back face: the shape slid against the turn, a slab's depth behind.
-	// Between it and the front are the side walls.
-	vec2 slide = -uTilt * SLAB * toUv;
-	float dBack = depthAt(uv - slide);
-	float wall = max(max(dBack, depthAt(uv - slide * 0.5)), d);
-	if (wall < -pxH * 2.0) { gl_FragColor = vec4(back, 1.0); return; }
-
-	float soft = clamp(0.4 + uFrost, 0.0, 1.0);
-	vec3 rimTone = mix(vec3(1.0), uGlass, 0.3);
-	vec3 L = normalize(vec3(uLightDir, 0.9));
-	// The smoked glass itself: near black, warmed by the light it carries.
-	vec3 smoke = uGround + uGlass * (0.01 + carry * 0.04);
-
-	// The side walls: glass seen edge on, carrying the light and lit where
-	// they face it, with the back face's edge as a fainter line.
-	float wallCover = clamp(wall / (pxH * 1.2), 0.0, 1.0);
-	float wallLit = clamp(dot(normalize(uTilt + 1e-5), uLightDir) * 0.5 + 0.5, 0.0, 1.0);
-	vec3 side = smoke + lit(uv + slide * 2.0, soft) * 0.5 + uGlass * carry * 0.2;
-	side += rimTone * (0.05 + 0.18 * wallLit) * uHighlight;
-	float backLine = clamp(1.0 - abs(dBack - pxH) / (pxH * 1.3), 0.0, 1.0);
-	side += rimTone * backLine * (0.25 + carry) * 0.5 * uHighlight;
-	vec3 col = mix(back, side, wallCover);
-
-	// The front face.
-	vec2 t = uSdfTexel * 3.0;
-	vec2 grad = vec2(field(uv + vec2(t.x, 0.0)) - field(uv - vec2(t.x, 0.0)), field(uv + vec2(0.0, t.y)) - field(uv - vec2(0.0, t.y)));
-	vec2 inward = grad / max(length(grad), 1e-5);
-	// The bevel: steepest at the lip, a steady slope across, and flat past the crease.
-	float s = clamp(d / max(uBevel, 0.002), 0.0, 1.0);
-	float crease = 1.0 - smoothstep(1.0 - (pxH * 2.0) / max(uBevel, 0.002), 1.0, s);
-	float slope = (0.9 + 1.6 * pow(1.0 - s, 4.0)) * crease;
-	vec3 n = normalize(vec3(-inward * slope + uTilt, 1.0));
-
-	// Through the glass: the light at full strength, refracted by the surface,
-	// magnified about the crossing, softened, and split into colour.
-	vec3 r = refract(vec3(0.0, 0.0, -1.0), n, 0.67);
-	vec2 offset = r.xy / max(-r.z, 0.2) * 0.12 * uRefraction * toUv;
-	vec2 lens = uCross + (uv - uCross) / uZoom + offset;
-	vec2 split = offset * uAberration * 0.18;
-	float thick = mix(soft, 1.0, (1.0 - s) * 0.2);
-	vec3 through = vec3(lit(lens + split, thick).r, lit(lens, thick).g, lit(lens - split, thick).b) * 1.35;
-	// Tinted, keeping its brightness.
-	vec3 tinted = mix(through, uTint * dot(through, LUMA) / max(dot(uTint, LUMA), 1e-3), uTintAmount);
-
-	// The bevels catch the light: they mirror it from along the reflected ray,
-	// and the light trapped in the slab glows out of them.
-	float edge = 1.0 - s;
-	float fres = pow(1.0 - n.z, 1.5) * uFresnel * 2.2;
-	vec3 m = reflect(vec3(0.0, 0.0, -1.0), n);
-	vec3 mirrored = lit(uv + m.xy * 0.45 * toUv, 0.4) * 1.3 + uGlass * carry * 0.3 + vec3(0.02);
-	vec3 face = smoke + tinted * (1.0 - fres * 0.35) + mirrored * fres + uGlass * carry * edge * edge * 0.12;
-
-	// The rim at the lip, the crease where the bevel meets the face, and the
-	// glints on the slope; brightest where they face the light or the beams.
-	float facing = clamp(dot(-inward, uLightDir) * 0.5 + 0.5, 0.0, 1.0);
-	float rim = clamp(1.0 - abs(d - pxH * 1.2) / (pxH * 1.4), 0.0, 1.0);
-	float seam = clamp(1.0 - abs(d - uBevel) / (pxH * 1.4), 0.0, 1.0);
-	vec3 h = normalize(L + vec3(0.0, 0.0, 1.0));
-	float glint = pow(max(dot(n, h), 0.0), 70.0) * (1.0 - s * 0.6);
-	float catchLight = 0.5 + min(carry, 1.0) * 0.9;
-	face += rimTone * uHighlight * catchLight * (rim * (0.7 + 0.9 * facing) + seam * (0.12 + 0.4 * facing) + glint * 1.4);
-
-	float inside = clamp(d / (pxH * 1.5), 0.0, 1.0);
-	gl_FragColor = vec4(mix(col, face, smoothstep(0.0, 1.0, inside)), 1.0);
-}
-`;
-
 /** The defaults: clear glass in the right half, lit acid green, on near black. */
-export const GLYPH_DEFAULTS = Object.freeze({
+const GLYPH_DEFAULTS = Object.freeze({
 	area: { x: 0.45, y: 0.05, width: 0.55, height: 0.9 },
 	background: '#050505',
 	refraction: 1,
@@ -272,7 +114,7 @@ const FIELD_WIDTH = 640;
  * @param {string[]} colors The light's colour, then the glass's tint (the light's again without one).
  * @returns {GlyphColors} What the shader takes.
  */
-export function glyphColors([light, tint = light]) {
+function glyphColors([light, tint = light]) {
 	const glow = parseColor(light);
 	const [L, a, b] = toOklab(glow);
 	return { glow, glass: fromOklab([L, a * SMOKE, b * SMOKE]), tint: parseColor(tint) };
@@ -285,7 +127,7 @@ export function glyphColors([light, tint = light]) {
  * @param {GlassGlyphConfig} config The settings.
  * @returns {GlyphColors} What the shader takes.
  */
-export function startColors(config) {
+function startColors(config) {
 	return glyphColors(pickColors(config, COLORS, (p) => [p.colors[0], p.glint]));
 }
 
@@ -296,7 +138,7 @@ export function startColors(config) {
  * @returns {{ width: number, height: number, reach: number }} The field's size in pixels, and how far from the shape's
  *   edge it reaches in them: well past the bevel.
  */
-export function glyphFieldSize(canvas) {
+function glyphFieldSize(canvas) {
 	const width = Math.min(FIELD_WIDTH, canvas.width);
 	return { width, height: Math.max(1, Math.round((width * canvas.height) / canvas.width)), reach: Math.round(width / 12) };
 }
@@ -310,7 +152,7 @@ export function glyphFieldSize(canvas) {
  * @returns {Promise<Uint8Array>} The field.
  * @throws {Error} When the shape's image cannot be loaded.
  */
-export async function glyphField(config, { width, height, reach }) {
+async function glyphField(config, { width, height, reach }) {
 	const { text, font, src, area = GLYPH_DEFAULTS.area } = config;
 	const mask = await drawShape({ text, font, src, area, padding: 0.06 }, width, height);
 	return blurField(distanceField(mask, reach), width, height, width / 200);
@@ -326,7 +168,7 @@ export async function glyphField(config, { width, height, reach }) {
  *   seconds since it started (null for a still frame, held where the slab is turned a little so its walls show): the
  *   slab's lean, right and up, and where the beams cross, 0–1 from the bottom left.
  */
-export function glyphMotion(el, config) {
+function glyphMotion(el, config) {
 	const area = config.area ?? GLYPH_DEFAULTS.area;
 	const sway = config.sway ?? GLYPH_DEFAULTS.sway;
 	const cross = { x: config.light?.x ?? area.x + area.width * 0.42, y: 1 - (config.light?.y ?? area.y + area.height * 0.6) };
@@ -349,6 +191,169 @@ export function glyphMotion(el, config) {
 	};
 }
 
+/** What the shader reads, as `u.name`. Those named after a setting are that setting; colours are sRGB. */
+const UNIFORMS = {
+	sdfTexel: 'vec2f', // one pixel of the field, 0–1
+	spread: 'f32', // how far the field reaches from the shape's edge, heights
+	cross: 'vec2f', // where the beams cross, 0–1, y up (`glyphMotion`)
+	tilt: 'vec2f', // the slab's lean, right and up (`glyphMotion`)
+	glowColor: 'vec3f', // the light's colour (`glyphColors`)
+	glass: 'vec3f', // the light's colour in the smoked glass
+	tintColor: 'vec3f', // the glass's own colour
+	ground: 'vec3f', // `background`
+	refraction: 'f32',
+	bevel: 'f32', // `thickness`
+	zoom: 'f32',
+	aberration: 'f32',
+	frost: 'f32',
+	tint: 'f32',
+	highlight: 'f32',
+	fresnel: 'f32',
+	lightDir: 'vec2f', // `lightAngle`, as a unit vector
+	glow: 'f32',
+	ambient: 'f32',
+	halftone: 'f32',
+};
+
+/** The fragment shader: the ground and the beams on it, then the slab's side walls, then its front face. */
+const SHADER = `
+const PI = 3.14159265;
+const TAU = 6.2831853;
+// How deep the slab is, in heights: how far its back face slides as it turns.
+const SLAB = 0.15;
+const LUMA = vec3f(0.299, 0.587, 0.114);
+
+// The distance field: 0.5 at the shape's edge, more inside.
+fn field(uv: vec2f) -> f32 { return textureSampleLevel(sdf, sdfSampler, vec2f(uv.x, 1.0 - uv.y), 0.0).r; }
+// How far inside the edge, in heights; negative outside.
+fn depthAt(uv: vec2f) -> f32 { return (field(uv) - 0.5) * 2.0 * u.spread; }
+
+// One beam of the pinwheel: sharp along its axis at angle 'axis', fading
+// counter-clockwise over about 'width' radians. 'edge' softens the sharp
+// side, in heights.
+fn beam(angle: f32, r: f32, axis: f32, width: f32, edge: f32) -> f32 {
+	let turn = angle - axis + PI;
+	let s = turn - TAU * floor(turn / TAU) - PI;
+	let e = edge / max(r, 1e-3);
+	return smoothstep(-e, e, s) * exp(-max(s, 0.0) / width);
+}
+
+// The light behind the glass, 0 dark to about 1: four beams turning out from
+// where they cross. 'soft' (0 sharp, 1 through thick glass) blurs their edges.
+fn light(uv: vec2f, soft: f32) -> f32 {
+	let d = (uv - u.cross) * vec2f(u.res.x / u.res.y, 1.0);
+	let r = length(d);
+	let a = atan2(d.y, d.x);
+	let edge = mix(1.5 / u.res.y, 0.05, soft);
+	let spread = 1.0 + soft * 0.6;
+	// Right and up are the main beams; down and left are their echoes.
+	var b = beam(a, r, 0.0, 0.24 * spread, edge) * 1.0
+		+ beam(a, r, 1.5708, 0.22 * spread, edge) * 0.85
+		+ beam(a, r, -1.5708, 0.18 * spread, edge) * 0.24
+		+ beam(a, r, 3.14159, 0.16 * spread, edge) * 0.18;
+	// Brighter away from the crossing, and a haze round it.
+	b *= smoothstep(0.0, 0.6, r) * 0.8 + 0.2;
+	b += exp(-r * r * 12.0) * 0.06;
+	return b * u.glow;
+}
+
+// The light as the smoked glass shows it: its colour, muted, going pale where it is brightest.
+fn lit(uv: vec2f, soft: f32) -> vec3f {
+	let b = light(uv, soft);
+	return u.glass * b + vec3f(pow(clamp(b, 0.0, 1.0), 3.0) * 0.15);
+}
+
+// The ground outside the glass: near black, the light only a dim trace of
+// itself (u.ambient), dithered into dots with u.halftone.
+fn groundAt(uv: vec2f) -> vec3f {
+	var b = light(uv, 0.0);
+	// Dots on a fine grid, as big as the light is bright, mixed in where it fades.
+	let cell = fract(uv * u.res / (4.0 * max(u.res.y / 760.0, 1.0))) - 0.5;
+	let spot = 1.0 - smoothstep(-0.08, 0.08, length(cell) - sqrt(clamp(b, 0.0, 1.0)) * 0.62);
+	let fade = smoothstep(0.02, 0.2, b) * (1.0 - smoothstep(0.35, 0.8, b));
+	b = mix(b, spot * min(b * 1.6, 1.0), fade * u.halftone * 0.5);
+	return u.ground + u.glowColor * b * u.ambient;
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let uv = vec2f(pos.x, u.res.y - pos.y) / u.res;
+	let aspect = u.res.x / u.res.y;
+	let pxH = 1.0 / u.res.y;
+	let toUv = vec2f(1.0 / aspect, 1.0);
+	let d = depthAt(uv);
+	// The light the slab gathers and carries through its body, broad and soft.
+	let carry = light(uv, 1.0);
+
+	// Outside: the dark ground, and a faint haze where the lit glass glows into it.
+	let back = groundAt(uv) + u.glass * carry * exp(min(d, 0.0) / 0.01) * 0.08;
+
+	// The back face: the shape slid against the turn, a slab's depth behind.
+	// Between it and the front are the side walls.
+	let slide = -u.tilt * SLAB * toUv;
+	let dBack = depthAt(uv - slide);
+	let wall = max(max(dBack, depthAt(uv - slide * 0.5)), d);
+	if (wall < -pxH * 2.0) { return vec4f(back, 1.0); }
+
+	let soft = clamp(0.4 + u.frost, 0.0, 1.0);
+	let rimTone = mix(vec3f(1.0), u.glass, 0.3);
+	let L = normalize(vec3f(u.lightDir, 0.9));
+	// The smoked glass itself: near black, warmed by the light it carries.
+	let smoke = u.ground + u.glass * (0.01 + carry * 0.04);
+
+	// The side walls: glass seen edge on, carrying the light and lit where
+	// they face it, with the back face's edge as a fainter line.
+	let wallCover = clamp(wall / (pxH * 1.2), 0.0, 1.0);
+	let wallLit = clamp(dot(normalize(u.tilt + 1e-5), u.lightDir) * 0.5 + 0.5, 0.0, 1.0);
+	var side = smoke + lit(uv + slide * 2.0, soft) * 0.5 + u.glass * carry * 0.2;
+	side += rimTone * (0.05 + 0.18 * wallLit) * u.highlight;
+	let backLine = clamp(1.0 - abs(dBack - pxH) / (pxH * 1.3), 0.0, 1.0);
+	side += rimTone * backLine * (0.25 + carry) * 0.5 * u.highlight;
+	let col = mix(back, side, wallCover);
+
+	// The front face.
+	let t = u.sdfTexel * 3.0;
+	let grad = vec2f(field(uv + vec2f(t.x, 0.0)) - field(uv - vec2f(t.x, 0.0)), field(uv + vec2f(0.0, t.y)) - field(uv - vec2f(0.0, t.y)));
+	let inward = grad / max(length(grad), 1e-5);
+	// The bevel: steepest at the lip, a steady slope across, and flat past the crease.
+	let s = clamp(d / max(u.bevel, 0.002), 0.0, 1.0);
+	let crease = 1.0 - smoothstep(1.0 - (pxH * 2.0) / max(u.bevel, 0.002), 1.0, s);
+	let slope = (0.9 + 1.6 * pow(1.0 - s, 4.0)) * crease;
+	let n = normalize(vec3f(-inward * slope + u.tilt, 1.0));
+
+	// Through the glass: the light at full strength, refracted by the surface,
+	// magnified about the crossing, softened, and split into colour.
+	let r = refract(vec3f(0.0, 0.0, -1.0), n, 0.67);
+	let offset = r.xy / max(-r.z, 0.2) * 0.12 * u.refraction * toUv;
+	let lens = u.cross + (uv - u.cross) / u.zoom + offset;
+	let split = offset * u.aberration * 0.18;
+	let thick = mix(soft, 1.0, (1.0 - s) * 0.2);
+	let through = vec3f(lit(lens + split, thick).r, lit(lens, thick).g, lit(lens - split, thick).b) * 1.35;
+	// Tinted, keeping its brightness.
+	let tinted = mix(through, u.tintColor * dot(through, LUMA) / max(dot(u.tintColor, LUMA), 1e-3), u.tint);
+
+	// The bevels catch the light: they mirror it from along the reflected ray,
+	// and the light trapped in the slab glows out of them.
+	let edge = 1.0 - s;
+	let fres = pow(1.0 - n.z, 1.5) * u.fresnel * 2.2;
+	let m = reflect(vec3f(0.0, 0.0, -1.0), n);
+	let mirrored = lit(uv + m.xy * 0.45 * toUv, 0.4) * 1.3 + u.glass * carry * 0.3 + vec3f(0.02);
+	var face = smoke + tinted * (1.0 - fres * 0.35) + mirrored * fres + u.glass * carry * edge * edge * 0.12;
+
+	// The rim at the lip, the crease where the bevel meets the face, and the
+	// glints on the slope; brightest where they face the light or the beams.
+	let facing = clamp(dot(-inward, u.lightDir) * 0.5 + 0.5, 0.0, 1.0);
+	let rim = clamp(1.0 - abs(d - pxH * 1.2) / (pxH * 1.4), 0.0, 1.0);
+	let seam = clamp(1.0 - abs(d - u.bevel) / (pxH * 1.4), 0.0, 1.0);
+	let h = normalize(L + vec3f(0.0, 0.0, 1.0));
+	let glint = pow(max(dot(n, h), 0.0), 70.0) * (1.0 - s * 0.6);
+	let catchLight = 0.5 + min(carry, 1.0) * 0.9;
+	face += rimTone * u.highlight * catchLight * (rim * (0.7 + 0.9 * facing) + seam * (0.12 + 0.4 * facing) + glint * 1.4);
+
+	let inside = clamp(d / (pxH * 1.5), 0.0, 1.0);
+	return vec4f(mix(col, face, smoothstep(0.0, 1.0, inside)), 1.0);
+}
+`;
+
 /**
  * Starts glass on an element: an opaque canvas inside it, filling it.
  *
@@ -359,64 +364,49 @@ export function glyphMotion(el, config) {
 export function glassGlyph(el, config) {
 	const c = withDefaults(GLYPH_DEFAULTS, config);
 	let colors = startColors(config);
-	const start = frameNow();
 	const motion = glyphMotion(el, config);
-	/** Bumped on each resize, so a slow shape drawn for an old size is dropped. */
-	let generation = 0;
+	const start = frameNow();
+	/** The shape drawn for the size there is now. */
+	const shape = latest();
+	/** Its field on the device there is now: empty, all of it outside, until it is drawn. */
+	let sdf = /** @type {import('./texture.js').Bytes | null} */ (null);
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: { sdf: 'linear' },
 		alpha: false,
-		setup({ gl, uniform }) {
-			gl.uniform1i(uniform('uSdf'), 0);
-			gl.uniform1f(uniform('uRefraction'), c.refraction);
-			gl.uniform1f(uniform('uBevel'), c.thickness);
-			gl.uniform1f(uniform('uZoom'), c.zoom);
-			gl.uniform1f(uniform('uAberration'), c.aberration);
-			gl.uniform1f(uniform('uFrost'), c.frost);
-			gl.uniform1f(uniform('uTintAmount'), c.tint);
-			gl.uniform1f(uniform('uHighlight'), c.highlight);
-			gl.uniform1f(uniform('uFresnel'), c.fresnel);
-			gl.uniform1f(uniform('uGlowAmount'), c.glow);
-			gl.uniform1f(uniform('uAmbient'), c.ambient);
-			gl.uniform1f(uniform('uHalftone'), c.halftone ? 1 : 0);
-			gl.uniform2fv(uniform('uLightDir'), lightVector(c.lightAngle));
-			gl.uniform3fv(uniform('uGround'), parseColor(c.background));
-			const texture = gl.createTexture();
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, texture);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-			// Empty until the shape is drawn: all outside.
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 1, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array([0]));
+		setup({ gpu, set, bind, keep }) {
+			set({
+				ground: parseColor(c.background),
+				refraction: c.refraction,
+				bevel: c.thickness,
+				zoom: c.zoom,
+				aberration: c.aberration,
+				frost: c.frost,
+				tint: c.tint,
+				highlight: c.highlight,
+				fresnel: c.fresnel,
+				lightDir: lightVector(c.lightAngle),
+				glow: c.glow,
+				ambient: c.ambient,
+				halftone: c.halftone ? 1 : 0,
+			});
+			sdf = keep(gpuBytes(gpu, { channels: 1 }));
+			bind({ sdf: sdf.view });
+			return shape.drop;
 		},
-		resize({ gl, uniform, canvas }) {
+		resize({ set, bind, canvas }) {
 			const size = glyphFieldSize(canvas);
 			const { width, height, reach } = size;
-			const mine = ++generation;
-			glyphField(config, size)
-				.then((sdf) => {
-					if (mine !== generation) return;
-					gl.activeTexture(gl.TEXTURE0);
-					gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-					gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, width, height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, sdf);
-					gl.useProgram(stage?.program ?? null);
-					gl.uniform2f(uniform('uSdfTexel'), 1 / width, 1 / height);
-					// The field's reach, in heights of the canvas.
-					gl.uniform1f(uniform('uSpread'), reach / height);
-					if (stage?.still) stage.redraw();
-				})
-				.catch((error) => console.warn('[effects-astro]', error));
+			set({ sdfTexel: [1 / width, 1 / height], spread: reach / height });
+			shape.take(glyphField(config, size), (field) => {
+				if (sdf?.write(field, width, height)) bind({ sdf: sdf.view });
+				if (stage?.still) stage.redraw();
+			});
 		},
-		uniforms({ gl, uniform, still }, now) {
-			const { tilt, cross } = motion(still ? null : (now - start) / 1000);
-			gl.uniform2fv(uniform('uTilt'), tilt);
-			gl.uniform2fv(uniform('uCross'), cross);
-			gl.uniform3fv(uniform('uGlow'), colors.glow);
-			gl.uniform3fv(uniform('uGlass'), colors.glass);
-			gl.uniform3fv(uniform('uTint'), colors.tint);
+		frame({ set, still }, now) {
+			set({ ...motion(still ? null : (now - start) / 1000), glowColor: colors.glow, glass: colors.glass, tintColor: colors.tint });
 		},
 	});
 	if (!stage) return stop;

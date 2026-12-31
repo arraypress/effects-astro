@@ -34,7 +34,7 @@ export interface LightProjectionConfig {
 }
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const PROJECTION_DEFAULTS: {
+export const PROJECTION_DEFAULTS: {
 	color: string;
 	tiles: number;
 	size: number;
@@ -49,27 +49,21 @@ export declare const PROJECTION_DEFAULTS: {
 };
 
 /** The stutter's moments, as shares of the cycle: [off, on] pairs. */
-export declare const STUTTER: readonly [number, number][];
-
-/** The settings, filled with the defaults. */
-export declare function projectionSettings(config: Partial<LightProjectionConfig>): typeof PROJECTION_DEFAULTS & Partial<LightProjectionConfig> & { speed: number };
-
-/** Draws one cell of the projected grid, the shape in its middle (opaque, the rest clear). Rejects when the shape can't be loaded. */
-export declare function projectionCell(config: Pick<LightProjectionConfig, 'mark'> & Partial<LightProjectionConfig>): Promise<HTMLCanvasElement>;
+export const STUTTER: readonly [number, number][];
 
 /** Where the projector is in its cycle at a time: the moment (also how far the grid has drifted, in rows) and how bright the light is. */
-export declare function beamAt(config: Partial<LightProjectionConfig>, t: number): { phase: number; on: number };
+export function beamAt(config: Partial<LightProjectionConfig>, t: number): { phase: number; on: number };
 
 /** Where a point (0–1 of the width and height) falls in the projected grid: which cell, and where in it. */
-export declare function cellAt(
+export function cellAt(
 	config: Partial<LightProjectionConfig>,
 	x: number,
 	y: number,
 	at: { aspect: number; depth?: number; phase?: number },
 ): { col: number; row: number; u: number; v: number };
 
-/** A CSS `background` that stands in before the shader starts and without WebGL: the photo, dimmed. */
-export declare function projectionStill(config: Pick<LightProjectionConfig, 'photo'> & Partial<LightProjectionConfig>): string;
+/** A CSS `background` that stands in before the shader starts and without WebGPU: the photo, dimmed. */
+export function projectionStill(config: Pick<LightProjectionConfig, 'photo'> & Partial<LightProjectionConfig>): string;
 
 /** Starts the projection on an element (its first canvas). Returns a function that stops it. */
-export declare function lightProjection(el: HTMLElement, config: LightProjectionConfig): () => void;
+export function lightProjection(el: HTMLElement, config: LightProjectionConfig): () => void;

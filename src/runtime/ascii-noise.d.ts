@@ -36,7 +36,7 @@ export interface AsciiNoiseConfig {
 }
 
 /** The ramps, each quietest first. A ramp starting with a space leaves quiet cells empty. */
-export declare const NOISE_RAMPS: {
+export const NOISE_RAMPS: {
 	readonly ascii: string;
 	readonly shade: string;
 	readonly digits: string;
@@ -49,7 +49,7 @@ export declare const NOISE_RAMPS: {
 };
 
 /** The settings' defaults, shared by the shader and `asciiCells`. */
-export declare const NOISE_DEFAULTS: {
+export const NOISE_DEFAULTS: {
 	glyphs: string;
 	scale: number;
 	contrast: number;
@@ -60,16 +60,16 @@ export declare const NOISE_DEFAULTS: {
 };
 
 /** A ramp's characters, quietest first (at least two). */
-export declare function rampOf(glyphs?: string): string[];
+export function rampOf(glyphs?: string): string[];
 
 /** The field: five octaves of gradient noise, each warped by the sum so far; 0–1. */
-export declare function noiseField(x: number, y: number, evo: number, wt: number): number;
+export function noiseField(x: number, y: number, evo: number, wt: number): number;
 
 /** One frame as ramp indices: what the shader draws, cell for cell, on a target exactly `cols` by `rows` cells. */
-export declare function asciiCells(config: AsciiNoiseConfig, cols: number, rows: number, time?: number): number[][];
+export function asciiCells(config: AsciiNoiseConfig, cols: number, rows: number, time?: number): number[][];
 
 /** The two colours as the shader takes them: the quietest cells' and the loudest's. */
-export declare function noiseColors(config: AsciiNoiseConfig): [string, string];
+export function noiseColors(config: AsciiNoiseConfig): [string, string];
 
 /** Starts the noise on an element (its first canvas is drawn into). Returns a function that stops it. */
-export declare function asciiNoise(el: HTMLElement, config: AsciiNoiseConfig): () => void;
+export function asciiNoise(el: HTMLElement, config: AsciiNoiseConfig): () => void;

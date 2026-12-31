@@ -24,12 +24,6 @@ export interface MosaicRevealConfig {
 	reducedMotion?: 'fade' | 'swap';
 }
 
-/** The settings when none are given, the glow's colours aside. */
-export declare const MOSAIC_DEFAULTS: Readonly<Required<Omit<MosaicRevealConfig, 'colors' | 'palette'>>>;
-
-/** The shader's number for each transition. */
-export declare const MODES: Readonly<Record<MosaicTransition, number>>;
-
 /** The tile grid for a box: `tiles` across its longer side, square tiles along the shorter, at least one. */
 export function tileGrid(tiles: number, aspect: number): [number, number];
 
@@ -67,19 +61,6 @@ export interface Change<P> {
 	/** The dissolve's glow (`glowUniform`). */
 	glow: Float32Array;
 }
-
-/** The slideshow behind the effect: which picture is on show, its `<img>` elements, the pictures on the GPU and how far a change has got. */
-export declare function mosaicShow<P>(
-	el: HTMLElement,
-	config: MosaicRevealConfig,
-): {
-	/** Hands over what draws, or null when it has gone: the image elements crossfade until there is one again. */
-	paint(next: Painter<P> | null): void;
-	/** What to draw now; null while there is nothing. */
-	change(): Change<P> | null;
-	/** Ends it all. */
-	stop(): void;
-};
 
 /** Starts a mosaic slideshow on `el`'s `img[data-slide]` pictures. Returns a function that stops it. */
 export function mosaicReveal(el: HTMLElement, config: MosaicRevealConfig): () => void;

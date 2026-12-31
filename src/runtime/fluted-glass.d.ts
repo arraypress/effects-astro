@@ -23,23 +23,5 @@ export interface FlutedGlassConfig {
 	bloom?: number;
 }
 
-/** The settings as the shader takes them, filled with the defaults; `ribDir` is the direction across the flutes. */
-export function flutedSettings(config: FlutedGlassConfig): {
-	ground: string;
-	ribDir: [number, number];
-	frequency: number;
-	strength: number;
-	refraction: number;
-	dispersion: number;
-	softness: number;
-	highlight: number;
-};
-
-/** The three blooms' colours (0–1), the one that follows the pointer first (fewer repeat). */
-export function flutedBlooms(config: FlutedGlassConfig): number[][];
-
-/** Where the main bloom is, easing towards the pointer or round a slow loop: call it once a frame with the time (seconds); 0–1 from the bottom left. */
-export function flutedPointer(el: HTMLElement): (t: number, still: boolean) => [number, number];
-
 /** Starts fluted glass in `el`'s canvas. Returns a function that stops it. */
 export function flutedGlass(el: HTMLElement, config: FlutedGlassConfig): () => void;

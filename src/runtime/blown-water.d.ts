@@ -70,7 +70,7 @@ export interface Water {
 }
 
 /** The settings' defaults. */
-export declare const WATER_DEFAULTS: {
+export const WATER_DEFAULTS: {
 	color: string;
 	background: string;
 	glint: string | false;
@@ -83,39 +83,27 @@ export declare const WATER_DEFAULTS: {
 	flip: boolean;
 	seed: number;
 };
-/** The frame's height in the simulation's units at scale 1. */
-export declare const WATER_HEIGHT: number;
-/** The most drops at once. */
-export declare const WATER_DROPS: number;
 
-/** What the shaders are told, whichever GPU API draws: the mesh's floats a corner, the field's scale and threshold, the fillet and the glint. */
-export declare const WATER_DRAWING: {
-	floats: number;
-	fieldScale: number;
-	threshold: number;
-	fillet: number;
-	glintWidth: number;
-	glintInset: number;
-	glintSoft: number;
-	glintSpread: number;
-};
-/** The settings, filled with the defaults and held to their ranges. */
-export declare function waterSettings(config: BlownWaterConfig): typeof WATER_DEFAULTS & { speed: number };
+/** The frame's height in the simulation's units at scale 1. */
+export const WATER_HEIGHT: number;
+
+/** The most drops at once. */
+export const WATER_DROPS: number;
 
 /** Makes the water for a frame of a shape (width over height), already running. */
-export declare function createWater(config: BlownWaterConfig, aspect: number): Water;
+export function createWater(config: BlownWaterConfig, aspect: number): Water;
 
 /** A drop's body as slices from its head to its tail's tip: the place, the way it runs and its half width. */
-export declare function bodyOf(drop: Drop, slices: number, each: (x: number, d: number, dx: number, dd: number, w: number, i: number) => void): void;
+export function bodyOf(drop: Drop, slices: number, each: (x: number, d: number, dx: number, dd: number, w: number, i: number) => void): void;
 
 /** Writes the water's triangles (five floats a corner) and gives how many corners there are. */
-export declare function waterMesh(water: Water, room: (size: number) => Float32Array, fine?: number): number;
+export function waterMesh(water: Water, room: (size: number) => Float32Array, fine?: number): number;
 
-/** A CSS `background` that stands in before the shader starts and without WebGL: the pools, a flat band along each edge. */
-export declare function blownStill(config: BlownWaterConfig): string;
+/** A CSS `background` that stands in before the shader starts and without WebGPU: the pools, a flat band along each edge. */
+export function blownStill(config: BlownWaterConfig): string;
 
 /** The first frame as SVG, for under the canvas: the pools and the bigger drops as flat shapes. */
-export declare function blownStillSvg(config: BlownWaterConfig, aspect: number, most?: number): string;
+export function blownStillSvg(config: BlownWaterConfig, aspect: number, most?: number): string;
 
 /** Starts the water on an element (its first canvas). Returns a function that stops it. */
-export declare function blownWater(el: HTMLElement, config: BlownWaterConfig): () => void;
+export function blownWater(el: HTMLElement, config: BlownWaterConfig): () => void;

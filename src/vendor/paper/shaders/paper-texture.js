@@ -3,101 +3,120 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {} from "../shader-sizing.js";
-import { declarePI, proceduralHash21, proceduralHash22 } from "../shader-utils.js";
-const paperTextureMeta = {
-  maxCrumpleCount: 15
-};
-const paperTextureFragmentShader = `#version 300 es
-precision mediump float;
+/*
+ * A WGSL translation of Paper's paper texture shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform sampler2D u_image;
-uniform bool u_isImage;
-uniform float u_imageAspectRatio;
+import { declarePI, proceduralHash21, proceduralHash22, linearStep } from '../wgsl.js';
+import { declarePI, proceduralHash21, proceduralHash22 } from '../shader-utils.js';
 
-uniform vec4 u_colorBack;
-uniform vec4 u_colorPaper;
-uniform vec4 u_colorShadow;
+/** The most crumples it makes. */
+const maxCrumpleCount = 15;
 
-uniform float u_blending;
-uniform float u_distortion;
-uniform bool u_clip;
-uniform float u_angle;
-uniform float u_seed;
-
-uniform float u_roughness;
-uniform float u_roughnessSize;
-uniform float u_roughnessRows;
-uniform float u_fiber;
-uniform float u_fiberSize;
-uniform float u_folds;
-uniform float u_foldSizeX;
-uniform float u_foldSizeY;
-uniform float u_foldOffsetX;
-uniform float u_foldOffsetY;
-uniform float u_wrinkles;
-uniform float u_wrinkleSize;
-uniform float u_crumples;
-uniform float u_crumpleCount;
-uniform float u_drops;
-
-uniform sampler2D u_noiseTexture;
-
-in vec2 v_imageUV;
-out vec4 fragColor;
-
-float getUvFrame(vec2 uv) {
-  vec2 invAA = .5 / clamp(fwidth(uv), 1e-5, .02);
-  vec2 lo = clamp(uv * invAA + .5, 0., 1.);
-  vec2 hi = clamp((1. - uv) * invAA + .5, 0., 1.);
+/**
+ * Paper texture: a sheet of paper, rough, creased, folded or crumpled, lit from one side, with a picture printed on it if there is one.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const paperTexture = {
+	uniforms: {
+		/** Where a pixel is in the picture (../sizing.js), and the picture's width over its height. */
+		imageUV: 'mat3x2f',
+		imageAspectRatio: 'f32',
+		/** 1 with a picture. */
+		isImage: 'f32',
+		/** The ground, the sheet, and its shadows. */
+		colorBack: 'vec4f',
+		colorPaper: 'vec4f',
+		colorShadow: 'vec4f',
+		/** How far the picture takes on the paper's shading, 0–1. */
+		blending: 'f32',
+		/** How far the relief bends it, 0–1. */
+		distortion: 'f32',
+		/** 1 to cut the paper off at the picture's edges. */
+		clip: 'f32',
+		/** Where the light comes from, degrees. */
+		angle: 'f32',
+		/** Which sheet it is. */
+		seed: 'f32',
+		/** How rough the surface is, 0–1, its size, and how much of it is in rows. */
+		roughness: 'f32',
+		roughnessSize: 'f32',
+		roughnessRows: 'f32',
+		/** How much its fibres show, 0–1, and their size. */
+		fiber: 'f32',
+		fiberSize: 'f32',
+		/** How deep the folds are, 0–1, how far apart, and where they start. */
+		folds: 'f32',
+		foldSizeX: 'f32',
+		foldSizeY: 'f32',
+		foldOffsetX: 'f32',
+		foldOffsetY: 'f32',
+		/** How deep the fine wrinkles are, 0–1, and their size. */
+		wrinkles: 'f32',
+		wrinkleSize: 'f32',
+		/** How deep the crumples are, 0–1, and how many there are. */
+		crumples: 'f32',
+		crumpleCount: 'f32',
+		/** How strong the splashes of water are, 0–1. */
+		drops: 'f32',
+	},
+	textures: { image: 'linear', noiseTexture: 'linear' },
+	shader: `
+fn getUvFrame(uv: vec2f) -> f32 {
+  let invAA = .5 / clamp(fwidth(uv), vec2f(1e-5), vec2f(.02));
+  let lo = clamp(uv * invAA + .5, vec2f(0.), vec2f(1.));
+  let hi = clamp((1. - uv) * invAA + .5, vec2f(0.), vec2f(1.));
   return lo.x * hi.x * lo.y * hi.y;
 }
 
-float lst(float edge0, float edge1, float x) {
-  return clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-}
+// the noise picture at a point of it that may run past its edges
+fn noiseAt(uv: vec2f) -> vec4f { return textureSampleLevel(noiseTexture, noiseTextureSampler, fract(uv), 0.); }
 
+${linearStep}
 ${declarePI}
 ${proceduralHash21}
 ${proceduralHash22}
 
-float getRoughness(vec2 p, vec2 lightDir, vec2 seedShift, float basePixel) {
-  vec2 u = p / vec2(2, 4);
-  float w = 100. * basePixel;
-  float eps = 4. * w;
+fn getRoughness(p: vec2f, lightDir: vec2f, seedShift: vec2f, basePixel: f32) -> f32 {
+  let q = p / vec2f(2., 4.);
+  let w = 100. * basePixel;
+  let eps = 4. * w;
 
-  float size = mix(3.2, .8, u_roughnessSize);
-  float logLac = log2(2.1);
-  float level = -log2(w + 1e-8) / logLac;
-  float baseLevel = floor(level) - 2.;
-  float fade = fract(level);
+  let size = mix(3.2, .8, u.roughnessSize);
+  let logLac = log2(2.1);
+  let level = -log2(w + 1e-8) / logLac;
+  let baseLevel = floor(level) - 2.;
+  let fade = fract(level);
 
-  vec2 px = (u.x + vec2(eps, -eps)) * .1;
-  float py = u.y * .1;
+  let px = (q.x + vec2f(eps, -eps)) * .1;
+  let py = q.y * .1;
 
-  vec2 sum = vec2(0.);
-  float norm = 0., amp = .5;
-  float freq = exp2(baseLevel * logLac);
-  for (int i = 0; i < 4; i++) {
-    float absIdx = baseLevel + float(i);
-    vec2 qx = size * px * freq;
-    float qy = size * py * freq;
+  var sum = vec2f(0.);
+  var norm = 0.;
+  var amp = .5;
+  var freq = exp2(baseLevel * logLac);
+  for (var i = 0; i < 4; i++) {
+    let absIdx = baseLevel + f32(i);
+    let qx = size * px * freq;
+    let qy = size * py * freq;
 
-    float wi = 1.;
-    if (i == 0) wi = 1. - fade;
-    if (i == 3) wi = fade;
+    var wi = 1.;
+    if (i == 0) { wi = 1. - fade; }
+    if (i == 3) { wi = fade; }
 
-    vec2 fx = fract(qx);
-    float fy = fract(qy);
-    vec2 shift = .5 + absIdx * .3 + seedShift;
-    float uvY = floor(qy) / 50. + shift.y;
-    vec2 s0a = textureLod(u_noiseTexture, fract(vec2(floor(qx.x) / 50. + shift.x, uvY)), 0.).rg;
-    vec2 s1a = textureLod(u_noiseTexture, fract(vec2( ceil(qx.x) / 50. + shift.x, uvY)), 0.).rg;
-    vec2 s0b = textureLod(u_noiseTexture, fract(vec2(floor(qx.y) / 50. + shift.x, uvY)), 0.).rg;
-    vec2 s1b = textureLod(u_noiseTexture, fract(vec2( ceil(qx.y) / 50. + shift.x, uvY)), 0.).rg;
-    vec2 ny0 = mix(vec2(s0a.r, s0b.r), vec2(s0a.g, s0b.g), fy);
-    vec2 ny1 = mix(vec2(s1a.r, s1b.r), vec2(s1a.g, s1b.g), fy);
-    vec2 n = mix(ny0, ny1, fx);
+    let fx = fract(qx);
+    let fy = fract(qy);
+    let shift = .5 + absIdx * .3 + seedShift;
+    let uvY = floor(qy) / 50. + shift.y;
+    let s0a = noiseAt(vec2f(floor(qx.x) / 50. + shift.x, uvY)).rg;
+    let s1a = noiseAt(vec2f( ceil(qx.x) / 50. + shift.x, uvY)).rg;
+    let s0b = noiseAt(vec2f(floor(qx.y) / 50. + shift.x, uvY)).rg;
+    let s1b = noiseAt(vec2f( ceil(qx.y) / 50. + shift.x, uvY)).rg;
+    let ny0 = mix(vec2f(s0a.r, s0b.r), vec2f(s0a.g, s0b.g), fy);
+    let ny1 = mix(vec2f(s1a.r, s1b.r), vec2f(s1a.g, s1b.g), fy);
+    let n = mix(ny0, ny1, fx);
 
     sum += amp * wi * n;
     norm += amp * wi;
@@ -105,50 +124,51 @@ float getRoughness(vec2 p, vec2 lightDir, vec2 seedShift, float basePixel) {
     freq *= 2.1;
   }
 
-  vec2 r = sum / norm;
-  float dx = .5 + r.x - r.y;
-  float grain = 3. * dx * dx - .7;
+  let r = sum / norm;
+  let dx = .5 + r.x - r.y;
+  let grain = 3. * dx * dx - .7;
 
-  float rowBand = fract(dot(p, lightDir) * .05 * size);
-  return grain + .6 * u_roughnessRows * (rowBand - .5);
+  let rowBand = fract(dot(p, lightDir) * .05 * size);
+  return grain + .6 * u.roughnessRows * (rowBand - .5);
 }
 
-float getFiber(vec2 p, vec2 seedShift, float basePixel) {
-  float size = mix(4., 1., u_fiberSize);
-  float w = 50. * basePixel;
-  float level = -log2(w + 1e-8);
-  float baseLevel = floor(level) - 3.;
-  float fade = fract(level);
+fn getFiber(p: vec2f, seedShift: vec2f, basePixel: f32) -> f32 {
+  let size = mix(4., 1., u.fiberSize);
+  let w = 50. * basePixel;
+  let level = -log2(w + 1e-8);
+  let baseLevel = floor(level) - 3.;
+  let fade = fract(level);
 
-  vec2 grad = vec2(0.);
-  float scale = 1.;
-  float amp = 1.;
-  float freq = pow(1.7, baseLevel);
-  for (int i = 0; i < 5; i++) {
-    float absIdx = baseLevel + float(i);
-    vec2 q = size * p * freq;
+  var grad = vec2f(0.);
+  var scale = 1.;
+  var amp = 1.;
+  var freq = pow(1.7, baseLevel);
+  for (var i = 0; i < 5; i++) {
+    let absIdx = baseLevel + f32(i);
+    var q = size * p * freq;
 
-    float an = absIdx * .8;
-    float rc = cos(an), rs = sin(an);
-    q = vec2(rc * q.x - rs * q.y, rs * q.x + rc * q.y);
+    let an = absIdx * .8;
+    let rc = cos(an);
+    let rs = sin(an);
+    q = vec2f(rc * q.x - rs * q.y, rs * q.x + rc * q.y);
 
-    float wi = 1.;
-    if (i == 0) wi = 1. - fade;
-    if (i == 4) wi = fade;
+    var wi = 1.;
+    if (i == 0) { wi = 1. - fade; }
+    if (i == 4) { wi = fade; }
 
-    vec2 iq = floor(q);
-    vec2 fq = fract(q);
-    float shift = absIdx * .3;
-    vec4 uv = fract(vec4(iq, iq + 1.) / 50. + .5 + shift + seedShift.xyxy);
-    float aF = textureLod(u_noiseTexture, uv.xy, 0.).b;
-    float bF = textureLod(u_noiseTexture, uv.zy, 0.).b;
-    float cF = textureLod(u_noiseTexture, uv.xw, 0.).b;
-    float dF = textureLod(u_noiseTexture, uv.zw, 0.).b;
-    vec2 u = fq * fq * (3. - 2. * fq);
-    vec2 du = 8. * fq * (1. - fq);
-    float dx = du.x * mix(bF - aF, dF - cF, u.y);
-    float dy = du.y * mix(cF - aF, dF - bF, u.x);
-    grad += wi * amp * scale * vec2(rc * dx + rs * dy, -rs * dx + rc * dy);
+    let iq = floor(q);
+    let fq = fract(q);
+    let shift = absIdx * .3;
+    let uv = vec4f(iq, iq + 1.) / 50. + .5 + shift + seedShift.xyxy;
+    let aF = noiseAt(uv.xy).b;
+    let bF = noiseAt(uv.zy).b;
+    let cF = noiseAt(uv.xw).b;
+    let dF = noiseAt(uv.zw).b;
+    let e = fq * fq * (3. - 2. * fq);
+    let de = 8. * fq * (1. - fq);
+    let dx = de.x * mix(bF - aF, dF - cF, e.y);
+    let dy = de.y * mix(cF - aF, dF - bF, e.x);
+    grad += wi * amp * scale * vec2f(rc * dx + rs * dy, -rs * dx + rc * dy);
     scale *= 1.7;
     amp *= .5;
     freq *= 1.7;
@@ -157,55 +177,59 @@ float getFiber(vec2 p, vec2 seedShift, float basePixel) {
   return clamp(.333 * length(grad), 0., 1.);
 }
 
-vec2 smoothNoise(vec2 p) {
-  vec2 t = p * 50. - .5;
-  vec2 i = floor(t);
-  vec2 f = fract(t);
+fn smoothNoise(p: vec2f) -> vec2f {
+  let t = p * 50. - .5;
+  let i = floor(t);
+  var f = fract(t);
   f = f * f * (3. - 2. * f);
-  return textureLod(u_noiseTexture, fract((i + f + .5) / vec2(50.)), 0.).rg;
+  return noiseAt((i + f + .5) / vec2f(50.)).rg;
 }
 
-float getDrops(vec2 uv, vec2 seedShift) {
-  vec2 iDropsUV = floor(uv);
-  vec2 fDropsUV = fract(uv);
-  float dropsMinDist = 1.;
-  for (int y = -1; y < 2; y += 1) {
-    for (int x = -1; x < 2; x += 1) {
-      vec2 neighbor = vec2(float(y), float(x));
-      vec2 offset = hash22(iDropsUV + neighbor + 50. * seedShift);
-      vec2 pos = neighbor + offset - fDropsUV;
-      dropsMinDist *= min(1., dot(pos, pos));
+fn getDrops(uv: vec2f, seedShift: vec2f) -> f32 {
+  let iDropsUV = floor(uv);
+  let fDropsUV = fract(uv);
+  var dropsMinDist = 1.;
+  for (var y = -1; y < 2; y++) {
+    for (var x = -1; x < 2; x++) {
+      let neighbor = vec2f(f32(y), f32(x));
+      let offset = hash22(iDropsUV + neighbor + 50. * seedShift);
+      let toDrop = neighbor + offset - fDropsUV;
+      dropsMinDist *= min(1., dot(toDrop, toDrop));
     }
   }
   return .5 * lst(.09, .08, sqrt(sqrt(dropsMinDist)));
 }
 
-vec2 getCellTilt(float idx, float radius) {
-  vec2 rand = hash22(vec2(idx + 31., idx * u_seed + 17.));
-  float an = rand.x * TWO_PI;
-  return vec2(cos(an), sin(an)) * mix(.3, 1.7, rand.y * rand.y) * mix(.7, 1., radius);
+fn getCellTilt(idx: f32, radius: f32) -> vec2f {
+  let rand = hash22(vec2f(idx + 31., idx * u.seed + 17.));
+  let an = rand.x * TWO_PI;
+  return vec2f(cos(an), sin(an)) * mix(.3, 1.7, rand.y * rand.y) * mix(.7, 1., radius);
 }
 
-vec2 getCrumpleDetail(vec2 uv, float freq, float shift, float basePixel, out float depth) {
-  depth = 0.;
-  vec2 v = uv * freq;
-  float pixel = .9 * freq * basePixel;
-  vec2 base = floor(v);
-  float n1 = 9., n2 = 9.;
-  vec2 s1 = vec2(0.), s2 = vec2(0.), q1 = vec2(0.), q2 = vec2(0.);
+// One layer of wrinkles at a point: its slope, and in z how deep it is.
+fn getCrumpleDetail(uv: vec2f, freq: f32, shift: f32, basePixel: f32) -> vec3f {
+  let v = uv * freq;
+  let pixel = .9 * freq * basePixel;
+  let base = floor(v);
+  var n1 = 9.;
+  var n2 = 9.;
+  var s1 = vec2f(0.);
+  var s2 = vec2f(0.);
+  var q1 = vec2f(0.);
+  var q2 = vec2f(0.);
 
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 cell = base + vec2(float(x), float(y));
-      vec2 q = hash22(vec2(cell.y * 1.9 + 3.1 + shift, cell.x * 1.3 + .11 * u_seed));
-      float keep = .8;
-      if (q.y > keep) continue;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      let cell = base + vec2f(f32(x), f32(y));
+      let q = hash22(vec2f(cell.y * 1.9 + 3.1 + shift, cell.x * 1.3 + .11 * u.seed));
+      let keep = .8;
+      if (q.y > keep) { continue; }
 
-      vec2 r = hash22(vec2(cell.x + .37 * u_seed + shift + 11.1, cell.y - .21 * u_seed + 5.7));
-      vec2 s = cell + .06 + .88 * r;
+      let r = hash22(vec2f(cell.x + .37 * u.seed + shift + 11.1, cell.y - .21 * u.seed + 5.7));
+      let s = cell + .06 + .88 * r;
 
-      vec2 d = v - s;
-      float dsq = dot(d, d);
+      let d = v - s;
+      let dsq = dot(d, d);
       if (dsq < n1) {
         n2 = n1;
         s2 = s1;
@@ -221,54 +245,60 @@ vec2 getCrumpleDetail(vec2 uv, float freq, float shift, float basePixel, out flo
     }
   }
 
-  if (n1 > 8.) return vec2(0.);
+  if (n1 > 8.) { return vec3f(0.); }
 
-  float an1 = q1.x * TWO_PI, mag1 = q1.y / .8;
-  vec2 t1 = vec2(cos(an1), sin(an1)) * mix(.3, 1.7, mag1 * mag1);
-  float an2 = q2.x * TWO_PI, mag2 = q2.y / .8;
-  vec2 t2 = vec2(cos(an2), sin(an2)) * mix(.3, 1.7, mag2 * mag2);
+  let an1 = q1.x * TWO_PI;
+  let mag1 = q1.y / .8;
+  let t1 = vec2f(cos(an1), sin(an1)) * mix(.3, 1.7, mag1 * mag1);
+  let an2 = q2.x * TWO_PI;
+  let mag2 = q2.y / .8;
+  let t2 = vec2f(cos(an2), sin(an2)) * mix(.3, 1.7, mag2 * mag2);
 
-  vec2 span = s1 - s2;
-  float spanLen = max(length(span), 1e-4);
-  float toEdge = (n2 - n1) / (2. * spanLen);
+  let span = s1 - s2;
+  let spanLen = max(length(span), 1e-4);
+  let toEdge = (n2 - n1) / (2. * spanLen);
 
-  float pair = hash21(s1 + s2 + 1.7 * abs(s1 - s2));
-  float pairSoft = .05 + .1 * step(pair, .4);
-  float b = clamp(toEdge / max(1.5 * pixel, .5 * pairSoft), 0., 1.);
+  let pair = hash21(s1 + s2 + 1.7 * abs(s1 - s2));
+  let pairSoft = .05 + .1 * step(pair, .4);
+  var b = clamp(toEdge / max(1.5 * pixel, .5 * pairSoft), 0., 1.);
   b = b * b * (3. - 2. * b);
-  float d1 = max(sqrt(n1), 1e-4);
-  depth = .2 * d1;
-  float shoulderAmt = max(0., 1. - toEdge / .42) * b;
-  vec2 shoulder = vec2(0.);
+  let d1 = max(sqrt(n1), 1e-4);
+  let depth = .2 * d1;
+  let shoulderAmt = max(0., 1. - toEdge / .42) * b;
+  var shoulder = vec2f(0.);
   if (shoulderAmt > 0.) {
-    float d2 = max(sqrt(n2), 1e-4);
+    let d2 = max(sqrt(n2), 1e-4);
     shoulder = shoulderAmt * ((v - s2) / d2 - (v - s1) / d1);
   }
 
-  vec2 mid = .5 * (t1 + t2);
-  return mid + (t1 - mid) * b + .9 * shoulder;
+  let mid = .5 * (t1 + t2);
+  return vec3f(mid + (t1 - mid) * b + .9 * shoulder, depth);
 }
 
-vec4 getCrumples(vec2 uv) {
-  float crumpleN = max(2., floor(u_crumpleCount + .5));
-  float near = 60000., nearB = 60000.;
-  float idx = 0., rad = 0.;
-  vec2 nearP = vec2(0.), nearPb = vec2(0.);
-  vec4 seeds[${paperTextureMeta.maxCrumpleCount}];
-  for (int i = 0; i < ${paperTextureMeta.maxCrumpleCount}; i++) {
-    if (float(i) >= crumpleN) break;
-    vec2 rand = hash22(vec2(float(i), float(i) * u_seed));
-    float an = rand.x * TWO_PI;
-    vec2 p = vec2(cos(an), sin(an)) * rand.y;
-    seeds[i] = vec4(p, rand);
+// The crumples at a point: their slope, in z how deep they are, and in w how far from the crease between two.
+fn getCrumples(uv: vec2f) -> vec4f {
+  let crumpleN = max(2., floor(u.crumpleCount + .5));
+  var near = 60000.;
+  var nearB = 60000.;
+  var idx = 0.;
+  var rad = 0.;
+  var nearP = vec2f(0.);
+  var nearPb = vec2f(0.);
+  var seeds: array<vec4f, ${maxCrumpleCount}>;
+  for (var i = 0; i < ${maxCrumpleCount}; i++) {
+    if (f32(i) >= crumpleN) { break; }
+    let rand = hash22(vec2f(f32(i), f32(i) * u.seed));
+    let an = rand.x * TWO_PI;
+    let p = vec2f(cos(an), sin(an)) * rand.y;
+    seeds[i] = vec4f(p, rand);
 
-    vec2 d = uv - p;
-    float dsq = dot(d, d);
+    let d = uv - p;
+    let dsq = dot(d, d);
     if (dsq < near) {
       nearB = near;
       nearPb = nearP;
       near = dsq;
-      idx = float(i);
+      idx = f32(i);
       rad = rand.y;
       nearP = p;
     } else if (dsq < nearB) {
@@ -276,167 +306,181 @@ vec4 getCrumples(vec2 uv) {
       nearPb = p;
     }
   }
-  float l = sqrt(near), lb = sqrt(nearB);
-  vec2 dir = (uv - nearP) / max(l, 1e-4);
-  float edge = lst(0., .5, lb - l);
+  let l = sqrt(near);
+  let lb = sqrt(nearB);
+  let dir = (uv - nearP) / max(l, 1e-4);
+  let edge = lst(0., .5, lb - l);
 
-  float shoulderLimit = l + .5;
+  let shoulderLimit = l + .5;
 
-  vec2 tilt = getCellTilt(idx, rad);
-  float tiltSum = 1.;
-  vec2 wide = vec2(0.);
-  float wideSum = 0.;
-  float toEdge = 9., edgeSoft = 0.;
+  var tilt = getCellTilt(idx, rad);
+  var tiltSum = 1.;
+  var wide = vec2f(0.);
+  var wideSum = 0.;
+  var toEdge = 9.;
+  var edgeSoft = 0.;
 
-  for (int i = 0; i < ${paperTextureMeta.maxCrumpleCount}; i++) {
-    if (float(i) >= crumpleN) break;
-    if (float(i) == idx) continue;
-    vec4 seed = seeds[i];
-    vec2 p = seed.xy;
-    vec2 rand = seed.zw;
+  for (var i = 0; i < ${maxCrumpleCount}; i++) {
+    if (f32(i) >= crumpleN) { break; }
+    if (f32(i) == idx) { continue; }
+    let seed = seeds[i];
+    let p = seed.xy;
+    let rand = seed.zw;
 
-    vec2 d = uv - p;
-    float dsq = dot(d, d);
+    let d = uv - p;
+    let dsq = dot(d, d);
 
     if (dsq < shoulderLimit * shoulderLimit) {
-      float di = sqrt(dsq);
-      float shoulder = lst(.5, 0., di - l);
+      let di = sqrt(dsq);
+      let shoulder = lst(.5, 0., di - l);
       wide += shoulder * (d / max(di, 1e-4) - dir);
       wideSum += shoulder;
     }
 
-    float pairSoft = .01 + .05 * step(.2, rand.x) + .3 * rand.y;
-    float toBisector = (dsq - near) / (.2 * max(length(p - nearP), 1e-4));
+    let pairSoft = .01 + .05 * step(.2, rand.x) + .3 * rand.y;
+    let toBisector = (dsq - near) / (.2 * max(length(p - nearP), 1e-4));
     if (toBisector < toEdge) {
       toEdge = toBisector;
       edgeSoft = pairSoft;
     }
 
-    float w = 1. - toBisector / pairSoft;
+    var w = 1. - toBisector / pairSoft;
     if (w > 0.) {
       w *= w;
-      tilt += w * getCellTilt(float(i), rand.y);
+      tilt += w * getCellTilt(f32(i), rand.y);
       tiltSum += w;
     }
   }
 
-  float blend = clamp(toEdge / edgeSoft, 0., 1.);
-  vec2 sharp = (1. - edge) * ((uv - nearPb) / max(lb, 1e-4) - dir);
-  vec2 rounding = mix(sharp, wide / max(wideSum, 1.), min(2. * edgeSoft, 1.));
-  float radial = l / max(l + toEdge, 1e-4);
+  let blend = clamp(toEdge / edgeSoft, 0., 1.);
+  let sharp = (1. - edge) * ((uv - nearPb) / max(lb, 1e-4) - dir);
+  let rounding = mix(sharp, wide / max(wideSum, 1.), min(2. * edgeSoft, 1.));
+  let radial = l / max(l + toEdge, 1e-4);
 
-  return vec4(tilt / tiltSum + rounding * blend * radial, .2 * l, edge);
+  return vec4f(tilt / tiltSum + rounding * blend * radial, .2 * l, edge);
 }
 
-void getFolds(vec2 coord, vec2 offset, vec2 count, vec2 noise, vec2 baseFwidth, out vec2 slope, out vec2 dark, out vec2 lift) {
-  vec2 g = coord * count + .5 * offset + noise;
-  vec2 dx = fract(g) - .5;
-  vec2 adx = abs(dx);
-  float foldRadius = .3;
-  vec2 t = clamp(adx / foldRadius, 0., 1.);
-  dark = t * t * (3. - 2. * t);
-  lift = 1. - t;
+// The folds at a point, across and down: which way each slopes, how far from its crease it is, and how far it lifts.
+struct Folds {
+  slope: vec2f,
+  dark: vec2f,
+  lift: vec2f,
+}
+
+fn getFolds(coord: vec2f, offset: vec2f, count: vec2f, noise: vec2f, baseFwidth: vec2f) -> Folds {
+  let g = coord * count + .5 * offset + noise;
+  let dx = fract(g) - .5;
+  let adx = abs(dx);
+  let foldRadius = .3;
+  let t = clamp(adx / foldRadius, vec2f(0.), vec2f(1.));
+  let dark = t * t * (3. - 2. * t);
+  var lift = 1. - t;
   lift *= lift;
 
-  vec2 crease = clamp(dx / max(count * baseFwidth, 1e-5), -1., 1.);
-  slope = crease * (1. - dark);
+  let crease = clamp(dx / max(count * baseFwidth, vec2f(1e-5)), vec2f(-1.), vec2f(1.));
+  var slope = crease * (1. - dark);
 
-  vec2 lineWidth = .02 * count * mix(vec2(2.5), vec2(.8), dark.yx) + .1 * noise;
-  slope -= 1. - smoothstep(vec2(0.), lineWidth, adx);
+  let lineWidth = .02 * count * mix(vec2f(2.5), vec2f(.8), dark.yx) + .1 * noise;
+  slope -= 1. - smoothstep(vec2f(0.), lineWidth, adx);
+  return Folds(slope, dark, lift);
 }
 
-void main() {
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let sheetUV = u.imageUV * vec3f(pos.xy, 1.);
 
-  vec2 patternUV = (v_imageUV - .5) * vec2(u_imageAspectRatio, 1.);
-  float basePixel = max(length(dFdx(patternUV)), length(dFdy(patternUV)));
-  vec2 baseFwidth = fwidth(patternUV);
+  var patternUV = (sheetUV - .5) * vec2f(u.imageAspectRatio, 1.);
+  // how far that moves a pixel, across and down
+  let across = u.imageUV[0] * vec2f(u.imageAspectRatio, 1.);
+  let down = u.imageUV[1] * vec2f(u.imageAspectRatio, 1.);
+  let basePixel = max(length(across), length(down));
+  let baseFwidth = abs(across) + abs(down);
 
-  float pattern = 0.;
+  var pattern = 0.;
 
-  float crumpleDepth = 0.;
-  float wrinkleDepth = 0.;
-  float foldDepth = 0.;
-  float roughness = 0.;
-  float fiber = 0.;
-  float drops = 0.;
+  var crumpleDepth = 0.;
+  var wrinkleDepth = 0.;
+  var foldDepth = 0.;
+  var roughness = 0.;
+  var fiber = 0.;
+  var drops = 0.;
 
-  float grazing = 0.7;
-  float lightRad = radians(u_angle);
-  vec2 lightDir = vec2(sin(lightRad), -cos(lightRad));
-  float foldAngleInSector = mod(u_angle, 90.);
-  float foldLightRad = radians(u_angle - foldAngleInSector + mix(12., 78., foldAngleInSector / 90.));
-  vec2 foldLightDir = vec2(sin(foldLightRad), -cos(foldLightRad));
-  vec2 relief = vec2(0.);
-  vec2 foldSlope = vec2(0.);
-  float reliefAmount = 0.;
-  float foldInk = 1.;
-  vec2 crumpleFlow = vec2(0.);
+  let grazing = 0.7;
+  let lightRad = radians(u.angle);
+  let lightDir = vec2f(sin(lightRad), -cos(lightRad));
+  let foldAngleInSector = u.angle - 90. * floor(u.angle / 90.);
+  let foldLightRad = radians(u.angle - foldAngleInSector + mix(12., 78., foldAngleInSector / 90.));
+  let foldLightDir = vec2f(sin(foldLightRad), -cos(foldLightRad));
+  var relief = vec2f(0.);
+  var foldSlope = vec2f(0.);
+  var reliefAmount = 0.;
+  var foldInk = 1.;
+  var crumpleFlow = vec2f(0.);
 
-  vec2 warpNoise = vec2(0.);
-  if (u_crumples > 0. || u_folds > 0. || u_wrinkles > 0.) {
-    warpNoise = smoothNoise(patternUV * .1 + .2 + .6 * fract(.017 * u_seed)) - .5;
+  var warpNoise = vec2f(0.);
+  if (u.crumples > 0. || u.folds > 0. || u.wrinkles > 0.) {
+    warpNoise = smoothNoise(patternUV * .1 + .2 + .6 * fract(.017 * u.seed)) - .5;
   }
-  vec2 crumplesUV = (patternUV * .9) + .012 * warpNoise;
+  let crumplesUV = (patternUV * .9) + .012 * warpNoise;
 
-  if (u_crumples > 0.) {
-    vec4 crumples = getCrumples(crumplesUV);
+  if (u.crumples > 0.) {
+    let crumples = getCrumples(crumplesUV);
 
-    vec2 crumpleTilt = .5 * u_crumples * crumples.xy;
+    var crumpleTilt = .5 * u.crumples * crumples.xy;
     crumpleTilt -= .1 * max(dot(crumpleTilt, lightDir), 0.) * lightDir;
     relief += crumpleTilt;
-    reliefAmount += .6 * u_crumples;
+    reliefAmount += .6 * u.crumples;
     crumpleFlow = crumples.w * crumpleTilt;
 
     crumpleDepth = clamp(5. * crumples.z, 0., 1.);
   }
 
-  if (u_wrinkles > 0.) {
-    float detailFreq = mix(10., 1., u_wrinkleSize);
-    float detailAmp = .2;
-    vec2 detailGrad = vec2(0.);
-    float detailDepth = 0., depthSum = 0.;
-    for (int i = 0; i < 3; i++) {
-      float layerDepth;
-      detailGrad += detailAmp * getCrumpleDetail(crumplesUV, detailFreq, 31. * float(i), basePixel, layerDepth);
-      detailDepth += detailAmp * layerDepth;
+  if (u.wrinkles > 0.) {
+    var detailFreq = mix(10., 1., u.wrinkleSize);
+    var detailAmp = .2;
+    var detailGrad = vec2f(0.);
+    var detailDepth = 0.;
+    var depthSum = 0.;
+    for (var i = 0; i < 3; i++) {
+      let layer = getCrumpleDetail(crumplesUV, detailFreq, 31. * f32(i), basePixel);
+      detailGrad += detailAmp * layer.xy;
+      detailDepth += detailAmp * layer.z;
       depthSum += detailAmp;
       detailAmp *= (.5 + .2 * detailGrad.x);
       detailFreq *= 2.1;
     }
 
-    vec2 detailTilt = 1.5 * u_wrinkles * detailGrad;
+    var detailTilt = 1.5 * u.wrinkles * detailGrad;
     detailTilt -= .65 * max(dot(detailTilt, lightDir), 0.) * lightDir;
     relief += detailTilt;
-    reliefAmount += .6 * u_wrinkles;
+    reliefAmount += .6 * u.wrinkles;
 
     wrinkleDepth = clamp(5. * detailDepth / max(depthSum, 1e-4), 0., 1.);
   }
 
-  if (u_folds > 0.) {
-    vec2 foldOffset = vec2(1. - 2. * u_foldOffsetX, 1. - 2. * u_foldOffsetY);
-    vec2 foldCount = vec2(mix(3., .5, u_foldSizeX), mix(3., .5, u_foldSizeY));
-    vec2 foldNoise = .005 * warpNoise * foldCount;
-    vec2 uv = patternUV + .03 * crumpleFlow;
+  if (u.folds > 0.) {
+    let foldOffset = vec2f(1. - 2. * u.foldOffsetX, 1. - 2. * u.foldOffsetY);
+    let foldCount = vec2f(mix(3., .5, u.foldSizeX), mix(3., .5, u.foldSizeY));
+    let foldNoise = .005 * warpNoise * foldCount;
+    let uv = patternUV + .03 * crumpleFlow;
 
-    vec2 slope, dark, lift;
-    getFolds(uv, foldOffset, foldCount, foldNoise, baseFwidth, slope, dark, lift);
+    let folds = getFolds(uv, foldOffset, foldCount, foldNoise, baseFwidth);
 
-    foldSlope = u_folds * slope;
-    reliefAmount += 1. * u_folds;
-    vec2 ink = mix(vec2(.96), vec2(1.), dark);
-    float flatness = dark.x * dark.y;
-    foldInk *= mix(1., ink.x * ink.y * mix(.5, .3, flatness), u_folds);
+    foldSlope = u.folds * folds.slope;
+    reliefAmount += 1. * u.folds;
+    let ink = mix(vec2f(.96), vec2f(1.), folds.dark);
+    let flatness = folds.dark.x * folds.dark.y;
+    foldInk *= mix(1., ink.x * ink.y * mix(.5, .3, flatness), u.folds);
 
-    foldDepth = u_folds * (lift.y * foldLightDir.y - lift.x * foldLightDir.x);
+    foldDepth = u.folds * (folds.lift.y * foldLightDir.y - folds.lift.x * foldLightDir.x);
   }
 
-  float unlit = cos(grazing);
-  float lit = unlit;
+  let unlit = cos(grazing);
+  var lit = unlit;
 
   if (reliefAmount > 0.) {
-    float lightFalloff = clamp(.5 + dot(v_imageUV - .5, lightDir), 0., 1.);
-    float lightPower = mix(.5, 1., lightFalloff);
-    float slope = clamp(dot(relief, lightDir) + dot(foldSlope, foldLightDir), -1.2, 1.2);
+    let lightFalloff = clamp(.5 + dot(sheetUV - .5, lightDir), 0., 1.);
+    let lightPower = mix(.5, 1., lightFalloff);
+    let slope = clamp(dot(relief, lightDir) + dot(foldSlope, foldLightDir), -1.2, 1.2);
     lit = max(cos(slope + grazing), 0.);
 
     pattern += (clamp(reliefAmount, 0., 1.) * unlit + (lit - unlit)) * foldInk * lightPower;
@@ -444,83 +488,80 @@ void main() {
 
   patternUV += .04 * crumpleFlow;
 
-  vec2 seedShift = floor(fract(u_seed * vec2(.7548776662, .5698402909)) * 50.) / 50.;
+  let seedShift = floor(fract(u.seed * vec2f(.7548776662, .5698402909)) * 50.) / 50.;
 
-  if (u_roughness > 0.) {
-    roughness = u_roughness * getRoughness(1000. * patternUV, lightDir, seedShift, basePixel);
+  if (u.roughness > 0.) {
+    roughness = u.roughness * getRoughness(1000. * patternUV, lightDir, seedShift, basePixel);
     pattern += roughness;
   }
 
-  if (u_fiber > 0.) {
-    fiber = u_fiber * getFiber(50. * patternUV, seedShift, basePixel);
+  if (u.fiber > 0.) {
+    fiber = u.fiber * getFiber(50. * patternUV, seedShift, basePixel);
     pattern += fiber;
   }
 
-  if (u_drops > 0.) {
-    drops = u_drops * getDrops(patternUV * 10., seedShift);
+  if (u.drops > 0.) {
+    drops = u.drops * getDrops(patternUV * 10., seedShift);
   }
 
   pattern = clamp(pattern, 0., 1.);
 
-  vec3 backColor = u_colorBack.rgb * u_colorBack.a;
-  float backOpacity = u_colorBack.a;
-  vec3 baseColor = u_colorPaper.rgb * u_colorPaper.a;
-  float baseOpacity = u_colorPaper.a;
-  vec3 shadowColor = u_colorShadow.rgb * u_colorShadow.a;
-  float shadowOpacity = u_colorShadow.a;
+  let backColor = u.colorBack.rgb * u.colorBack.a;
+  let backOpacity = u.colorBack.a;
+  let baseColor = u.colorPaper.rgb * u.colorPaper.a;
+  let baseOpacity = u.colorPaper.a;
+  let shadowColor = u.colorShadow.rgb * u.colorShadow.a;
+  let shadowOpacity = u.colorShadow.a;
 
-  float notClipped = u_clip ? .1 : 1.;
-  vec2 imageCenteredUV = v_imageUV - .5;
-  float edgeDist = 2. * max(abs(imageCenteredUV.x), abs(imageCenteredUV.y));
-  float wrinkleDistortion = mix(.38, .0175, smoothstep(0., 1., edgeDist));
-  float scaleDistortion = .15 * u_crumples * (crumpleDepth - .5) + wrinkleDistortion * u_wrinkles * (wrinkleDepth - .5) + .05 * foldDepth;
-  vec2 linearDistortion = notClipped * .002 * lightDir * drops;
-  float radialDistortion = notClipped * .02 * (roughness + fiber);
-  vec2 centeredUV = imageCenteredUV * (1. - u_distortion * scaleDistortion);
-  centeredUV -= u_distortion * linearDistortion;
-  vec2 imageUV = .5 + centeredUV * (1. - abs(u_distortion) * radialDistortion * dot(centeredUV, centeredUV));
+  let notClipped = select(1., .1, u.clip > .5);
+  let imageCenteredUV = sheetUV - .5;
+  let edgeDist = 2. * max(abs(imageCenteredUV.x), abs(imageCenteredUV.y));
+  let wrinkleDistortion = mix(.38, .0175, smoothstep(0., 1., edgeDist));
+  let scaleDistortion = .15 * u.crumples * (crumpleDepth - .5) + wrinkleDistortion * u.wrinkles * (wrinkleDepth - .5) + .05 * foldDepth;
+  let linearDistortion = notClipped * .002 * lightDir * drops;
+  let radialDistortion = notClipped * .02 * (roughness + fiber);
+  var centeredUV = imageCenteredUV * (1. - u.distortion * scaleDistortion);
+  centeredUV -= u.distortion * linearDistortion;
+  let imageUV = .5 + centeredUV * (1. - abs(u.distortion) * radialDistortion * dot(centeredUV, centeredUV));
 
-  vec3 color = shadowColor * pattern;
-  float opacity = shadowOpacity * pattern;
+  var color = shadowColor * pattern;
+  var opacity = shadowOpacity * pattern;
   color += baseColor * (1. - opacity);
   opacity += baseOpacity * (1. - opacity);
 
-  if (u_isImage) {
-    float frame = getUvFrame(imageUV);
-    vec4 image = texture(u_image, imageUV);
-    frame *= image.a;
+  if (u.isImage > .5) {
+    var frame = getUvFrame(imageUV);
+    let picture = textureSample(image, imageSampler, imageUV);
+    frame *= picture.a;
 
-    float maxC = max(max(image.r, image.g), image.b);
-    float minC = min(min(image.r, image.g), image.b);
-    float sat = maxC > 0. ? (maxC - minC) / maxC : 0.;
-    float midC = image.r + image.g + image.b - maxC - minC;
-    float secondaryness = maxC > minC ? (midC - minC) / (maxC - minC) : 0.;
-    float satDampen = sat * (1. - .5 * secondaryness);
-    float darkDampen = 1. - dot(vec3(.2126, .7152, .0722), image.rgb);
-    float dampen = mix(0., .7, u_blending) * max(satDampen, darkDampen);
+    let maxC = max(max(picture.r, picture.g), picture.b);
+    let minC = min(min(picture.r, picture.g), picture.b);
+    let sat = select(0., (maxC - minC) / maxC, maxC > 0.);
+    let midC = picture.r + picture.g + picture.b - maxC - minC;
+    let secondaryness = select(0., (midC - minC) / (maxC - minC), maxC > minC);
+    let satDampen = sat * (1. - .5 * secondaryness);
+    let darkDampen = 1. - dot(vec3f(.2126, .7152, .0722), picture.rgb);
+    let dampen = mix(0., .7, u.blending) * max(satDampen, darkDampen);
 
-    vec3 paper = vec3(1.) - opacity + color;
-    vec3 pic = image.rgb * paper * u_blending + image.rgb * (1. - u_blending);
-    pic = mix(pic, vec3(1.), .6 * pow(dampen, 2. + 3. * pattern));
+    let paper = vec3f(1.) - opacity + color;
+    var pic = picture.rgb * paper * u.blending + picture.rgb * (1. - u.blending);
+    pic = mix(pic, vec3f(1.), .6 * pow(dampen, 2. + 3. * pattern));
 
     color = mix(color, pic, frame);
     opacity = frame + opacity * (1. - frame);
 
-    if (u_clip) {
+    if (u.clip > .5) {
       color *= frame;
       opacity *= frame;
     }
   }
 
-  color *= mix(vec3(1.), .5 * u_colorShadow.rgb, drops * shadowOpacity);
+  color *= mix(vec3f(1.), .5 * u.colorShadow.rgb, drops * shadowOpacity);
 
   color += backColor * (1. - opacity);
   opacity += backOpacity * (1. - opacity);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-export {
-  paperTextureFragmentShader,
-  paperTextureMeta
+`,
 };

@@ -2,98 +2,35 @@
  * @module @arraypress/effects-astro/height-field
  *
  * A surface of waves simulated on the GPU, cheaply: a grid of heights and
- * vertical speeds in a pair of float targets (src/runtime/ping-pong.js),
+ * vertical speeds in a pair of textures taking turns (./feedback.js),
  * stepped by a damped wave equation. The cells are square, so waves run at
  * the same speed every way. Pushes from the pointer dent it; each effect
- * writes its own step shader round the shared pieces (GLSL_HEIGHT_FIELD),
+ * writes its own step shader round the shared pieces (WGSL_HEIGHT_FIELD),
  * so a liquid metal and a pond differ only in what holds the water.
  *
- * The state texture: r the surface's height off its rest, g its vertical
- * speed. Uses texture unit 0 for it. Each step leaves its program,
- * framebuffer and viewport bound: whoever draws next restores theirs.
+ * The grid has y up, as the pointer gives it: its first row is the bottom.
+ * Whoever draws it reads a height and its speed with `fineAt(state, uv)`, y up too.
+ *
+ * Heights and speeds are fine numbers (./fine.js): rounded to half
+ * floats, a wave's small changes would be lost, and a polished surface would
+ * show it.
  *
  * @example
- * const STEP = `precision highp float;
- * varying vec2 vUv;
- * ${GLSL_HEIGHT_FIELD}
- * void main() {
- * 	vec4 s = waveState(vUv);
- * 	float v = (s.y + waveForce(s) - wavePushes(vUv)) * uMotion.z;
- * 	gl_FragColor = wavePack(s.x + v, v);
+ * const STEP = `${WGSL_HEIGHT_FIELD}
+ * @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+ * 	let s = waveState(vec2i(pos.xy));
+ * 	let v = (s.y + waveForce(s) - wavePushes(pos.xy / vec2f(textureDimensions(state)))) * u.motion.z;
+ * 	return wavePack(s.x + v, v);
  * }`;
- * const field = createHeightField(gl, STEP);
+ * const field = keep(await createHeightField(gpu, { code: STEP }));
  */
 
-import { createProgram, bindTriangle, VERTEX } from './gl.js';
-import { createPingPong } from './ping-pong.js';
+import { createPass } from './pass.js';
+import { FINE_FORMAT, WGSL_FINE } from './fine.js';
+import { createFeedback } from './feedback.js';
 
 /** The most pushes one step takes. */
 export const MAX_PUSHES = 20;
-
-/**
- * GLSL (ES 1.00) for a step shader: the state and its neighbours, the
- * forces on a cell, and the pushes.
- *
- * - `vec4 waveState(vec2 uv)`: height, speed, and the Laplacian of each
- *   (how far the cell sits below its neighbours).
- * - `float waveForce(vec4 s)`: the change in speed this step: the wave
- *   (`uMotion.x`, speed squared in cells a step, at most 0.5), a spring
- *   back to rest (`uMotion.y`) and viscosity evening out speeds
- *   (`uMotion.w`). `uMotion.z` is the share of speed kept each step, for
- *   the shader to apply as it likes.
- * - `float wavePushes(vec2 uv)`: how far the pushes press the cell down
- *   this step. Each is a dent ringed by a smaller swell (a difference of
- *   gaussians that adds no volume), at x, y in box heights.
- * - `vec4 wavePack(float h, float v)`: the new state, clamped.
- */
-export const GLSL_HEIGHT_FIELD = `
-uniform sampler2D uState;
-uniform vec2 uTexel;
-uniform float uAspect;
-uniform vec4 uMotion;
-uniform vec4 uPush[${MAX_PUSHES}];
-uniform int uPushes;
-
-vec4 waveState(vec2 uv) {
-	vec2 s = texture2D(uState, uv).rg;
-	vec2 l = texture2D(uState, uv - vec2(uTexel.x, 0.0)).rg;
-	vec2 r = texture2D(uState, uv + vec2(uTexel.x, 0.0)).rg;
-	vec2 t = texture2D(uState, uv + vec2(0.0, uTexel.y)).rg;
-	vec2 b = texture2D(uState, uv - vec2(0.0, uTexel.y)).rg;
-	return vec4(s, l + r + t + b - 4.0 * s);
-}
-
-float waveForce(vec4 s) {
-	return uMotion.x * s.z - uMotion.y * s.x + uMotion.w * s.w;
-}
-
-float wavePushes(vec2 uv) {
-	vec2 p = uv * vec2(uAspect, 1.0);
-	float dent = 0.0;
-	for (int i = 0; i < ${MAX_PUSHES}; i++) {
-		if (i >= uPushes) break;
-		vec4 push = uPush[i];
-		vec2 d = p - push.xy;
-		float k = dot(d, d) / (push.z * push.z);
-		dent += push.w * (exp(-k) - 0.25 * exp(-k * 0.25));
-	}
-	return dent;
-}
-
-vec4 wavePack(float h, float v) {
-	return vec4(clamp(h, -6.0, 6.0), clamp(v, -3.0, 3.0), 0.0, 1.0);
-}
-`;
-
-/**
- * How the surface moves, per step.
- *
- * @typedef {object} WaveMotion
- * @property {number} speed Wave speed squared, cells a step (at most 0.5).
- * @property {number} spring The pull back to rest.
- * @property {number} keep The share of speed kept each step.
- * @property {number} viscosity How much neighbouring speeds even out.
- */
 
 /**
  * How many steps a surface that runs at its own rate is due each frame,
@@ -124,82 +61,114 @@ export function stepClock(rate, most) {
 	};
 }
 
+/** What a step shader reads, as `u.name`. */
+const UNIFORMS = {
+	motion: 'vec4f', // the wave, the spring, the share of speed kept, the viscosity
+	push: `array<vec4f, ${MAX_PUSHES}>`, // x, y and radius in box heights, and strength
+	pushes: 'i32',
+	aspect: 'f32',
+};
+
+/**
+ * WGSL for a step shader: the state and its neighbours, the forces on a
+ * cell, and the pushes. The grid is a texture called `state`; includes WGSL_FINE.
+ *
+ * - `waveState(cell: vec2i) -> vec4f`: height, speed, and the Laplacian of
+ *   each (how far the cell sits below its neighbours).
+ * - `waveForce(s: vec4f) -> f32`: the change in speed this step: the wave
+ *   (`u.motion.x`, speed squared in cells a step, at most 0.5), a spring
+ *   back to rest (`u.motion.y`) and viscosity evening out speeds
+ *   (`u.motion.w`). `u.motion.z` is the share of speed kept each step, for
+ *   the shader to apply as it likes.
+ * - `wavePushes(uv: vec2f) -> f32`: how far the pushes press the cell down
+ *   this step. Each is a dent ringed by a smaller swell (a difference of
+ *   gaussians that adds no volume), at x, y in box heights.
+ * - `wavePack(h: f32, v: f32) -> vec4f`: the new state, clamped.
+ */
+export const WGSL_HEIGHT_FIELD = `
+${WGSL_FINE}
+fn waveState(cell: vec2i) -> vec4f {
+	let s = fineCell(state, cell);
+	let l = fineCell(state, cell - vec2i(1, 0));
+	let r = fineCell(state, cell + vec2i(1, 0));
+	let t = fineCell(state, cell + vec2i(0, 1));
+	let b = fineCell(state, cell - vec2i(0, 1));
+	return vec4f(s, l + r + t + b - 4.0 * s);
+}
+
+fn waveForce(s: vec4f) -> f32 {
+	return u.motion.x * s.z - u.motion.y * s.x + u.motion.w * s.w;
+}
+
+fn wavePushes(uv: vec2f) -> f32 {
+	let p = uv * vec2f(u.aspect, 1.0);
+	var dent = 0.0;
+	for (var i = 0; i < u.pushes; i++) {
+		let push = u.push[i];
+		let d = p - push.xy;
+		let k = dot(d, d) / (push.z * push.z);
+		dent += push.w * (exp(-k) - 0.25 * exp(-k * 0.25));
+	}
+	return dent;
+}
+
+fn wavePack(h: f32, v: f32) -> vec4f {
+	return finePack(clamp(vec2f(h, v), vec2f(-6.0, -3.0), vec2f(6.0, 3.0)));
+}
+`;
+
+/**
+ * @typedef {WaveMotion} WaveMotion
+ */
+
 /**
  * @typedef {object} HeightField
- * @property {WebGLProgram} program The step's program.
- * @property {(name: string) => WebGLUniformLocation | null} uniform A uniform of the step.
+ * @property {(values: Record<string, import('./uniforms.js').UniformValue>) => void} set Sets some of the step's own uniforms.
+ * @property {(textures: Record<string, GPUTextureView>) => void} bind Sets some of the step's own textures.
  * @property {(longSide: number, aspect: number) => void} resize Sizes the
- *   grid: `longSide` cells along the box's longer side, square cells; cleared.
- * @property {(motion: WaveMotion, pushes: Float32Array, count: number) => void} step
- *   One step. `pushes` holds x, y (box heights), radius and strength for each
- *   of `count` pushes (at most MAX_PUSHES).
- * @property {() => void} clear Flattens the surface.
- * @property {() => WebGLTexture} texture The current state.
- * @property {() => [number, number]} texel One cell, as a share of the box.
- * @property {boolean} linear Whether the state is filtered linearly (else nearest).
- * @property {() => void} dispose Frees its targets, program and buffer.
+ *   grid: `longSide` cells along the box's longer side, square cells; flat.
+ * @property {(encoder: GPUCommandEncoder, motion: WaveMotion, pushes: Float32Array, count: number) => void} step
+ *   One step. `pushes` has room for MAX_PUSHES: x, y (box heights), radius and
+ *   strength for each, of which the first `count` push.
+ * @property {(encoder: GPUCommandEncoder) => void} clear Flattens the surface.
+ * @property {() => GPUTextureView} view The surface now, for a shader's `state`.
+ * @property {() => void} destroy Frees its textures and buffers.
  */
 
 /**
- * Sets up a height field with a step shader built on GLSL_HEIGHT_FIELD.
+ * Sets up a height field with a step shader built on WGSL_HEIGHT_FIELD.
+ * Call its `resize` before stepping it.
  *
- * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
- * @param {string} step The step's fragment shader (`vUv` 0–1 across the box).
- * @returns {HeightField | null} The field, or null where the GPU cannot draw
- *   into float textures or the step does not compile.
+ * @param {import('./gpu.js').Gpu} gpu The device.
+ * @param {object} step The step.
+ * @param {string} step.code Its shader: the grid is the texture `state`, and what it returns is `wavePack`'s.
+ * @param {Record<string, string>} [step.uniforms] What it reads of its own as `u.name`, with their WGSL types.
+ * @param {Record<string, import('./gpu.js').SamplerKind>} [step.textures] The textures it reads of its own.
+ * @returns {Promise<HeightField>} The field, its shader compiled.
  */
-export function createHeightField(gl, step) {
-	const pass = createProgram(gl, VERTEX, step);
-	if (!pass) return null;
-	const state = createPingPong(gl, 2, 2);
-	if (!state) {
-		gl.deleteProgram(pass.program);
-		return null;
-	}
-	const triangle = bindTriangle(gl);
-	const { uniform } = pass;
-	gl.useProgram(pass.program);
-	gl.uniform1i(uniform('uState'), 0);
-
+export async function createHeightField(gpu, { code, uniforms = {}, textures = {} }) {
+	const [state, pass] = await Promise.all([
+		createFeedback(gpu, { format: FINE_FORMAT }),
+		createPass(gpu, { code, uniforms: { ...UNIFORMS, ...uniforms }, textures: { state: 'linear', ...textures }, format: FINE_FORMAT }),
+	]);
 	return {
-		program: pass.program,
-		uniform,
+		set: pass.set,
+		bind: pass.bind,
 		resize(longSide, aspect) {
 			const cols = aspect >= 1 ? longSide : Math.round(longSide * aspect);
-			const rows = Math.max(2, Math.round(cols / aspect));
-			state.resize(Math.max(2, cols), rows);
-			const size = state.size();
-			gl.useProgram(pass.program);
-			gl.uniform2f(uniform('uTexel'), 1 / size.width, 1 / size.height);
-			gl.uniform1f(uniform('uAspect'), aspect);
+			state.resize(Math.max(2, cols), Math.max(2, Math.round(cols / aspect)));
+			pass.set({ aspect });
 		},
-		step(motion, pushes, count) {
-			const { width, height } = state.size();
-			gl.useProgram(pass.program);
-			bindTriangle(gl, triangle);
-			gl.disable(gl.BLEND);
-			gl.bindFramebuffer(gl.FRAMEBUFFER, state.write.fbo);
-			gl.viewport(0, 0, width, height);
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, state.read.texture);
-			gl.uniform4f(uniform('uMotion'), motion.speed, motion.spring, motion.keep, motion.viscosity);
-			const n = Math.min(count, MAX_PUSHES);
-			gl.uniform1i(uniform('uPushes'), n);
-			if (n) gl.uniform4fv(uniform('uPush'), pushes.subarray(0, MAX_PUSHES * 4));
-			gl.drawArrays(gl.TRIANGLES, 0, 3);
-			state.swap();
+		step(encoder, motion, pushes, count) {
+			pass.set({ motion: [motion.speed, motion.spring, motion.keep, motion.viscosity], push: pushes, pushes: Math.min(count, MAX_PUSHES) });
+			pass.bind({ state: state.view() });
+			state.draw(encoder, 0, (render) => pass.draw(render));
 		},
-		clear: () => state.clear(),
-		texture: () => state.read.texture,
-		texel() {
-			const { width, height } = state.size();
-			return [1 / width, 1 / height];
-		},
-		linear: state.linear,
-		dispose() {
-			state.dispose();
-			gl.deleteBuffer(triangle);
-			gl.deleteProgram(pass.program);
+		clear: (encoder) => state.draw(encoder, 0, () => {}),
+		view: () => state.view(),
+		destroy() {
+			state.destroy();
+			pass.destroy();
 		},
 	};
 }

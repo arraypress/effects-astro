@@ -3,80 +3,79 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {
-} from "../shader-sizing.js";
-import {
-  simplexNoise,
-  declarePI,
-  rotation2,
-  textureRandomizerR,
-  proceduralHash11
-} from "../shader-utils.js";
-const grainGradientMeta = {
-  maxColorCount: 7
-};
-const grainGradientFragmentShader = `#version 300 es
-precision lowp float;
+/*
+ * A WGSL translation of Paper's grain gradient shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform mediump float u_time;
-uniform mediump vec2 u_resolution;
-uniform mediump float u_pixelRatio;
+import { simplexNoise, declarePI, rotation2, textureRandomizerR, valueNoise, proceduralHash11, premultiply } from '../wgsl.js';
+import { simplexNoise, declarePI, rotation2, textureRandomizerR, proceduralHash11 } from '../shader-utils.js';
 
-uniform sampler2D u_noiseTexture;
+/** The most colours it takes. */
+const maxColorCount = 7;
 
-uniform vec4 u_colorBack;
-uniform vec4 u_colors[${grainGradientMeta.maxColorCount}];
-uniform float u_colorsCount;
-uniform float u_softness;
-uniform float u_intensity;
-uniform float u_noise;
-uniform float u_shape;
-
-uniform mediump float u_worldWidth;
-uniform mediump float u_worldHeight;
-uniform mediump float u_fit;
-
-uniform mediump float u_scale;
-uniform mediump float u_rotation;
-uniform mediump float u_offsetX;
-uniform mediump float u_offsetY;
-
-in vec2 v_objectUV;
-in vec2 v_patternUV;
-in vec2 v_objectBoxSize;
-in vec2 v_patternBoxSize;
-
-out vec4 fragColor;
-
+/**
+ * Grain gradient: one of seven soft shapes, its colours broken into each other by grain.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const grainGradient = {
+	uniforms: {
+		/** Where a pixel is in the object and in the pattern (../sizing.js): the first three shapes are patterns, the others one object. */
+		objectUV: 'mat3x2f',
+		patternUV: 'mat3x2f',
+		/** Their boxes, canvas pixels, and the pattern's before it is fitted. */
+		objectBoxSize: 'vec2f',
+		patternBoxSize: 'vec2f',
+		responsiveBoxGivenSize: 'vec2f',
+		/** Seconds. */
+		time: 'f32',
+		/** The ground. */
+		colorBack: 'vec4f',
+		/** The shape's colours, and how many there are. */
+		colors: `array<vec4f, ${maxColorCount}>`,
+		colorsCount: 'f32',
+		/** How soft the steps between them are: 0 hard, 1 a gradient. */
+		softness: 'f32',
+		/** How far grain breaks their edges, 0–1. */
+		intensity: 'f32',
+		/** How much grain lies over all of it, 0–1. */
+		noise: 'f32',
+		/** The shape: 1 wave, 2 dots, 3 truchet, 4 corners, 5 ripple, 6 blob, 7 sphere. */
+		shape: 'f32',
+		/** The sizing settings the grain is freed from, so it stays the same size whatever the shape's is. */
+		fit: 'f32',
+		scale: 'f32',
+		rotation: 'f32',
+		offsetX: 'f32',
+		offsetY: 'f32',
+	},
+	textures: { noiseTexture: 'linear' },
+	shader: `
 ${declarePI}
 ${simplexNoise}
 ${rotation2}
 ${textureRandomizerR}
+${valueNoise('randomR')}
+${premultiply}
 
-float valueNoiseR(vec2 st) {
-  vec2 i = floor(st);
-  vec2 f = fract(st);
-  float a = randomR(i);
-  float b = randomR(i + vec2(1.0, 0.0));
-  float c = randomR(i + vec2(0.0, 1.0));
-  float d = randomR(i + vec2(1.0, 1.0));
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float x1 = mix(a, b, u.x);
-  float x2 = mix(c, d, u.x);
-  return mix(x1, x2, u.y);
-}
-vec4 fbmR(vec2 n0, vec2 n1, vec2 n2, vec2 n3) {
-  float amplitude = 0.2;
-  vec4 total = vec4(0.);
-  for (int i = 0; i < 3; i++) {
+// Three octaves at three scales; the last is of two points at once.
+fn fbmR(p0: vec2f, p1: vec2f, p2: vec2f, p3: vec2f) -> vec3f {
+  var n0 = p0;
+  var n1 = p1;
+  var n2 = p2;
+  var n3 = p3;
+  var amplitude = 0.2;
+  var total = vec3f(0.);
+  for (var i = 0; i < 3; i++) {
     n0 = rotate(n0, 0.3);
     n1 = rotate(n1, 0.3);
     n2 = rotate(n2, 0.3);
     n3 = rotate(n3, 0.3);
-    total.x += valueNoiseR(n0) * amplitude;
-    total.y += valueNoiseR(n1) * amplitude;
-    total.z += valueNoiseR(n2) * amplitude;
-    total.z += valueNoiseR(n3) * amplitude;
+    total.x += valueNoise(n0) * amplitude;
+    total.y += valueNoise(n1) * amplitude;
+    total.z += valueNoise(n2) * amplitude;
+    total.z += valueNoise(n3) * amplitude;
     n0 *= 1.99;
     n1 *= 1.99;
     n2 *= 1.99;
@@ -88,95 +87,82 @@ vec4 fbmR(vec2 n0, vec2 n1, vec2 n2, vec2 n3) {
 
 ${proceduralHash11}
 
-vec2 truchet(vec2 uv, float idx){
-  idx = fract(((idx - .5) * 2.));
+fn truchet(uv: vec2f, index: f32) -> vec2f {
+  let idx = fract(((index - .5) * 2.));
   if (idx > 0.75) {
-    uv = vec2(1.0) - uv;
+    return vec2f(1.0) - uv;
   } else if (idx > 0.5) {
-    uv = vec2(1.0 - uv.x, uv.y);
+    return vec2f(1.0 - uv.x, uv.y);
   } else if (idx > 0.25) {
-    uv = 1.0 - vec2(1.0 - uv.x, uv.y);
+    return 1.0 - vec2f(1.0 - uv.x, uv.y);
   }
   return uv;
 }
 
-void main() {
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  const firstFrameOffset = 7.;
+  var t = .1 * (u.time + firstFrameOffset);
 
-  const float firstFrameOffset = 7.;
-  float t = .1 * (u_time + firstFrameOffset);
+  var shape_uv = vec2f(0.);
+  var grain_uv = vec2f(0.);
 
-  vec2 shape_uv = vec2(0.);
-  vec2 grain_uv = vec2(0.);
+  let r = u.rotation * PI / 180.;
+  let graphicOffset = vec2f(-u.offsetX, u.offsetY);
 
-  float r = u_rotation * PI / 180.;
-  float cr = cos(r);
-  float sr = sin(r);
-  mat2 graphicRotation = mat2(cr, sr, -sr, cr);
-  vec2 graphicOffset = vec2(-u_offsetX, u_offsetY);
-
-  if (u_shape > 3.5) {
-    shape_uv = v_objectUV;
+  if (u.shape > 3.5) {
+    shape_uv = u.objectUV * vec3f(pos.xy, 1.);
     grain_uv = shape_uv;
 
     // apply inverse transform to grain_uv so it respects the originXY
-    grain_uv = transpose(graphicRotation) * grain_uv;
-    grain_uv *= u_scale;
+    grain_uv = rotate(grain_uv, -r);
+    grain_uv *= u.scale;
     grain_uv -= graphicOffset;
-    grain_uv *= v_objectBoxSize;
+    grain_uv *= u.objectBoxSize;
     grain_uv *= .7;
   } else {
-    shape_uv = .5 * v_patternUV;
-    grain_uv = 100. * v_patternUV;
+    let pattern_uv = u.patternUV * vec3f(pos.xy, 1.);
+    shape_uv = .5 * pattern_uv;
+    grain_uv = 100. * pattern_uv;
 
     // apply inverse transform to grain_uv so it respects the originXY
-    grain_uv = transpose(graphicRotation) * grain_uv;
-    grain_uv *= u_scale;
-    if (u_fit > 0.) {
-      vec2 givenBoxSize = vec2(u_worldWidth, u_worldHeight);
-      givenBoxSize = max(givenBoxSize, vec2(1.)) * u_pixelRatio;
-      float patternBoxRatio = givenBoxSize.x / givenBoxSize.y;
-      vec2 patternBoxGivenSize = vec2(
-      (u_worldWidth == 0.) ? u_resolution.x : givenBoxSize.x,
-      (u_worldHeight == 0.) ? u_resolution.y : givenBoxSize.y
-      );
-      patternBoxRatio = patternBoxGivenSize.x / patternBoxGivenSize.y;
-      float patternBoxNoFitBoxWidth = patternBoxRatio * min(patternBoxGivenSize.x / patternBoxRatio, patternBoxGivenSize.y);
-      grain_uv /= (patternBoxNoFitBoxWidth / v_patternBoxSize.x);
+    grain_uv = rotate(grain_uv, -r);
+    grain_uv *= u.scale;
+    if (u.fit > 0.) {
+      grain_uv /= (u.responsiveBoxGivenSize.x / u.patternBoxSize.x);
     }
-    vec2 patternBoxScale = u_resolution.xy / v_patternBoxSize;
+    let patternBoxScale = u.res / u.patternBoxSize;
     grain_uv -= graphicOffset / patternBoxScale;
     grain_uv *= 1.6;
   }
 
+  var shape = 0.;
 
-  float shape = 0.;
-
-  if (u_shape < 1.5) {
+  if (u.shape < 1.5) {
     // Sine wave
 
-    float wave = cos(.5 * shape_uv.x - 4. * t) * sin(1.5 * shape_uv.x + 2. * t) * (.75 + .25 * cos(6. * t));
+    let wave = cos(.5 * shape_uv.x - 4. * t) * sin(1.5 * shape_uv.x + 2. * t) * (.75 + .25 * cos(6. * t));
     shape = 1. - smoothstep(-1., 1., shape_uv.y + wave);
 
-  } else if (u_shape < 2.5) {
+  } else if (u.shape < 2.5) {
     // Grid (dots)
 
-    float stripeIdx = floor(2. * shape_uv.x / TWO_PI);
-    float rand = hash11(stripeIdx * 100.);
+    let stripeIdx = floor(2. * shape_uv.x / TWO_PI);
+    var rand = hash11(stripeIdx * 100.);
     rand = sign(rand - .5) * pow(4. * abs(rand), .3);
     shape = sin(shape_uv.x) * cos(shape_uv.y - 5. * rand * t);
     shape = pow(abs(shape), 4.);
 
-  } else if (u_shape < 3.5) {
+  } else if (u.shape < 3.5) {
     // Truchet pattern
 
-    float n2 = valueNoiseR(shape_uv * .4 - 3.75 * t);
+    var n2 = valueNoise(shape_uv * .4 - 3.75 * t);
     shape_uv.x += 10.;
     shape_uv *= .6;
 
-    vec2 tile = truchet(fract(shape_uv), randomR(floor(shape_uv)));
+    let tile = truchet(fract(shape_uv), randomR(floor(shape_uv)));
 
-    float distance1 = length(tile);
-    float distance2 = length(tile - vec2(1.));
+    let distance1 = length(tile);
+    let distance2 = length(tile - vec2f(1.));
 
     n2 -= .5;
     n2 *= .1;
@@ -185,116 +171,100 @@ void main() {
 
     shape = pow(shape, 1.5);
 
-  } else if (u_shape < 4.5) {
+  } else if (u.shape < 4.5) {
     // Corners
 
     shape_uv *= .6;
-    vec2 outer = vec2(.5);
+    let outer = vec2f(.5);
 
-    vec2 bl = smoothstep(vec2(0.), outer, shape_uv + vec2(.1 + .1 * sin(3. * t), .2 - .1 * sin(5.25 * t)));
-    vec2 tr = smoothstep(vec2(0.), outer, 1. - shape_uv);
+    var bl = smoothstep(vec2f(0.), outer, shape_uv + vec2f(.1 + .1 * sin(3. * t), .2 - .1 * sin(5.25 * t)));
+    var tr = smoothstep(vec2f(0.), outer, 1. - shape_uv);
     shape = 1. - bl.x * bl.y * tr.x * tr.y;
 
     shape_uv = -shape_uv;
-    bl = smoothstep(vec2(0.), outer, shape_uv + vec2(.1 + .1 * sin(3. * t), .2 - .1 * cos(5.25 * t)));
-    tr = smoothstep(vec2(0.), outer, 1. - shape_uv);
+    bl = smoothstep(vec2f(0.), outer, shape_uv + vec2f(.1 + .1 * sin(3. * t), .2 - .1 * cos(5.25 * t)));
+    tr = smoothstep(vec2f(0.), outer, 1. - shape_uv);
     shape -= bl.x * bl.y * tr.x * tr.y;
 
     shape = 1. - smoothstep(0., 1., shape);
 
-  } else if (u_shape < 5.5) {
+  } else if (u.shape < 5.5) {
     // Ripple
 
     shape_uv *= 2.;
-    float dist = length(.4 * shape_uv);
-    float waves = sin(pow(dist, 1.2) * 5. - 3. * t) * .5 + .5;
+    let dist = length(.4 * shape_uv);
+    let waves = sin(pow(dist, 1.2) * 5. - 3. * t) * .5 + .5;
     shape = waves;
 
-  } else if (u_shape < 6.5) {
+  } else if (u.shape < 6.5) {
     // Blob
 
     t *= 2.;
 
-    vec2 f1_traj = .25 * vec2(1.3 * sin(t), .2 + 1.3 * cos(.6 * t + 4.));
-    vec2 f2_traj = .2 * vec2(1.2 * sin(-t), 1.3 * sin(1.6 * t));
-    vec2 f3_traj = .25 * vec2(1.7 * cos(-.6 * t), cos(-1.6 * t));
-    vec2 f4_traj = .3 * vec2(1.4 * cos(.8 * t), 1.2 * sin(-.6 * t - 3.));
+    let f1_traj = .25 * vec2f(1.3 * sin(t), .2 + 1.3 * cos(.6 * t + 4.));
+    let f2_traj = .2 * vec2f(1.2 * sin(-t), 1.3 * sin(1.6 * t));
+    let f3_traj = .25 * vec2f(1.7 * cos(-.6 * t), cos(-1.6 * t));
+    let f4_traj = .3 * vec2f(1.4 * cos(.8 * t), 1.2 * sin(-.6 * t - 3.));
 
-    shape = .5 * pow(1. - clamp(0., 1., length(shape_uv + f1_traj)), 5.);
-    shape += .5 * pow(1. - clamp(0., 1., length(shape_uv + f2_traj)), 5.);
-    shape += .5 * pow(1. - clamp(0., 1., length(shape_uv + f3_traj)), 5.);
-    shape += .5 * pow(1. - clamp(0., 1., length(shape_uv + f4_traj)), 5.);
+    shape = .5 * pow(1. - min(1., length(shape_uv + f1_traj)), 5.);
+    shape += .5 * pow(1. - min(1., length(shape_uv + f2_traj)), 5.);
+    shape += .5 * pow(1. - min(1., length(shape_uv + f3_traj)), 5.);
+    shape += .5 * pow(1. - min(1., length(shape_uv + f4_traj)), 5.);
 
     shape = smoothstep(.0, .9, shape);
-    float edge = smoothstep(.25, .3, shape);
+    let edge = smoothstep(.25, .3, shape);
     shape = mix(.0, shape, edge);
 
   } else {
     // Sphere
 
     shape_uv *= 2.;
-    float d = 1. - pow(length(shape_uv), 2.);
-    vec3 pos = vec3(shape_uv, sqrt(max(d, 0.)));
-    vec3 lightPos = normalize(vec3(cos(1.5 * t), .8, sin(1.25 * t)));
-    shape = .5 + .5 * dot(lightPos, pos);
+    let d = 1. - pow(length(shape_uv), 2.);
+    let position = vec3f(shape_uv, sqrt(max(d, 0.)));
+    let lightPos = normalize(vec3f(cos(1.5 * t), .8, sin(1.25 * t)));
+    shape = .5 + .5 * dot(lightPos, position);
     shape *= step(0., d);
   }
 
-  float baseNoise = snoise(grain_uv * .5);
-  vec4 fbmVals = fbmR(
+  let baseNoise = snoise(grain_uv * .5);
+  let fbmVals = fbmR(
   .002 * grain_uv + 10.,
   .003 * grain_uv,
   .001 * grain_uv,
   rotate(.4 * grain_uv, 2.)
   );
-  float grainDist = baseNoise * snoise(grain_uv * .2) - fbmVals.x - fbmVals.y;
-  float rawNoise = .75 * baseNoise - fbmVals.w - fbmVals.z;
-  float noise = clamp(rawNoise, 0., 1.);
+  let grainDist = baseNoise * snoise(grain_uv * .2) - fbmVals.x - fbmVals.y;
+  let rawNoise = .75 * baseNoise - fbmVals.z;
+  let noise = clamp(rawNoise, 0., 1.);
 
-  shape += u_intensity * 2. / u_colorsCount * (grainDist + .5);
-  shape += u_noise * 10. / u_colorsCount * noise;
+  shape += u.intensity * 2. / u.colorsCount * (grainDist + .5);
+  shape += u.noise * 10. / u.colorsCount * noise;
 
-  float aa = fwidth(shape);
+  let aa = fwidth(shape);
 
-  shape = clamp(shape - .5 / u_colorsCount, 0., 1.);
-  float totalShape = smoothstep(0., u_softness + 2. * aa, clamp(shape * u_colorsCount, 0., 1.));
-  float mixer = shape * (u_colorsCount - 1.);
+  shape = clamp(shape - .5 / u.colorsCount, 0., 1.);
+  let totalShape = smoothstep(0., u.softness + 2. * aa, clamp(shape * u.colorsCount, 0., 1.));
+  let mixer = shape * (u.colorsCount - 1.);
 
-  int cntStop = int(u_colorsCount) - 1;
-  vec4 gradient = u_colors[0];
-  gradient.rgb *= gradient.a;
-  for (int i = 1; i < ${grainGradientMeta.maxColorCount}; i++) {
-    if (i > cntStop) break;
+  let cntStop = i32(u.colorsCount) - 1;
+  var gradient = premultiply(u.colors[0]);
+  for (var i = 1; i < ${maxColorCount}; i++) {
+    if (i > cntStop) { break; }
 
-    float localT = clamp(mixer - float(i - 1), 0., 1.);
-    localT = smoothstep(.5 - .5 * u_softness - aa, .5 + .5 * u_softness + aa, localT);
+    var localT = clamp(mixer - f32(i - 1), 0., 1.);
+    localT = smoothstep(.5 - .5 * u.softness - aa, .5 + .5 * u.softness + aa, localT);
 
-    vec4 c = u_colors[i];
-    c.rgb *= c.a;
-    gradient = mix(gradient, c, localT);
+    gradient = mix(gradient, premultiply(u.colors[i]), localT);
   }
 
-  vec3 color = gradient.rgb * totalShape;
-  float opacity = gradient.a * totalShape;
+  var color = gradient.rgb * totalShape;
+  var opacity = gradient.a * totalShape;
 
-  vec3 bgColor = u_colorBack.rgb * u_colorBack.a;
+  let bgColor = u.colorBack.rgb * u.colorBack.a;
   color = color + bgColor * (1.0 - opacity);
-  opacity = opacity + u_colorBack.a * (1.0 - opacity);
+  opacity = opacity + u.colorBack.a * (1.0 - opacity);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-const GrainGradientShapes = {
-  wave: 1,
-  dots: 2,
-  truchet: 3,
-  corners: 4,
-  ripple: 5,
-  blob: 6,
-  sphere: 7
-};
-export {
-  GrainGradientShapes,
-  grainGradientFragmentShader,
-  grainGradientMeta
+`,
 };

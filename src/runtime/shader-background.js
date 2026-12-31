@@ -22,7 +22,7 @@
  * `static` draws one frame, at `frame` seconds, and never runs the loop:
  * for a shader background that is wallpaper rather than a feature (a fixed,
  * full-page one is always in view, so it would otherwise never pause).
- * With prefers-reduced-motion, one frame at 0. Without WebGL, soft
+ * With prefers-reduced-motion, one frame at 0. Without WebGPU, soft
  * gradients in the same colours stand in.
  *
  * Ported from @arraypress/effect-canvas-astro, which this replaces; its
@@ -31,18 +31,18 @@
  */
 
 import { createStage } from './stage.js';
-import { parseColor, mixOklab, toOklab, turnHue } from './color.js';
-import { canHover, prefersReducedMotion } from './device.js';
-import { pointerIn } from './pointer.js';
+import { prefersReducedMotion, canHover } from './device.js';
 import { watchColors } from './mount.js';
+import { frameNow } from './loop.js';
 import { WAVES } from './shader-backgrounds/waves.js';
 import { GRID } from './shader-backgrounds/grid.js';
 import { MESH_GRADIENT } from './shader-backgrounds/mesh-gradient.js';
 import { GRAIN_GRADIENT } from './shader-backgrounds/grain-gradient.js';
 import { BAND_LENS } from './shader-backgrounds/band-lens.js';
 import { SILK } from './shader-backgrounds/silk.js';
+import { parseColor, mixOklab, toOklab, turnHue } from './color.js';
+import { pointerIn } from './pointer.js';
 import { pickColors } from './palettes.js';
-import { frameNow } from './loop.js';
 
 /** @typedef {import('./color.js').Rgb} Rgb */
 
@@ -61,16 +61,6 @@ import { frameNow } from './loop.js';
  * @property {number} [frame=12] With `static`, the moment drawn, in seconds.
  * @property {boolean} [interactive=false] Lean towards the pointer (on devices that hover).
  */
-
-/** Every shader background's fragment shader, by name. */
-export const SHADER_BACKGROUNDS = {
-	'mesh-gradient': MESH_GRADIENT,
-	'grain-gradient': GRAIN_GRADIENT,
-	silk: SILK,
-	'band-lens': BAND_LENS,
-	grid: GRID,
-	waves: WAVES,
-};
 
 /** The accent when the page sets none: a bright green. */
 const ACCENT = /** @type {Rgb} */ ([0, 0.89, 0.45]);
@@ -161,7 +151,7 @@ export function shaderBackgroundSettings(config) {
 }
 
 /**
- * The stand-in without WebGL: two soft pools of the first and third
+ * The stand-in without WebGPU: two soft pools of the first and third
  * colours.
  *
  * @param {Rgb[]} palette The shader background's colours.
@@ -208,7 +198,7 @@ export function livePalette(el, config) {
  * @returns {(still: boolean) => { mouse: [number, number], pointer: number }} Eases it on a frame, and gives where the
  *   smoothed pointer is (0–1 from the bottom left) and how present it is (0–1); a still stays in the middle.
  */
-export function backgroundPointer(el, interactive) {
+function backgroundPointer(el, interactive) {
 	const mouse = { x: 0.5, y: 0.5, on: 0 };
 	return (still) => {
 		if (!still && interactive && canHover()) {
@@ -222,49 +212,69 @@ export function backgroundPointer(el, interactive) {
 }
 
 /**
+ * @typedef {object} BackgroundShader
+ * @property {Record<string, string>} uniforms The settings it reads as `u.name`, with their WGSL types (./shader-backgrounds/common.js lists them).
+ * @property {string} shader Its fragment shader, in WGSL.
+ */
+
+/**
+ * Every shader background's shader and the settings it reads, by name.
+ *
+ * @type {Record<ShaderBackgroundName, BackgroundShader>}
+ */
+export const SHADER_BACKGROUNDS = {
+	'mesh-gradient': MESH_GRADIENT,
+	'grain-gradient': GRAIN_GRADIENT,
+	silk: SILK,
+	'band-lens': BAND_LENS,
+	grid: GRID,
+	waves: WAVES,
+};
+
+/**
  * Starts a shader background on an element: a canvas inside it, filling it.
+ * Where it can't be drawn, soft gradients in the same colours stand in.
  *
  * @param {HTMLElement} el The element (its first canvas is drawn into).
  * @param {ShaderBackgroundConfig} config The settings.
  * @returns {() => void} Stops it.
  */
 export function shaderBackground(el, config) {
-	const fragment = SHADER_BACKGROUNDS[config.effect];
-	if (!fragment) {
+	const background = SHADER_BACKGROUNDS[config.effect];
+	if (!background) {
 		console.warn('[effects-astro]', `No shader background "${config.effect}"`);
 		return () => {};
 	}
-	const { speed, intensity, frame } = shaderBackgroundSettings(config);
+	const { shader, uniforms } = background;
+	const { speed, intensity, frame: moment } = shaderBackgroundSettings(config);
 	const reduced = prefersReducedMotion();
 	let palette = livePalette(el, config);
 	const start = frameNow();
 	const leaning = backgroundPointer(el, config.interactive === true);
-
 	/**
-	 * The shader's clock at a moment.
+	 * The smoothed pointer: worked out on the first frame, then as time passes.
 	 *
-	 * @param {number} now The time, ms.
-	 * @returns {number} Seconds since the start, times the speed.
+	 * @type {{ mouse: [number, number], pointer: number } | null}
 	 */
-	const clock = (now) => ((now - start) / 1000) * speed;
+	let lean = null;
 
 	const { stage, stop } = createStage(el, {
-		fragment,
+		shader,
+		uniforms,
 		still: config.static === true,
-		uniforms({ gl, uniform, still }, now) {
-			const { mouse, pointer } = leaning(still);
-			gl.uniform1f(uniform('uTime'), reduced ? 0 : still ? frame : clock(now));
-			gl.uniform1f(uniform('uClock'), reduced || still ? 0 : (now - start) / 1000);
-			gl.uniform2f(uniform('uMouse'), ...mouse);
-			gl.uniform1f(uniform('uPointer'), pointer);
-			gl.uniform1f(uniform('uIntensity'), intensity);
-			palette.forEach((c, i) => gl.uniform3fv(uniform(`uColor${i + 1}`), c));
+		frame({ set, still }, now, dt) {
+			if (!lean || dt > 0) lean = leaning(still);
+			const clock = (now - start) / 1000;
+			/** @type {Record<string, import('./uniforms.js').UniformValue>} */
+			const values = { time: reduced ? 0 : still ? moment : clock * speed, clock: still ? 0 : clock, colors: palette, intensity, ...lean };
+			// each shader is given only the settings it reads
+			set(Object.fromEntries(Object.keys(uniforms).map((name) => [name, values[name]])));
+		},
+		giveUp() {
+			el.style.background = shaderBackgroundFallback(palette);
 		},
 	});
-	if (!stage) {
-		el.style.background = shaderBackgroundFallback(palette);
-		return stop;
-	}
+	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
 		palette = livePalette(el, { colors: next.colors });

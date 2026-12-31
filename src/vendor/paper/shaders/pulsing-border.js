@@ -3,117 +3,120 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {} from "../shader-sizing.js";
-import { declarePI, textureRandomizerGB, colorBandingFix } from "../shader-utils.js";
-const pulsingBorderMeta = {
-  maxColorCount: 5,
-  maxSpots: 4
-};
-const pulsingBorderFragmentShader = `#version 300 es
-precision lowp float;
+/*
+ * A WGSL translation of Paper's pulsing border shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform float u_time;
+import { declarePI, textureRandomizerG, textureRandomizerGB, valueNoise, colorBandingFix } from '../wgsl.js';
+import { declarePI, textureRandomizerGB, colorBandingFix } from '../shader-utils.js';
 
-uniform vec4 u_colorBack;
-uniform vec4 u_colors[${pulsingBorderMeta.maxColorCount}];
-uniform float u_colorsCount;
-uniform float u_roundness;
-uniform float u_thickness;
-uniform float u_marginLeft;
-uniform float u_marginRight;
-uniform float u_marginTop;
-uniform float u_marginBottom;
-uniform float u_aspectRatio;
-uniform float u_softness;
-uniform float u_intensity;
-uniform float u_bloom;
-uniform float u_spotSize;
-uniform float u_spots;
-uniform float u_pulse;
-uniform float u_smoke;
-uniform float u_smokeSize;
+/** The most colours it takes, and the most spots of each. */
+const maxColorCount = 5;
+const maxSpots = 4;
 
-uniform sampler2D u_noiseTexture;
-
-in vec2 v_responsiveUV;
-in vec2 v_responsiveBoxGivenSize;
-in vec2 v_patternUV;
-
-out vec4 fragColor;
-
+/**
+ * Pulsing border: spots of light running round the edge of a rounded box, with smoke coming off it.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const pulsingBorder = {
+	uniforms: {
+		/** Where a pixel is in the box, and in the pattern the smoke is made of (../sizing.js). */
+		responsiveUV: 'mat3x2f',
+		patternUV: 'mat3x2f',
+		/** The box, canvas pixels. */
+		responsiveBoxGivenSize: 'vec2f',
+		/** Seconds. */
+		time: 'f32',
+		/** The ground. */
+		colorBack: 'vec4f',
+		/** The spots' colours, and how many there are. */
+		colors: `array<vec4f, ${maxColorCount}>`,
+		colorsCount: 'f32',
+		/** How round the corners are, 0–1. */
+		roundness: 'f32',
+		/** How thick the border is, 0–1. */
+		thickness: 'f32',
+		/** How far it is from each edge, 0–1 of the box. */
+		marginLeft: 'f32',
+		marginRight: 'f32',
+		marginTop: 'f32',
+		marginBottom: 'f32',
+		/** 0 for the box's own proportions, 1 for a square. */
+		aspectRatio: 'f32',
+		/** How soft its edges are, 0–1. */
+		softness: 'f32',
+		/** How bright the spots are, 0–1. */
+		intensity: 'f32',
+		/** How they land on each other: 0 laid over, 1 added up. */
+		bloom: 'f32',
+		/** How long each is, 0–1, and how many of each colour there are. */
+		spotSize: 'f32',
+		spots: 'f32',
+		/** How much it all beats, 0–1. */
+		pulse: 'f32',
+		/** How much smoke comes off it, 0–1, and the size of its clouds. */
+		smoke: 'f32',
+		smokeSize: 'f32',
+	},
+	textures: { noiseTexture: 'linear' },
+	shader: `
 ${declarePI}
+${colorBandingFix}
 
-float beat(float time) {
-  float first = pow(abs(sin(time * TWO_PI)), 10.);
-  float second = pow(abs(sin((time - .15) * TWO_PI)), 10.);
+fn beat(time: f32) -> f32 {
+  let first = pow(abs(sin(time * TWO_PI)), 10.);
+  let second = pow(abs(sin((time - .15) * TWO_PI)), 10.);
 
   return clamp(first + 0.6 * second, 0.0, 1.0);
 }
 
-float sst(float edge0, float edge1, float x) {
-  return smoothstep(edge0, edge1, x);
-}
-
-float roundedBox(vec2 uv, vec2 halfSize, float distance, float cornerDistance, float thickness, float softness) {
-  float borderDistance = abs(distance);
-  float aa = 2. * fwidth(distance);
-  float border = 1. - sst(min(mix(thickness, -thickness, softness), thickness + aa), max(mix(thickness, -thickness, softness), thickness + aa), borderDistance);
-  float cornerFadeCircles = 0.;
-  cornerFadeCircles = mix(1., cornerFadeCircles, sst(0., 1., length((uv + halfSize) / thickness)));
-  cornerFadeCircles = mix(1., cornerFadeCircles, sst(0., 1., length((uv - vec2(-halfSize.x, halfSize.y)) / thickness)));
-  cornerFadeCircles = mix(1., cornerFadeCircles, sst(0., 1., length((uv - vec2(halfSize.x, -halfSize.y)) / thickness)));
-  cornerFadeCircles = mix(1., cornerFadeCircles, sst(0., 1., length((uv - halfSize) / thickness)));
+fn roundedBox(uv: vec2f, halfSize: vec2f, distance: f32, cornerDistance: f32, thickness: f32, softness: f32) -> f32 {
+  let borderDistance = abs(distance);
+  var aa = 2. * fwidth(distance);
+  var border = 1. - smoothstep(min(mix(thickness, -thickness, softness), thickness + aa), max(mix(thickness, -thickness, softness), thickness + aa), borderDistance);
+  var cornerFadeCircles = 0.;
+  cornerFadeCircles = mix(1., cornerFadeCircles, smoothstep(0., 1., length((uv + halfSize) / thickness)));
+  cornerFadeCircles = mix(1., cornerFadeCircles, smoothstep(0., 1., length((uv - vec2f(-halfSize.x, halfSize.y)) / thickness)));
+  cornerFadeCircles = mix(1., cornerFadeCircles, smoothstep(0., 1., length((uv - vec2f(halfSize.x, -halfSize.y)) / thickness)));
+  cornerFadeCircles = mix(1., cornerFadeCircles, smoothstep(0., 1., length((uv - halfSize) / thickness)));
   aa = fwidth(cornerDistance);
-  float cornerFade = sst(0., mix(aa, thickness, softness), cornerDistance);
+  var cornerFade = smoothstep(0., mix(aa, thickness, softness), cornerDistance);
   cornerFade *= cornerFadeCircles;
   border += cornerFade;
   return border;
 }
 
 ${textureRandomizerGB}
+${textureRandomizerG}
+${valueNoise('randomG')}
 
-float randomG(vec2 p) {
-  vec2 uv = floor(p) / 100. + .5;
-  return texture(u_noiseTexture, fract(uv)).g;
-}
-float valueNoise(vec2 st) {
-  vec2 i = floor(st);
-  vec2 f = fract(st);
-  float a = randomG(i);
-  float b = randomG(i + vec2(1.0, 0.0));
-  float c = randomG(i + vec2(0.0, 1.0));
-  float d = randomG(i + vec2(1.0, 1.0));
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float x1 = mix(a, b, u.x);
-  float x2 = mix(c, d, u.x);
-  return mix(x1, x2, u.y);
-}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  const firstFrameOffset = 109.;
+  let t = 1.2 * (u.time + firstFrameOffset);
 
-void main() {
-  const float firstFrameOffset = 109.;
-  float t = 1.2 * (u_time + firstFrameOffset);
+  var borderUV = u.responsiveUV * vec3f(pos.xy, 1.);
+  let pulse = u.pulse * beat(.18 * u.time);
 
-  vec2 borderUV = v_responsiveUV;
-  float pulse = u_pulse * beat(.18 * u_time);
-
-  float canvasRatio = v_responsiveBoxGivenSize.x / v_responsiveBoxGivenSize.y;
-  vec2 halfSize = vec2(.5);
+  let canvasRatio = u.responsiveBoxGivenSize.x / u.responsiveBoxGivenSize.y;
+  var halfSize = vec2f(.5);
   borderUV.x *= max(canvasRatio, 1.);
   borderUV.y /= min(canvasRatio, 1.);
   halfSize.x *= max(canvasRatio, 1.);
   halfSize.y /= min(canvasRatio, 1.);
 
-  float mL = u_marginLeft;
-  float mR = u_marginRight;
-  float mT = u_marginTop;
-  float mB = u_marginBottom;
-  float mX = mL + mR;
-  float mY = mT + mB;
+  var mL = u.marginLeft;
+  var mR = u.marginRight;
+  var mT = u.marginTop;
+  var mB = u.marginBottom;
+  var mX = mL + mR;
+  var mY = mT + mB;
 
-  if (u_aspectRatio > 0.) {
-    float shapeRatio = canvasRatio * (1. - mX) / max(1. - mY, 1e-6);
-    float freeX = shapeRatio > 1. ? (1. - mX) * (1. - 1. / max(abs(shapeRatio), 1e-6)) : 0.;
-    float freeY = shapeRatio < 1. ? (1. - mY) * (1. - shapeRatio) : 0.;
+  if (u.aspectRatio > 0.) {
+    let shapeRatio = canvasRatio * (1. - mX) / max(1. - mY, 1e-6);
+    let freeX = select(0., (1. - mX) * (1. - 1. / max(abs(shapeRatio), 1e-6)), shapeRatio > 1.);
+    let freeY = select(0., (1. - mY) * (1. - shapeRatio), shapeRatio < 1.);
     mL += freeX * 0.5;
     mR += freeX * 0.5;
     mT += freeY * 0.5;
@@ -122,91 +125,91 @@ void main() {
     mY = mT + mB;
   }
 
-  float thickness = .5 * u_thickness * min(halfSize.x, halfSize.y);
+  let thickness = .5 * u.thickness * min(halfSize.x, halfSize.y);
 
   halfSize.x *= (1. - mX);
   halfSize.y *= (1. - mY);
 
-  vec2 centerShift = vec2(
+  let centerShift = vec2f(
   (mL - mR) * max(canvasRatio, 1.) * 0.5,
   (mB - mT) / min(canvasRatio, 1.) * 0.5
   );
 
   borderUV -= centerShift;
-  halfSize -= mix(thickness, 0., u_softness);
+  halfSize -= mix(thickness, 0., u.softness);
 
-  float radius = mix(0., min(halfSize.x, halfSize.y), u_roundness);
-  vec2 d = abs(borderUV) - halfSize + radius;
-  float outsideDistance = length(max(d, .0001)) - radius;
-  float insideDistance = min(max(d.x, d.y), .0001);
-  float cornerDistance = abs(min(max(d.x, d.y) - .45 * radius, .0));
-  float distance = outsideDistance + insideDistance;
+  let radius = mix(0., min(halfSize.x, halfSize.y), u.roundness);
+  let d = abs(borderUV) - halfSize + radius;
+  let outsideDistance = length(max(d, vec2f(.0001))) - radius;
+  let insideDistance = min(max(d.x, d.y), .0001);
+  let cornerDistance = abs(min(max(d.x, d.y) - .45 * radius, .0));
+  let distance = outsideDistance + insideDistance;
 
-  float borderThickness = mix(thickness, 3. * thickness, u_softness);
-  float border = roundedBox(borderUV, halfSize, distance, cornerDistance, borderThickness, u_softness);
-  border = pow(border, 1. + u_softness);
+  let borderThickness = mix(thickness, 3. * thickness, u.softness);
+  var border = roundedBox(borderUV, halfSize, distance, cornerDistance, borderThickness, u.softness);
+  border = pow(border, 1. + u.softness);
 
-  vec2 smokeUV = .3 * u_smokeSize * v_patternUV;
-  float smoke = clamp(3. * valueNoise(2.7 * smokeUV + .5 * t), 0., 1.);
+  let smokeUV = .3 * u.smokeSize * (u.patternUV * vec3f(pos.xy, 1.));
+  var smoke = clamp(3. * valueNoise(2.7 * smokeUV + .5 * t), 0., 1.);
   smoke -= valueNoise(3.4 * smokeUV - .5 * t);
-  float smokeThickness = thickness + .2;
+  var smokeThickness = thickness + .2;
   smokeThickness = min(.4, max(smokeThickness, .1));
   smoke *= roundedBox(borderUV, halfSize, distance, cornerDistance, smokeThickness, 1.);
   smoke = 30. * smoke * smoke;
-  smoke *= mix(0., .5, pow(u_smoke, 2.));
-  smoke *= mix(1., pulse, u_pulse);
+  smoke *= mix(0., .5, pow(u.smoke, 2.));
+  smoke *= mix(1., pulse, u.pulse);
   smoke = clamp(smoke, 0., 1.);
   border += smoke;
 
   border = clamp(border, 0., 1.);
 
-  vec3 blendColor = vec3(0.);
-  float blendAlpha = 0.;
-  vec3 addColor = vec3(0.);
-  float addAlpha = 0.;
+  var blendColor = vec3f(0.);
+  var blendAlpha = 0.;
+  var addColor = vec3f(0.);
+  var addAlpha = 0.;
 
-  float bloom = 4. * u_bloom;
-  float intensity = 1. + (1. + 4. * u_softness) * u_intensity;
+  let bloom = 4. * u.bloom;
+  let intensity = 1. + (1. + 4. * u.softness) * u.intensity;
 
-  float angle = atan(borderUV.y, borderUV.x) / TWO_PI;
+  let angle = atan2(borderUV.y, borderUV.x) / TWO_PI;
 
-  for (int colorIdx = 0; colorIdx < ${pulsingBorderMeta.maxColorCount}; colorIdx++) {
-    if (colorIdx >= int(u_colorsCount)) break;
-    float colorIdxF = float(colorIdx);
+  for (var colorIdx = 0; colorIdx < ${maxColorCount}; colorIdx++) {
+    if (colorIdx >= i32(u.colorsCount)) { break; }
+    let colorIdxF = f32(colorIdx);
 
-    vec3 c = u_colors[colorIdx].rgb * u_colors[colorIdx].a;
-    float a = u_colors[colorIdx].a;
+    let c = u.colors[colorIdx].rgb * u.colors[colorIdx].a;
+    let a = u.colors[colorIdx].a;
 
-    for (int spotIdx = 0; spotIdx < ${pulsingBorderMeta.maxSpots}; spotIdx++) {
-      if (spotIdx >= int(u_spots)) break;
-      float spotIdxF = float(spotIdx);
+    for (var spotIdx = 0; spotIdx < ${maxSpots}; spotIdx++) {
+      if (spotIdx >= i32(u.spots)) { break; }
+      let spotIdxF = f32(spotIdx);
 
-      vec2 randVal = randomGB(vec2(spotIdxF * 10. + 2., 40. + colorIdxF));
+      let randVal = randomGB(vec2f(spotIdxF * 10. + 2., 40. + colorIdxF));
 
-      float time = (.1 + .15 * abs(sin(spotIdxF * (2. + colorIdxF)) * cos(spotIdxF * (2. + 2.5 * colorIdxF)))) * t + randVal.x * 3.;
+      var time = (.1 + .15 * abs(sin(spotIdxF * (2. + colorIdxF)) * cos(spotIdxF * (2. + 2.5 * colorIdxF)))) * t + randVal.x * 3.;
       time *= mix(1., -1., step(.5, randVal.y));
 
-      float mask = .5 + .5 * mix(
+      var mask = .5 + .5 * mix(
       sin(t + spotIdxF * (5. - 1.5 * colorIdxF)),
       cos(t + spotIdxF * (3. + 1.3 * colorIdxF)),
-      step(mod(colorIdxF, 2.), .5)
+      step(colorIdxF % 2., .5)
       );
 
-      float p = clamp(2. * u_pulse - randVal.x, 0., 1.);
+      let p = clamp(2. * u.pulse - randVal.x, 0., 1.);
       mask = mix(mask, pulse, p);
 
-      float atg1 = fract(angle + time);
-      float spotSize = .05 + .6 * pow(u_spotSize, 2.) + .05 * randVal.x;
+      let atg1 = fract(angle + time);
+      var spotSize = .05 + .6 * pow(u.spotSize, 2.) + .05 * randVal.x;
       spotSize = mix(spotSize, .1, p);
-      float sector = sst(.5 - spotSize, .5, atg1) * (1. - sst(.5, .5 + spotSize, atg1));
+      var sector = smoothstep(.5 - spotSize, .5, atg1) * (1. - smoothstep(.5, .5 + spotSize, atg1));
 
       sector *= mask;
       sector *= border;
       sector *= intensity;
       sector = clamp(sector, 0., 1.);
 
-      vec3 srcColor = c * sector;
-      float srcAlpha = a * sector;
+      let srcColor = c * sector;
+      let srcAlpha = a * sector;
 
       blendColor += ((1. - blendAlpha) * srcColor);
       blendAlpha = blendAlpha + (1. - blendAlpha) * srcAlpha;
@@ -215,24 +218,15 @@ void main() {
     }
   }
 
-  vec3 accumColor = mix(blendColor, addColor, bloom);
-  float accumAlpha = mix(blendAlpha, addAlpha, bloom);
+  let accumColor = mix(blendColor, addColor, bloom);
+  var accumAlpha = mix(blendAlpha, addAlpha, bloom);
   accumAlpha = clamp(accumAlpha, 0., 1.);
 
-  vec3 bgColor = u_colorBack.rgb * u_colorBack.a;
-  vec3 color = accumColor + (1. - accumAlpha) * bgColor;
-  float opacity = accumAlpha + (1. - accumAlpha) * u_colorBack.a;
+  let bgColor = u.colorBack.rgb * u.colorBack.a;
+  let color = accumColor + (1. - accumAlpha) * bgColor + colorBandingFix(pos);
+  let opacity = accumAlpha + (1. - accumAlpha) * u.colorBack.a;
 
-  ${colorBandingFix}
-
-  fragColor = vec4(color, opacity);
-}`;
-const PulsingBorderAspectRatios = {
-  auto: 0,
-  square: 1
-};
-export {
-  PulsingBorderAspectRatios,
-  pulsingBorderFragmentShader,
-  pulsingBorderMeta
+  return vec4f(color, opacity);
+}
+`,
 };

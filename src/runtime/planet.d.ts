@@ -1,5 +1,3 @@
-type Quiet = { x?: number; y?: number; radius?: number; depth?: number } | null;
-
 /** Which planet: the Earth (textured from NASA imagery), a dusty red planet, a grey moon or a banded gas giant. */
 export type PlanetKind = 'earth' | 'mars' | 'moon' | 'giant';
 
@@ -54,21 +52,17 @@ export interface PlanetConfig {
 	quiet?: Quiet;
 }
 
-export declare const PLANET_DEFAULTS: Required<Omit<PlanetConfig, 'day' | 'aux' | 'speed' | 'quiet'>>;
-export declare function planetPeriod(config: PlanetConfig): number;
-export declare function sunLift(config: PlanetConfig, time?: number): number;
-export declare function sunPlace(config: PlanetConfig, aspect: number, time?: number): { x: number; y: number; lift: number };
+export const PLANET_DEFAULTS: Required<Omit<PlanetConfig, 'day' | 'aux' | 'speed' | 'quiet'>>;
+
+export function planetPeriod(config: PlanetConfig): number;
+
+export function sunLift(config: PlanetConfig, time?: number): number;
+
+export function sunPlace(config: PlanetConfig, aspect: number, time?: number): { x: number; y: number; lift: number };
+
 /** The point the flare's ghosts line up through (heights from the middle, y down): beside the lockup, not through it. */
-export declare function ghostCentre(config: { seed: number }, aspect: number, sun: { x: number; y: number }): [number, number];
-/** The kinds, in the shader's numbering. */
-export declare const PLANET_KINDS: Record<PlanetKind, number>;
-/** The flare's ghosts: where each lies between the sun (0) and the lens's optical centre (1), its radius, how bright, which tint. */
-export declare const PLANET_GHOSTS: number[][];
-/** The settings, filled with the defaults. */
-export declare function planetSettings(config: PlanetConfig): typeof PLANET_DEFAULTS & PlanetConfig & { speed: number };
-/** How thick the air along the limb is, 1 the Earth's. */
-export declare function planetAir(kind: PlanetKind): number;
-/** The planet's own clock from the seconds since it started; a still one holds the sun at its highest. */
-export declare function planetTime(config: PlanetConfig, seconds: number): number;
-export declare function planetStill(config: PlanetConfig): string;
-export declare function planet(el: HTMLElement, config: PlanetConfig): () => void;
+export function ghostCentre(config: { seed: number }, aspect: number, sun: { x: number; y: number }): [number, number];
+
+export function planetStill(config: PlanetConfig): string;
+
+export function planet(el: HTMLElement, config: PlanetConfig): () => void;

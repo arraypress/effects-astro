@@ -15,21 +15,22 @@
  * reads a small lattice texture of random values, one fetch an octave, and
  * the same lattice is read on the CPU to place the numbers on the lines.
  *
- * Opaque: it is the whole background of what it fills. Without WebGL the
+ * Opaque: it is the whole background of what it fills. Without WebGPU the
  * canvas is removed and `background` shows. With prefers-reduced-motion,
  * one still frame.
  */
 
 import { createStage } from './stage.js';
-import { GLSL_OKLAB, parseColor, toOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
-import { GLSL_RAMP } from './ramp.js';
+import { gpuBytes } from './texture.js';
+import { WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { RAMP, WGSL_RAMP } from './ramp.js';
 import { gradientUniform, MAX_COLORS } from './dot-surface.js';
-import { canHover } from './device.js';
-import { pointerIn } from './pointer.js';
+import { parseColor, toOklab } from './color.js';
 import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
 import { withDefaults } from './settings.js';
+import { canHover } from './device.js';
+import { pointerIn } from './pointer.js';
 
 /**
  * @typedef {object} TopographyConfig
@@ -60,7 +61,7 @@ const METRES = 20;
 /** The elevation the numbers count from, metres. */
 const DATUM = 400;
 /** Index lines' width over the fine lines'. */
-export const MAJOR_WIDTH = 2;
+const MAJOR_WIDTH = 2;
 /** The numbers' size, CSS px. */
 const LABEL_SIZE = 10.5;
 /**
@@ -68,9 +69,9 @@ const LABEL_SIZE = 10.5;
  *
  * @type {Readonly<Required<Omit<TopographyConfig, 'colors' | 'palette' | 'quiet'>>>}
  */
-export const TOPOGRAPHY_DEFAULTS = Object.freeze({ background: '#0c1a2b', density: 24, thickness: 1, major: 5, scale: 1, speed: 1, glow: 1, interactive: true, labels: false });
+const TOPOGRAPHY_DEFAULTS = Object.freeze({ background: '#0c1a2b', density: 24, thickness: 1, major: 5, scale: 1, speed: 1, glow: 1, interactive: true, labels: false });
 /** The lines' colour when none is given: pale ink. */
-export const COLORS = ['#c9dcec'];
+const COLORS = ['#c9dcec'];
 
 /**
  * The octaves: amplitude, then the rows of the matrix that scales and turns
@@ -269,129 +270,6 @@ export function halton(i) {
 	return [inverse(2), inverse(3)];
 }
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uRatio;
-uniform float uZoom;
-uniform vec2 uDrift[${OCTAVES.length}];
-uniform float uLevels;
-uniform float uMajor;
-uniform float uWidth;
-uniform vec3 uGround;
-uniform vec4 uPointer;
-uniform float uRise;
-uniform float uGlow;
-uniform sampler2D uLattice;
-uniform sampler2D uAtlas;
-uniform vec4 uLab[${MAX_LABELS}];
-uniform vec4 uLabDigits[${MAX_LABELS}];
-uniform vec2 uLabMeta[${MAX_LABELS}];
-uniform float uLabs;
-uniform vec2 uCell;
-${GLSL_OKLAB}
-${GLSL_RAMP}
-${GLSL_QUIET}
-
-// Value noise and its gradient: one fetch gives the cell's four corners.
-vec3 noised(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = p - i;
-	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-	vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-	vec4 c = texture2D(uLattice, (i + 0.5) / ${LATTICE.toFixed(1)});
-	float k = c.x - c.y - c.z + c.w;
-	return vec3(c.x + (c.y - c.x) * u.x + (c.z - c.x) * u.y + k * u.x * u.y, du * vec2(c.y - c.x + k * u.y, c.z - c.x + k * u.x));
-}
-
-// The land: height and its slope, a uv unit.
-vec3 field(vec2 uv) {
-	vec2 p = uv * uZoom;
-	vec3 h = vec3(0.0);
-	vec3 n;
-${OCTAVES.map(({ amp, rows: [a, b, c, d] }, k) => {
-	const r0 = `vec2(${a.toFixed(6)}, ${b.toFixed(6)})`;
-	const r1 = `vec2(${c.toFixed(6)}, ${d.toFixed(6)})`;
-	return `	n = noised(vec2(dot(p, ${r0}), dot(p, ${r1})) + uDrift[${k}]);
-	h += ${amp.toFixed(4)} * vec3(n.x, n.y * ${r0} + n.z * ${r1});`;
-}).join('\n')}
-	h.yz *= uZoom;
-	return h;
-}
-
-// Coverage of a line d px from its middle, w px wide, anti-aliased over a pixel.
-float line(float d, float w) {
-	return clamp(max(w, 1.0) * 0.5 + 0.5 - d, 0.0, 1.0) * min(w, 1.0);
-}
-
-void main() {
-	vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
-	vec3 h = field(uv);
-
-	// The pointer: a low mound under it, and a glow a little wider.
-	vec2 toP = uv - uPointer.xy;
-	float r2 = dot(toP, toP) / (uPointer.w * uPointer.w);
-	float mound = exp(-r2) * uPointer.z * uRise;
-	h.x += mound;
-	h.yz += toP * (-2.0 / (uPointer.w * uPointer.w)) * mound;
-	float glow = exp(-r2 * 0.55) * uPointer.z * uGlow;
-
-	// Distance to the nearest line and the nearest index line, in px.
-	float slope = max(length(h.yz) / uRes.y * uLevels, 1e-6);
-	float spacing = 1.0 / slope;
-	float x = h.x * uLevels;
-	float d = abs(x - floor(x + 0.5)) * spacing;
-	float w = uWidth * (1.0 + 0.45 * min(glow, 1.0));
-	float fine = line(d, w) * mix(0.42, 0.75, min(glow, 1.0));
-	// Fine lines fade where they crowd closer than a few px.
-	fine *= smoothstep(w + 1.0, w + 4.0 * uRatio, spacing);
-	float index = 0.0;
-	if (uMajor > 0.5) {
-		float xm = x / uMajor;
-		float dm = abs(xm - floor(xm + 0.5)) * spacing * uMajor;
-		float wm = w * ${MAJOR_WIDTH.toFixed(1)};
-		index = line(dm, wm) * mix(0.8, 1.0, min(glow, 1.0)) * smoothstep(wm + 1.0, wm + 4.0 * uRatio, spacing * uMajor);
-	}
-	// A soft halo round the lines where they glow.
-	float halo = glow * 0.22 * exp(-d / (2.5 * uRatio)) * smoothstep(2.0, 8.0 * uRatio, spacing);
-
-	// Breaks in the lines for the numbers, and the numbers.
-	float gap = 0.0;
-	float text = 0.0;
-	for (int i = 0; i < ${MAX_LABELS}; i++) {
-		if (float(i) >= uLabs) break;
-		vec4 l = uLab[i];
-		vec2 meta = uLabMeta[i];
-		vec2 o = gl_FragCoord.xy - l.xy;
-		vec2 q = vec2(dot(o, l.zw), dot(o, vec2(-l.w, l.z)));
-		float hw = meta.y * uCell.x * 0.5;
-		vec2 box = abs(q) - vec2(hw + uCell.y * 0.4, uCell.y * 0.42);
-		gap = max(gap, (1.0 - smoothstep(-uRatio, uRatio, max(box.x, box.y))) * meta.x);
-		if (abs(q.x) < hw && abs(q.y) < uCell.y * 0.5) {
-			float cx = (q.x + hw) / uCell.x;
-			float digit = dot(uLabDigits[i], vec4(equal(vec4(floor(cx)), vec4(0.0, 1.0, 2.0, 3.0))));
-			text = max(text, texture2D(uAtlas, vec2((digit + fract(cx)) / 10.0, 0.5 - q.y / uCell.y)).a * meta.x);
-		}
-	}
-
-	float t = (h.x - ${LOW.toFixed(3)}) / ${(HIGH - LOW).toFixed(3)};
-	vec3 ink = ramp(t);
-	// Lit lines move away from the ground: lighter on a dark map, deeper on paper.
-	float away = ink.x > uGround.x ? 1.0 : -1.0;
-	ink.x += away * 0.1 * min(glow, 1.0);
-	// The ground shades a touch with height, and warms under the glow.
-	vec3 ground = uGround;
-	ground.x += (clamp(t, 0.0, 1.0) - 0.5) * 0.03 * away;
-	ground = mix(ground, ink, 0.06 * min(glow, 1.0));
-
-	float calm = mix(1.0 - uQuiet.w, 1.0, quietOpen(uv));
-	float ink1 = clamp(max(fine, index) * (1.0 - gap) + halo, 0.0, 1.0) * calm;
-	vec3 col = mix(ground, ink, ink1);
-	col = mix(col, ink, text * 0.9 * calm);
-	gl_FragColor = vec4(fromOklab(col), 1.0);
-}
-`;
-
 /**
  * The digits 0–9 side by side, for the shader to cut the numbers from.
  *
@@ -408,7 +286,7 @@ void main() {
  * @param {number} ratio The pixel ratio they are drawn for.
  * @returns {DigitStrip} The strip.
  */
-export function digitStrip(ratio) {
+function digitStrip(ratio) {
 	const size = Math.round(LABEL_SIZE * ratio);
 	const canvas = document.createElement('canvas');
 	const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d', { willReadFrequently: true }));
@@ -460,7 +338,7 @@ export function digitStrip(ratio) {
  * @param {TopographyConfig} config The settings.
  * @returns {Survey} The land.
  */
-export function survey(el, config) {
+function survey(el, config) {
 	const { speed, interactive, scale, density, major: every } = withDefaults(TOPOGRAPHY_DEFAULTS, config);
 	const major = Math.max(0, Math.round(every));
 	const step = major || 5;
@@ -621,6 +499,136 @@ export function survey(el, config) {
 }
 
 /**
+ * What the shader reads, as `u.name`. Those named after a setting are that setting; colours are in Oklab, and `uv` runs
+ * up from the middle of the screen, its height 1.
+ */
+const UNIFORMS = {
+	ratio: 'f32', // device px a CSS px
+	zoom: 'f32', // lattice cells a uv unit, the largest octave
+	drift: `array<vec4f, ${OCTAVES.length / 2}>`, // how far each octave has drifted, two to a vector (`driftAt`)
+	levels: 'f32', // lines a unit of height
+	major: 'f32',
+	width: 'f32', // `thickness`, device px
+	ground: 'vec3f', // `background`
+	pointer: 'vec4f', // the pointer's mound: where it is (uv), how strong and how wide
+	rise: 'f32', // how high the mound is, units of height
+	glow: 'f32',
+	places: `array<vec4f, ${MAX_LABELS}>`, // each number's middle (device px, y up) and the way its type runs
+	digits: `array<vec4f, ${MAX_LABELS}>`, // its digits (`digitsOf`)
+	shown: `array<vec4f, ${MAX_LABELS}>`, // how far it has faded in, and how many digits it has
+	labels: 'f32', // how many numbers there are
+	cell: 'vec2f', // a digit's cell in the strip, device px
+	ramp: RAMP, // `colors` (`gradientUniform`)
+	ramps: 'f32', // how many of them
+	quiet: 'vec4f', // `quietUniform`
+};
+
+/** The fragment shader: the land's height, the lines through it, the numbers, then the colours by height. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_RAMP}
+${WGSL_QUIET}
+
+// Value noise and its gradient: one read gives the cell's four corners.
+fn noised(p: vec2f) -> vec3f {
+	let i = floor(p);
+	let f = p - i;
+	let v = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	let dv = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+	// the lattice repeats: ${LATTICE} is a power of two, so the low bits of a cell are its place in it, left of 0 too
+	let c = textureLoad(lattice, vec2i(i) & vec2i(${LATTICE - 1}), 0);
+	let k = c.x - c.y - c.z + c.w;
+	return vec3f(c.x + (c.y - c.x) * v.x + (c.z - c.x) * v.y + k * v.x * v.y, dv * vec2f(c.y - c.x + k * v.y, c.z - c.x + k * v.x));
+}
+
+// The land: height and its slope, a uv unit.
+fn field(uv: vec2f) -> vec3f {
+	let p = uv * u.zoom;
+	var h = vec3f(0.0);
+	var n: vec3f;
+${OCTAVES.map(({ amp, rows: [a, b, c, d] }, k) => {
+	const r0 = `vec2f(${a.toFixed(6)}, ${b.toFixed(6)})`;
+	const r1 = `vec2f(${c.toFixed(6)}, ${d.toFixed(6)})`;
+	return `	n = noised(vec2f(dot(p, ${r0}), dot(p, ${r1})) + u.drift[${k >> 1}].${k % 2 ? 'zw' : 'xy'});
+	h += ${amp.toFixed(4)} * vec3f(n.x, n.y * ${r0} + n.z * ${r1});`;
+}).join('\n')}
+	return vec3f(h.x, h.yz * u.zoom);
+}
+
+// Coverage of a line d px from its middle, w px wide, anti-aliased over a pixel.
+fn line(d: f32, w: f32) -> f32 {
+	return clamp(max(w, 1.0) * 0.5 + 0.5 - d, 0.0, 1.0) * min(w, 1.0);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let frag = vec2f(pos.x, u.res.y - pos.y);
+	let uv = (frag - 0.5 * u.res) / u.res.y;
+	var h = field(uv);
+
+	// The pointer: a low mound under it, and a glow a little wider.
+	let toP = uv - u.pointer.xy;
+	let r2 = dot(toP, toP) / (u.pointer.w * u.pointer.w);
+	let mound = exp(-r2) * u.pointer.z * u.rise;
+	h += vec3f(mound, toP * (-2.0 / (u.pointer.w * u.pointer.w)) * mound);
+	let glow = exp(-r2 * 0.55) * u.pointer.z * u.glow;
+
+	// Distance to the nearest line and the nearest index line, in px.
+	let slope = max(length(h.yz) / u.res.y * u.levels, 1e-6);
+	let spacing = 1.0 / slope;
+	let x = h.x * u.levels;
+	let d = abs(x - floor(x + 0.5)) * spacing;
+	let w = u.width * (1.0 + 0.45 * min(glow, 1.0));
+	var fine = line(d, w) * mix(0.42, 0.75, min(glow, 1.0));
+	// Fine lines fade where they crowd closer than a few px.
+	fine *= smoothstep(w + 1.0, w + 4.0 * u.ratio, spacing);
+	var index = 0.0;
+	if (u.major > 0.5) {
+		let xm = x / u.major;
+		let dm = abs(xm - floor(xm + 0.5)) * spacing * u.major;
+		let wm = w * ${MAJOR_WIDTH.toFixed(1)};
+		index = line(dm, wm) * mix(0.8, 1.0, min(glow, 1.0)) * smoothstep(wm + 1.0, wm + 4.0 * u.ratio, spacing * u.major);
+	}
+	// A soft halo round the lines where they glow.
+	let halo = glow * 0.22 * exp(-d / (2.5 * u.ratio)) * smoothstep(2.0, 8.0 * u.ratio, spacing);
+
+	// Breaks in the lines for the numbers, and the numbers.
+	var gap = 0.0;
+	var text = 0.0;
+	for (var i = 0; i < ${MAX_LABELS}; i++) {
+		if (f32(i) >= u.labels) { break; }
+		let l = u.places[i];
+		let shown = u.shown[i].xy;
+		let o = frag - l.xy;
+		let q = vec2f(dot(o, l.zw), dot(o, vec2f(-l.w, l.z)));
+		let hw = shown.y * u.cell.x * 0.5;
+		let box = abs(q) - vec2f(hw + u.cell.y * 0.4, u.cell.y * 0.42);
+		gap = max(gap, (1.0 - smoothstep(-u.ratio, u.ratio, max(box.x, box.y))) * shown.x);
+		if (abs(q.x) < hw && abs(q.y) < u.cell.y * 0.5) {
+			let cx = (q.x + hw) / u.cell.x;
+			let digit = u.digits[i][min(u32(cx), 3u)];
+			text = max(text, textureSampleLevel(atlas, atlasSampler, vec2f((digit + fract(cx)) / 10.0, 0.5 - q.y / u.cell.y), 0.0).r * shown.x);
+		}
+	}
+
+	let t = (h.x - ${LOW.toFixed(3)}) / ${(HIGH - LOW).toFixed(3)};
+	var ink = ramp(t, u.ramp, u.ramps);
+	// Lit lines move away from the ground: lighter on a dark map, deeper on paper.
+	let away = select(-1.0, 1.0, ink.x > u.ground.x);
+	ink.x += away * 0.1 * min(glow, 1.0);
+	// The ground shades a touch with height, and warms under the glow.
+	var ground = u.ground;
+	ground.x += (clamp(t, 0.0, 1.0) - 0.5) * 0.03 * away;
+	ground = mix(ground, ink, 0.06 * min(glow, 1.0));
+
+	let calm = mix(1.0 - u.quiet.w, 1.0, quietOpen(uv, u.quiet));
+	let inked = clamp(max(fine, index) * (1.0 - gap) + halo, 0.0, 1.0) * calm;
+	var col = mix(ground, ink, inked);
+	col = mix(col, ink, text * 0.9 * calm);
+	return vec4f(fromOklab(col), 1.0);
+}
+`;
+
+/**
  * Starts the topography on an element: an opaque canvas inside it, filling it.
  *
  * @param {HTMLElement} el The element (its first canvas is drawn into).
@@ -631,78 +639,55 @@ export function topography(el, config) {
 	const c = withDefaults(TOPOGRAPHY_DEFAULTS, config);
 	const land = survey(el, config);
 	let colors = pickColors(config, COLORS);
-	let cell = /** @type {[number, number]} */ ([8, 13]);
-	/** @type {WebGLTexture | null} */
-	let atlas = null;
-	const lab = new Float32Array(MAX_LABELS * 4);
-	const labDigits = new Float32Array(MAX_LABELS * 4).fill(-1);
-	const labMeta = new Float32Array(MAX_LABELS * 2);
+	let cell = /** @type {[number, number]} */ ([1, 1]);
+	/** The digits on the device there is now. */
+	let atlas = /** @type {import('./texture.js').Bytes | null} */ (null);
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: { lattice: 'nearest', atlas: 'linear' },
 		alpha: false,
 		still: land.still,
-		setup({ gl, uniform }) {
-			const grid = gl.createTexture();
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, grid);
-			gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LATTICE, LATTICE, 0, gl.RGBA, gl.UNSIGNED_BYTE, land.lattice);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-			gl.uniform1i(uniform('uLattice'), 0);
-			gl.uniform1i(uniform('uAtlas'), 1);
-			gl.uniform1f(uniform('uZoom'), land.zoom);
-			gl.uniform1f(uniform('uLevels'), land.levels);
-			gl.uniform1f(uniform('uMajor'), land.major);
-			gl.uniform1f(uniform('uRise'), land.rise);
-			gl.uniform1f(uniform('uGlow'), c.interactive ? c.glow : 0);
-			gl.uniform3fv(uniform('uGround'), toOklab(parseColor(c.background)));
-			return () => {
-				gl.deleteTexture(grid);
-				if (atlas) gl.deleteTexture(atlas);
-			};
+		setup({ gpu, set, bind, keep }) {
+			const lattice = keep(gpuBytes(gpu));
+			lattice.write(land.lattice, LATTICE, LATTICE);
+			atlas = keep(gpuBytes(gpu, { channels: 1 }));
+			bind({ lattice: lattice.view, atlas: atlas.view });
+			set({
+				zoom: land.zoom,
+				levels: land.levels,
+				major: land.major,
+				rise: land.rise,
+				glow: c.interactive ? c.glow : 0,
+				ground: toOklab(parseColor(c.background)),
+			});
 		},
-		resize({ gl, uniform, ratio }) {
-			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform1f(uniform('uWidth'), c.thickness * ratio);
-			if (!c.labels) return;
-			const strip = digitStrip(ratio);
-			cell = strip.cell;
-			atlas ??= gl.createTexture();
-			gl.activeTexture(gl.TEXTURE1);
-			gl.bindTexture(gl.TEXTURE_2D, atlas);
-			gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.ALPHA, strip.width, strip.height, 0, gl.ALPHA, gl.UNSIGNED_BYTE, strip.ink);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-			gl.activeTexture(gl.TEXTURE0);
-			gl.uniform2f(uniform('uCell'), cell[0], cell[1]);
+		resize({ set, bind, ratio }) {
+			if (c.labels) {
+				const strip = digitStrip(ratio);
+				cell = strip.cell;
+				if (atlas?.write(strip.ink, strip.width, strip.height)) bind({ atlas: atlas.view });
+			}
+			set({ ratio, width: c.thickness * ratio, cell });
 		},
-		uniforms({ gl, uniform, canvas, still }, _now, dt) {
+		frame({ set, canvas, still }, _now, dt) {
 			const aspect = canvas.width / canvas.height;
 			if (!still) land.step(aspect, dt);
-			gl.uniform2fv(uniform('uDrift'), land.drift());
-			gl.uniform4f(uniform('uPointer'), ...land.pointer());
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, aspect));
-			gl.uniform3fv(uniform('uRamp'), gradientUniform(colors));
-			gl.uniform1f(uniform('uRamps'), Math.min(MAX_COLORS, colors.length));
 			const labels = c.labels ? land.place(aspect, canvas.height, cell, still ? 0 : dt) : [];
-			gl.uniform1f(uniform('uLabs'), labels.length);
-			if (labels.length) {
-				labels.forEach(({ at, digits, alpha, count }, i) => {
-					lab.set(at, i * 4);
-					labDigits.set(digits, i * 4);
-					labMeta.set([alpha, count], i * 2);
-				});
-				gl.uniform4fv(uniform('uLab'), lab);
-				gl.uniform4fv(uniform('uLabDigits'), labDigits);
-				gl.uniform2fv(uniform('uLabMeta'), labMeta);
-			}
+			/** Four numbers a label, zeros for those there are not. */
+			const four = (/** @type {(label: Elevation) => number[]} */ of) => Array.from({ length: MAX_LABELS }, (_, i) => (labels[i] ? of(labels[i]) : [0, 0, 0, 0]));
+			set({
+				drift: land.drift(),
+				pointer: land.pointer(),
+				quiet: quietUniform(config.quiet, aspect),
+				ramp: gradientUniform(colors),
+				ramps: Math.min(MAX_COLORS, colors.length),
+				labels: labels.length,
+				places: four(({ at }) => at),
+				digits: four(({ digits }) => digits),
+				shown: four(({ alpha, count }) => [alpha, count, 0, 0]),
+			});
 		},
 	});
 	if (!stage) return stop;

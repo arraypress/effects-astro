@@ -17,18 +17,18 @@
  * shader draws.
  *
  * Clear where there are no dots (or the `background` colour), so it lays
- * over any ground. A `quiet` area empties it behind copy. Without WebGL
+ * over any ground. A `quiet` area empties it behind copy. Without WebGPU
  * nothing is drawn; with prefers-reduced-motion it is one still frame.
  */
 
 import { createStage } from './stage.js';
-import { GLSL_GRADIENT_NOISE, GLSL_HASH33, gnoise, hash33 } from './hash-noise.js';
-import { GLSL_BAYER, bayer } from './bayer.js';
-import { GLSL_OKLAB, parseColor, toOklab, mixOklab, toHex } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_BAYER, WGSL_GRADIENT_NOISE, WGSL_HASH33, WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, mixOklab, toHex } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { gnoise, hash33 } from './hash-noise.js';
+import { bayer } from './bayer.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {'wave' | 'band' | 'swirl' | 'pinwheel' | 'steps' | 'orb' | 'pill'} GradientShape
@@ -80,114 +80,6 @@ export const GRADIENT_DEFAULTS = {
 
 /** The default colours: a plum and a hot pink. */
 const PINK = ['#3a0f3a', '#ff1f8f'];
-
-/**
- * GLSL: `float gradientTone(vec2 c, float H, float t)`, the tone 0–1 at a
- * point (in widths from the top left; H the height in widths) at a time:
- * `gradientTone` below is the same in JavaScript.
- */
-const GLSL_TONE = `
-uniform float uShape;
-uniform float uSoft;
-uniform float uAngle;
-uniform float uLevel;
-uniform float uArms;
-uniform float uTwist;
-uniform float uRate;
-uniform float uBlock;
-uniform float uSizeW;
-uniform vec2 uCentre;
-uniform vec2 uOffset;
-float gradientTone(vec2 c, float H, float t) {
-	vec2 p = c - vec2(uCentre.x, uCentre.y * H);
-	float s = sin(uAngle), k = cos(uAngle);
-	float u = p.x * k + p.y * s;
-	float v = p.y * k - p.x * s;
-	float ph = t * uRate;
-	if (uShape > 4.5) {
-		// the orb and the pill: a soft glow wandering slowly about the centre
-		vec2 w = vec2(gnoise(vec2(ph * 0.9 + uOffset.x, uOffset.y)), gnoise(vec2(uOffset.x, ph * 0.9 + uOffset.y))) - 0.5;
-		vec2 d = vec2(u, v) - w * 0.24;
-		if (uShape > 5.5) d.x = max(abs(d.x) - uSizeW * 1.1, 0.0);
-		float r0 = max(uShape > 5.5 ? uSizeW * 0.55 : uSizeW, 0.02) * (1.0 + 0.08 * sin(6.2831853 * ph));
-		float e = clamp(uSoft, 0.05, 1.0);
-		return exp(-pow(length(d) / r0, 2.0) * (1.2 / e));
-	}
-	if (uShape < 0.5) {
-		float h = uLevel + 0.07 * sin(6.2831853 * (u * 1.1 + ph)) + 0.22 * (gnoise(vec2(u * 2.2 + uOffset.x, ph * 0.8 + uOffset.y)) - 0.5);
-		return smoothstep(-uSoft * 0.5, uSoft * 0.5, v - h);
-	}
-	if (uShape < 1.5) {
-		float d = v - uLevel - 0.22 * sin(6.2831853 * ph) - 0.18 * (gnoise(vec2(u * 1.6 + uOffset.x, ph + uOffset.y)) - 0.5);
-		float w = max(uSoft * 0.5, 0.02);
-		return exp(-(d * d) / (w * w));
-	}
-	float r = length(p);
-	float a = atan(p.y, p.x);
-	if (uShape < 3.5) {
-		float wind = uShape < 2.5 ? log(max(r, 0.001)) * uTwist : r * uTwist;
-		float wave = 0.5 + 0.5 * cos(6.2831853 * (a / 6.2831853 * uArms + wind - ph));
-		float e = clamp(uSoft, 0.02, 1.0) * 0.5;
-		return smoothstep(0.6 - e, 0.6 + e, wave) * (0.5 + 0.5 * smoothstep(0.15, 0.8, r)) * smoothstep(0.08, 0.42, r);
-	}
-	float bw = uBlock;
-	float col = floor(u / bw);
-	vec3 hc = hash33(vec3(col, uOffset.x, uOffset.y));
-	float line = uLevel + (hc.x - 0.5) * 0.16 + 0.06 * sin(6.2831853 * (ph + hc.y));
-	float y = floor(v / bw) * bw;
-	return clamp((y - line) / max(uSoft * 0.6, 0.02), 0.0, 1.0);
-}
-`;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform vec2 uSize;
-uniform float uPitch;
-uniform float uTime;
-uniform float uMode;
-uniform float uFill;
-uniform float uSteps;
-uniform vec3 uLow;
-uniform vec3 uMid;
-uniform vec3 uHigh;
-uniform vec4 uBg;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_HASH33}
-${GLSL_GRADIENT_NOISE}
-${GLSL_BAYER}
-${GLSL_TONE}
-
-void main() {
-	// Canvas pixels from the top left, the dot under them, and where in it (−0.5 to 0.5).
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 cell = floor(px / uPitch);
-	vec2 local = px / uPitch - cell - 0.5;
-	vec2 c = (cell + 0.5) / uSize.x;
-	float H = uSize.y / uSize.x;
-	float tone = clamp(gradientTone(c, H, uTime), 0.0, 1.0);
-
-	vec2 q = vec2(c.x - 0.5, (0.5 * uSize.y - (cell.y + 0.5)) / uSize.x) * uSize.x / uSize.y;
-	// squared, so a smooth tone clears well inside the radius (a ramp alone leaves half-tone dots behind copy)
-	float open = mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-	tone *= open * open;
-
-	float lit;
-	if (uMode < 0.5) {
-		float inside = step(max(abs(local.x), abs(local.y)), uFill * 0.5);
-		lit = step(bayer8(cell), tone - 0.5 / 64.0) * inside;
-	} else {
-		float aa = 0.75 / uPitch;
-		float r = 0.7071 * sqrt(tone) * uFill;
-		lit = (1.0 - smoothstep(r - aa, r + aa, length(local))) * step(0.004, tone);
-	}
-
-	float tq = uSteps > 0.5 ? floor(tone * uSteps + 0.5) / uSteps : tone;
-	vec3 col = fromOklab(tq < 0.5 ? mix(uLow, uMid, tq * 2.0) : mix(uMid, uHigh, tq * 2.0 - 1.0));
-	gl_FragColor = vec4(col * lit + uBg.rgb * uBg.a * (1.0 - lit), lit + uBg.a * (1.0 - lit));
-}
-`;
 
 /**
  * Hermite smoothing between two edges (GLSL's `smoothstep`).
@@ -360,7 +252,7 @@ function shapeLayer(config, low, mid, high) {
 
 /**
  * A CSS `background` that stands in for the gradient before the shader
- * starts and without WebGL: the shape as a CSS gradient seen through a
+ * starts and without WebGPU: the shape as a CSS gradient seen through a
  * screen of the ground (a dot checker for bayer, round holes for
  * halftone), and the quiet area left to the ground.
  *
@@ -388,6 +280,141 @@ export function gradientStill(config) {
 		.join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	/** The element in dots. */
+	size: 'vec2f',
+	/** The dots' grid, canvas px. */
+	pitch: 'f32',
+	/** Seconds, at the effect's speed. */
+	time: 'f32',
+	/** 0 for an ordered dither, 1 for halftone. */
+	mode: 'f32',
+	/** Share of its cell a full dot covers. */
+	fill: 'f32',
+	/** Colour bands from dim to bright; 0 blends smoothly. */
+	steps: 'f32',
+	/** The dim colour, Oklab. */
+	low: 'vec3f',
+	/** The middle one, Oklab. */
+	mid: 'vec3f',
+	/** The bright one, Oklab. */
+	high: 'vec3f',
+	/** The ground behind the dots, sRGB and its opacity; all 0 for none. */
+	bg: 'vec4f',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+	/** The shape, its place in GRADIENT_SHAPES. */
+	shape: 'f32',
+	/** How soft the gradient is. */
+	soft: 'f32',
+	/** Which way it rises from, radians. */
+	angle: 'f32',
+	/** Where the horizon, the band or the steps' line sits, widths below the centre. */
+	level: 'f32',
+	/** The swirl's and pinwheel's arms. */
+	arms: 'f32',
+	/** How tightly they wind. */
+	twist: 'f32',
+	/** How fast it moves, cycles a second. */
+	rate: 'f32',
+	/** The steps' block, widths. */
+	block: 'f32',
+	/** The orb's radius, widths, and what the pill is sized from. */
+	sizeW: 'f32',
+	/** The centre or pivot, 0–1 from the top left. */
+	centre: 'vec2f',
+	/** Where the shapes' noise starts. */
+	offset: 'vec2f',
+};
+
+/**
+ * WGSL: `gradientTone(c, H, t)`, the tone 0–1 at a point (in widths from
+ * the top left; H the height in widths) at a time: `gradientTone` in
+ * ./dither-gradient.js is the same in JavaScript.
+ */
+const WGSL_TONE = `
+fn gradientTone(c: vec2f, H: f32, t: f32) -> f32 {
+	let p = c - vec2f(u.centre.x, u.centre.y * H);
+	let s = sin(u.angle);
+	let k = cos(u.angle);
+	let x = p.x * k + p.y * s;
+	let v = p.y * k - p.x * s;
+	let ph = t * u.rate;
+	if (u.shape > 4.5) {
+		// the orb and the pill: a soft glow wandering slowly about the centre
+		let w = vec2f(gnoise(vec2f(ph * 0.9 + u.offset.x, u.offset.y)), gnoise(vec2f(u.offset.x, ph * 0.9 + u.offset.y))) - 0.5;
+		var d = vec2f(x, v) - w * 0.24;
+		if (u.shape > 5.5) { d.x = max(abs(d.x) - u.sizeW * 1.1, 0.0); }
+		let r0 = max(select(u.sizeW, u.sizeW * 0.55, u.shape > 5.5), 0.02) * (1.0 + 0.08 * sin(6.2831853 * ph));
+		let e = clamp(u.soft, 0.05, 1.0);
+		return exp(-pow(length(d) / r0, 2.0) * (1.2 / e));
+	}
+	if (u.shape < 0.5) {
+		let h = u.level + 0.07 * sin(6.2831853 * (x * 1.1 + ph)) + 0.22 * (gnoise(vec2f(x * 2.2 + u.offset.x, ph * 0.8 + u.offset.y)) - 0.5);
+		return smoothstep(-u.soft * 0.5, u.soft * 0.5, v - h);
+	}
+	if (u.shape < 1.5) {
+		let d = v - u.level - 0.22 * sin(6.2831853 * ph) - 0.18 * (gnoise(vec2f(x * 1.6 + u.offset.x, ph + u.offset.y)) - 0.5);
+		let w = max(u.soft * 0.5, 0.02);
+		return exp(-(d * d) / (w * w));
+	}
+	let r = length(p);
+	let a = atan2(p.y, p.x);
+	if (u.shape < 3.5) {
+		let wind = select(r * u.twist, log(max(r, 0.001)) * u.twist, u.shape < 2.5);
+		let wave = 0.5 + 0.5 * cos(6.2831853 * (a / 6.2831853 * u.arms + wind - ph));
+		let e = clamp(u.soft, 0.02, 1.0) * 0.5;
+		return smoothstep(0.6 - e, 0.6 + e, wave) * (0.5 + 0.5 * smoothstep(0.15, 0.8, r)) * smoothstep(0.08, 0.42, r);
+	}
+	let bw = u.block;
+	let col = floor(x / bw);
+	let hc = hash33(vec3f(col, u.offset.x, u.offset.y));
+	let line = u.level + (hc.x - 0.5) * 0.16 + 0.06 * sin(6.2831853 * (ph + hc.y));
+	let y = floor(v / bw) * bw;
+	return clamp((y - line) / max(u.soft * 0.6, 0.02), 0.0, 1.0);
+}
+`;
+
+/** The shader: the dot under a pixel, the shape's tone at its middle, and how much of the pixel it covers. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_HASH33}
+${WGSL_GRADIENT_NOISE}
+${WGSL_BAYER}
+${WGSL_TONE}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// Canvas pixels from the top left, the dot under them, and where in it (−0.5 to 0.5).
+	let px = pos.xy;
+	let cell = floor(px / u.pitch);
+	let local = px / u.pitch - cell - 0.5;
+	let c = (cell + 0.5) / u.size.x;
+	let H = u.size.y / u.size.x;
+	var tone = clamp(gradientTone(c, H, u.time), 0.0, 1.0);
+
+	let q = vec2f(c.x - 0.5, (0.5 * u.size.y - (cell.y + 0.5)) / u.size.x) * u.size.x / u.size.y;
+	// squared, so a smooth tone clears well inside the radius (a ramp alone leaves half-tone dots behind copy)
+	let open = mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+	tone *= open * open;
+
+	var lit: f32;
+	if (u.mode < 0.5) {
+		let inside = step(max(abs(local.x), abs(local.y)), u.fill * 0.5);
+		lit = step(bayer8(cell), tone - 0.5 / 64.0) * inside;
+	} else {
+		let aa = 0.75 / u.pitch;
+		let r = 0.7071 * sqrt(tone) * u.fill;
+		lit = (1.0 - smoothstep(r - aa, r + aa, length(local))) * step(0.004, tone);
+	}
+
+	let tq = select(tone, floor(tone * u.steps + 0.5) / u.steps, u.steps > 0.5);
+	let col = fromOklab(select(mix(u.mid, u.high, tq * 2.0 - 1.0), mix(u.low, u.mid, tq * 2.0), tq < 0.5));
+	return vec4f(col * lit + u.bg.rgb * u.bg.a * (1.0 - lit), lit + u.bg.a * (1.0 - lit));
+}
+`;
+
 /**
  * Starts the gradient on an element: a canvas inside it (its first), at
  * the stage's capped pixel ratio, the dots worked out a pixel at a time.
@@ -398,47 +425,47 @@ export function gradientStill(config) {
  */
 export function ditherGradient(el, config) {
 	const speed = config.speed ?? 1;
+	/** A CSS colour in Oklab. */
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let [low, mid, high] = gradientRamp(config).map(lab);
-	const bg = config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0];
 	const dot = Math.max(1, config.dot ?? GRADIENT_DEFAULTS.dot);
 	const start = frameNow();
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		still: speed <= 0,
 		// The dots are drawn at the canvas's own pixels: a lower resolution would blur them.
 		adaptive: false,
-		setup({ gl, uniform }) {
-			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
+		setup({ set }) {
+			set({ bg: config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0] });
 		},
-		resize({ gl, uniform, ratio }) {
+		resize({ set, ratio }) {
 			const cols = Math.max(1, el.clientWidth / dot);
 			const rows = Math.max(1, el.clientHeight / dot);
 			const s = gradientSettings(config, cols);
-			gl.uniform2f(uniform('uSize'), cols, rows);
-			gl.uniform1f(uniform('uPitch'), dot * ratio);
-			gl.uniform1f(uniform('uShape'), s.shapeIndex);
-			gl.uniform1f(uniform('uMode'), s.modeIndex);
-			gl.uniform1f(uniform('uFill'), s.fill);
-			gl.uniform1f(uniform('uSteps'), s.steps);
-			gl.uniform1f(uniform('uSoft'), s.soft);
-			gl.uniform1f(uniform('uAngle'), s.rad);
-			gl.uniform1f(uniform('uLevel'), s.level);
-			gl.uniform1f(uniform('uArms'), s.arms);
-			gl.uniform1f(uniform('uTwist'), s.twist);
-			gl.uniform1f(uniform('uRate'), s.rate);
-			gl.uniform1f(uniform('uBlock'), s.blockW);
-			gl.uniform1f(uniform('uSizeW'), s.size);
-			gl.uniform2f(uniform('uCentre'), s.centre[0], s.centre[1]);
-			gl.uniform2f(uniform('uOffset'), s.offset[0], s.offset[1]);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, cols / rows));
+			set({
+				size: [cols, rows],
+				pitch: dot * ratio,
+				shape: s.shapeIndex,
+				mode: s.modeIndex,
+				fill: s.fill,
+				steps: s.steps,
+				soft: s.soft,
+				angle: s.rad,
+				level: s.level,
+				arms: s.arms,
+				twist: s.twist,
+				rate: s.rate,
+				block: s.blockW,
+				sizeW: s.size,
+				centre: s.centre,
+				offset: s.offset,
+				quiet: quietUniform(config.quiet, cols / rows),
+			});
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, speed));
-			gl.uniform3f(uniform('uLow'), low[0], low[1], low[2]);
-			gl.uniform3f(uniform('uMid'), mid[0], mid[1], mid[2]);
-			gl.uniform3f(uniform('uHigh'), high[0], high[1], high[2]);
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, speed), low, mid, high });
 		},
 	});
 	if (!stage) return stop;

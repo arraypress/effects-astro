@@ -36,36 +36,5 @@ export function inkFieldSettings(config?: InkFieldConfig): {
 /** The CSS `background` that stands in without a float render target: the colours as still pools of light on the water's colour. */
 export function inkFallback(colors: string[]): string;
 
-/** The settings of a config, saying so in the console when it names a palette there is not. */
-export function checkedSettings(config: InkFieldConfig): ReturnType<typeof inkFieldSettings>;
-
-/** Three colours from a list (at least one), looped where it has fewer. */
-export function three(colors: string[]): string[];
-
-/** Steps run ahead for the still frame. */
-export const STILL_FRAMES: number;
-
-/** The clock the still frame is drawn at, seconds. */
-export const STILL_TIME: number;
-
-/** How long to wait for a resize to stop before the sim is rebuilt, ms. */
-export const RESIZE_WAIT: number;
-
-/** What moves an ink field, frame by frame: the pointer, eased, pushing the ink; the lamp trailing it; the sound's kicks; and the colours, easing to new ones. */
-export function inkFieldMotion(
-	el: HTMLElement,
-	config: InkFieldConfig,
-	settings: ReturnType<typeof inkFieldSettings>,
-): {
-	/** What the display draws now: three colours (nine channels, 0–1), the lamp (0–1, y up), the clock (seconds) and how much brighter the sound makes the ink. */
-	state: { colours: Float32Array; lamp: { x: number; y: number }; clock: number; gain: number };
-	/** Starts following the sound, if there is one to follow; returns what stops it. */
-	listen(): () => void;
-	/** Moves it all on and pushes the ink; returns the step the sim is to take, seconds. */
-	frame(sim: { stir(x: number, y: number, dx: number, dy: number, dt: number): void; kick(strength: number): void }, now: number, frameDt: number): number;
-	/** Heads for three new colours, or takes them at once. */
-	recolour(colors: string[], atOnce: boolean): void;
-};
-
 /** Starts an ink field in `el`'s canvas. Returns a function that stops it. */
 export function inkField(el: HTMLElement, config: InkFieldConfig): () => void;

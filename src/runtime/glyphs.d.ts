@@ -1,3 +1,6 @@
+import type { Gpu } from './gpu.js';
+import type { Picture } from './texture.js';
+
 /** The character sets, each ordered from empty to full. */
 export const GLYPH_SETS: {
 	data: string;
@@ -8,21 +11,8 @@ export const GLYPH_SETS: {
 	boxes: string;
 };
 
-/**
- * Draws glyphs (a GLYPH_SETS key, or the characters, darkest first) as a one-row strip, white on clear: `cell` is a
- * glyph's height in pixels (default 48), `aspect` its width over that (default 0.6), `font` a family (default a monospace stack).
- */
-export function glyphStrip(glyphs: string, options?: { cell?: number; aspect?: number; font?: string }): { canvas: HTMLCanvasElement; count: number };
+/** Draws glyphs (a GLYPH_SETS key, or the characters, darkest first) and puts them on the GPU, the `font` loaded first. `cell`, `aspect` and `font` are `glyphStrip`'s; `count` is how many glyphs it holds. */
+export function gpuGlyphs(gpu: Gpu, glyphs: string, options?: { cell?: number; aspect?: number; font?: string }): Promise<Picture & { count: number }>;
 
-/**
- * Draws glyphs (a GLYPH_SETS key, or the characters, darkest first) into a
- * one-row texture left bound on `unit`.
- */
-export function createGlyphs(
-	gl: WebGLRenderingContext | WebGL2RenderingContext,
-	glyphs: string,
-	options?: { cell?: number; aspect?: number; font?: string; unit?: number },
-): { texture: WebGLTexture; count: number };
-
-/** GLSL declaring `uGlyphs`, `uGlyphCount` and `float glyph(vec2 cellUv, float level)`. */
-export const GLSL_GLYPHS: string;
+/** WGSL: `glyph(cellUv, level, count) -> f32`, a glyph's coverage at a point in its cell (0–1 from the top left), by brightness; reads the texture `glyphs`. */
+export const WGSL_GLYPHS: string;

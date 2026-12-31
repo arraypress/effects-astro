@@ -1,6 +1,4 @@
-import type { Rgb } from './color.js';
 import type { PaletteName } from './palettes.js';
-import type { ShapeSource } from './shape.js';
 
 export interface PointCloudConfig {
 	/** The word drawn in dots. */
@@ -31,31 +29,6 @@ export interface PointCloudConfig {
 	tilt?: number;
 }
 
-/** The settings, filled with the defaults; `grid` is how many of the word's dots the whole canvas would take across. */
-export function cloudSettings(config: PointCloudConfig): {
-	colors: string[];
-	background: string;
-	area: { x: number; y: number; width: number; height: number };
-	grid: number;
-	dot: number;
-	sheets: number;
-	pointSize: number;
-	trackers: number;
-	tilt: number;
-};
-
-/** The word's colour and the clouds' low and high as channels, those not given filled in. */
-export function cloudColors(colors: string[]): { word: Rgb; low: Rgb; high: Rgb };
-
-/** The shape drawn in dots, for `drawShape`. */
-export function cloudShape(config: PointCloudConfig): ShapeSource;
-
-/** The sheets of point cloud as particle data, four numbers a point: its place on the sheet, the sheet's index and a seed. Fewer points on a phone. */
-export function cloudSheets(sheets: number): number[];
-
-/** Everything the scene is drawn from, four numbers a point: the sheets, then the word's dots (x, y pairs, 0–1, y up), marked −1 where a sheet has its index. */
-export function cloudPoints(sheets: number[], dots: Float32Array): Float32Array;
-
 /** How the scene turns, eased frame by frame. */
 export interface CloudTurn {
 	/** About the vertical axis, radians. */
@@ -66,9 +39,6 @@ export interface CloudTurn {
 	step(t: number, p: { x: number; y: number; inside: boolean } | null): void;
 }
 
-/** A scene facing front, swaying by itself; `amount` is how far it tilts towards the pointer. */
-export function cloudTurn(amount: number): CloudTurn;
-
 /** Tracker boxes that lock onto parts of the word. */
 export interface WordTrackers {
 	/** Gives them the word's dots (x, y pairs, 0–1, y up); each locks on afresh. */
@@ -78,12 +48,6 @@ export interface WordTrackers {
 	/** Removes them. */
 	destroy(): void;
 }
-
-/** `count` tracker boxes in the effect's element, watching nothing yet. */
-export function wordTrackers(el: HTMLElement, count: number): WordTrackers;
-
-/** How large a dot of the word is, CSS px (at least 2): `dot` a share of the spacing of `grid` dots across a canvas `width` CSS px wide. */
-export function wordDotSize(dot: number, grid: number, width: number): number;
 
 /** Starts a point cloud in `el`'s canvas. Returns a function that stops it. */
 export function pointCloud(el: HTMLElement, config: PointCloudConfig): () => void;

@@ -43,10 +43,10 @@ export interface FlutedGlowConfig {
 }
 
 /** The shapes, in the order the shader numbers them. */
-export declare const GLOW_SHAPES: readonly ['ring', 'orb', 'rise'];
+export const GLOW_SHAPES: readonly ['ring', 'orb', 'rise'];
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const GLOW_DEFAULTS: {
+export const GLOW_DEFAULTS: {
 	background: string;
 	shape: GlowShape;
 	flutes: number;
@@ -63,20 +63,17 @@ export declare const GLOW_DEFAULTS: {
 	seed: number;
 };
 
-/** The settings, filled with the defaults, with the shape's number. */
-export declare function glowSettings(config: FlutedGlowConfig): typeof GLOW_DEFAULTS & { shapeIndex: number; speed: number };
-
 /** How bright the light behind the glass is at a point (heights from the top left; `aspect` width over height), before the flutes and the quiet area. */
-export declare function glowAt(config: FlutedGlowConfig, x: number, y: number, aspect: number, time?: number): number;
+export function glowAt(config: FlutedGlowConfig, x: number, y: number, aspect: number, time?: number): number;
 
 /** Where behind the glass a point looks: the share of the width it shows, and where in its flute it is (−1 to 1). */
-export declare function fluteSample(fx: number, flutes: number, squeeze: number): { x: number; local: number };
+export function fluteSample(fx: number, flutes: number, squeeze: number): { x: number; local: number };
 
 /** The light's three colours as the shader takes them: deep, mid and hot. */
-export declare function glowColors(config: FlutedGlowConfig): [string, string, string];
+export function glowColors(config: FlutedGlowConfig): [string, string, string];
 
-/** A CSS `background` that stands in for the light before the shader starts and without WebGL (`aspect`, width over height, default 0.8). */
-export declare function glowStill(config: FlutedGlowConfig, aspect?: number): string;
+/** A CSS `background` that stands in for the light before the shader starts and without WebGPU (`aspect`, width over height, default 0.8). */
+export function glowStill(config: FlutedGlowConfig, aspect?: number): string;
 
 /** Starts the light on an element (its first canvas). Returns a function that stops it. */
-export declare function flutedGlow(el: HTMLElement, config: FlutedGlowConfig): () => void;
+export function flutedGlow(el: HTMLElement, config: FlutedGlowConfig): () => void;

@@ -19,17 +19,5 @@ export interface SilkRibbonConfig {
 	speed?: number;
 }
 
-/** Where the ribbon's clock starts, seconds: the first (and the still) frame shows a twist. */
-export const RIBBON_START: number;
-
-/** The satin's three colours as the shader takes them: nine channels in Oklab, darkest first. */
-export function ribbonPalette(config: SilkRibbonConfig): Float32Array;
-
-/** The settings, filled with the defaults, with the side's number (1 right, -1 left, 0 the middle). */
-export function ribbonSettings(config: SilkRibbonConfig): { background: string; side: number; twist: number; folds: number; glow: number; speed: number };
-
-/** How the folds lean towards the pointer: call it once a frame for how far, and where along the ribbon. */
-export function ribbonLean(el: HTMLElement, side: number): (still: boolean) => [number, number];
-
 /** Starts a silk ribbon in `el`'s canvas. Returns a function that stops it. */
 export function silkRibbon(el: HTMLElement, config: SilkRibbonConfig): () => void;

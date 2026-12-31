@@ -1,6 +1,3 @@
-/** Where the light is, and the quiet area, as the other fields take them. */
-type Quiet = { x?: number; y?: number; radius?: number; depth?: number } | null;
-
 export interface LensFlareConfig {
 	/** The ground, painted everywhere. Default '#030406'. */
 	background?: string;
@@ -36,14 +33,16 @@ export interface LensFlareConfig {
 	quiet?: Quiet;
 }
 
-export declare const FLARE_DEFAULTS: Required<Omit<LensFlareConfig, 'haze' | 'speed' | 'quiet'>>;
-export declare const MAX_GHOSTS: number;
-/** Each ghost: its place on the line from the source through the centre, its radius, how bright, and its tint (0 the main, 1 the streak's, 2 green). */
-export declare const FLARE_GHOSTS: number[][];
-/** The settings, filled with the defaults. */
-export declare function flareSettings(config: LensFlareConfig): typeof FLARE_DEFAULTS & { haze: string; speed: number };
-export declare function flareSource(config: LensFlareConfig, aspect: number, time?: number): [number, number];
-export declare function flareGhosts(config: LensFlareConfig, aspect: number, time?: number): { x: number; y: number; radius: number }[];
-export declare function streakAt(config: LensFlareConfig, x: number, y: number, aspect: number, time?: number): number;
-export declare function flareStill(config: LensFlareConfig): string;
-export declare function lensFlare(el: HTMLElement, config: LensFlareConfig): () => void;
+export const FLARE_DEFAULTS: Required<Omit<LensFlareConfig, 'haze' | 'speed' | 'quiet'>>;
+
+export const MAX_GHOSTS: number;
+
+export function flareSource(config: LensFlareConfig, aspect: number, time?: number): [number, number];
+
+export function flareGhosts(config: LensFlareConfig, aspect: number, time?: number): { x: number; y: number; radius: number }[];
+
+export function streakAt(config: LensFlareConfig, x: number, y: number, aspect: number, time?: number): number;
+
+export function flareStill(config: LensFlareConfig): string;
+
+export function lensFlare(el: HTMLElement, config: LensFlareConfig): () => void;

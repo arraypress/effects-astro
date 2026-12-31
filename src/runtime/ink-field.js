@@ -26,15 +26,15 @@
  */
 
 import { createStage } from './stage.js';
-import { VERTEX } from './gl.js';
-import { parseColor } from './color.js';
-import { canHover } from './device.js';
+import { paletteList } from './wgsl.js';
 import { watchColors } from './mount.js';
-import { pointerIn, pressAt } from './pointer.js';
-import { PALETTES, findPalette } from './palettes.js';
-import { colorPools } from './pools.js';
+import { pressAt, pointerIn } from './pointer.js';
 import { createInkSim } from './ink-field/sim.js';
 import { DISPLAY } from './ink-field/shaders.js';
+import { parseColor } from './color.js';
+import { canHover } from './device.js';
+import { PALETTES, findPalette } from './palettes.js';
+import { colorPools } from './pools.js';
 import { audioSignal } from './audio.js';
 
 /**
@@ -50,7 +50,6 @@ import { audioSignal } from './audio.js';
  * @property {string} [audio] Follow the sound playing: `'page'` for whatever plays, or a CSS selector for an `<audio>`/`<video>` or a player's container (a WaveformPlayer). Kicks stir the ink and it brightens with the beat; while nothing plays it keeps its own motion.
  */
 
-
 /** The palette when none is named, or the name is not one. */
 const DEFAULT_PALETTE = 'Lumetri';
 /** The water's colour where there is no ink: the display adds it to every pixel. */
@@ -58,10 +57,10 @@ const GROUND = '#08080a';
 /** Where the lamp rests without a pointer, 0–1 from the top left. */
 const LAMP_REST = { x: 0.14, y: 0.14 };
 /** Steps run ahead for the still frame, and the clock it is drawn at. */
-export const STILL_FRAMES = 240;
-export const STILL_TIME = 40;
+const STILL_FRAMES = 240;
+const STILL_TIME = 40;
 /** Rebuilding the sim on every pixel of a window drag would thrash: wait this long, ms. */
-export const RESIZE_WAIT = 150;
+const RESIZE_WAIT = 150;
 /** The longest step the sim takes, seconds: after a stall it resumes rather than jumps. */
 const MAX_STEP = 0.033;
 /** Share of the way to its target the pointer eases, and the lamp, per 1/60 s. */
@@ -73,14 +72,13 @@ const COLOR_EASE = 0.35;
 const KICK_GAIN = 0.4;
 const LEVEL_GAIN = 0.15;
 
-
 /**
  * Three colours from a list, looped where it has fewer.
  *
  * @param {string[]} colors At least one colour.
  * @returns {string[]} Three colours.
  */
-export function three(colors) {
+function three(colors) {
 	return [0, 1, 2].map((i) => colors[i % colors.length]);
 }
 
@@ -122,7 +120,7 @@ export function inkFallback(colors) {
  * @param {InkFieldConfig} config The config.
  * @returns {ReturnType<typeof inkFieldSettings>} Its settings.
  */
-export function checkedSettings(config) {
+function checkedSettings(config) {
 	if (config.palette && !findPalette(config.palette)) {
 		console.warn('[effects-astro]', `No palette "${config.palette}"; using ${DEFAULT_PALETTE}`);
 	}
@@ -143,7 +141,7 @@ export function checkedSettings(config) {
  *   what stops it. `frame` moves it all on and pushes the ink; it returns the step the sim is to take, seconds. `recolour`
  *   heads for three new colours, or takes them at once.
  */
-export function inkFieldMotion(el, config, settings) {
+function inkFieldMotion(el, config, settings) {
 	/** Where the lamp rests, 0–1, y up as the shader has it. */
 	const rest = { x: settings.lamp.x, y: 1 - settings.lamp.y };
 	const state = { colours: new Float32Array(settings.colors.flatMap(parseColor)), lamp: { ...rest }, clock: 0, gain: 0 };
@@ -231,91 +229,81 @@ export function inkFieldMotion(el, config, settings) {
 export function inkField(el, config) {
 	const settings = checkedSettings(config);
 	const motion = inkFieldMotion(el, config, settings);
+	/** The last three colours asked for, as hex, for the stand-in. */
+	let colors = settings.colors;
+	/** Whether the colours stand in, still, for a field that cannot run here. */
+	let standing = false;
 	let timer = 0;
 	/** The canvas size the sim was last fitted to (0 before the first fit). */
 	let fitted = { width: 0, height: 0 };
+	/** The sim on the device there is now. */
 	/** @type {import('./ink-field/sim.js').InkSim | null} */
 	let sim = null;
 
+	/** Shows the colours as still pools of light, in place of the field. */
+	const standIn = () => {
+		standing = true;
+		el.style.background = inkFallback(colors);
+	};
+
 	const { stage, stop } = createStage(el, {
-		fragment: DISPLAY,
-		vertex: VERTEX,
+		shader: DISPLAY,
+		uniforms: { time: 'f32', pal: 'array<vec3f, 3>', light: 'vec2f', gain: 'f32' },
+		textures: { dye: 'linear' },
 		alpha: false,
 		scale: settings.scale,
 		still: settings.still,
-		setup({ gl, still }) {
-			const made = createInkSim(gl);
-			if (!made) return false;
-			sim = made;
+		async setup({ gpu, keep, still }) {
+			sim = keep(await createInkSim(gpu));
+			fitted = { width: 0, height: 0 };
 			const deafen = still ? null : motion.listen();
 			return () => {
 				clearTimeout(timer);
 				deafen?.();
-				made.destroy();
+				sim = null;
 			};
 		},
-		resize(s) {
-			const current = sim;
-			const { width, height } = s.canvas;
+		resize({ canvas, still }) {
+			const { width, height } = canvas;
 			// The observer's first report repeats the size the stage started at.
-			if (!current || (width === fitted.width && height === fitted.height)) return;
+			if (width === fitted.width && height === fitted.height) return;
 			/** Fits the sim to the canvas's shape; a still field settles again. */
 			const fit = () => {
-				current.resize(width, height);
-				if (s.still) current.warm(STILL_FRAMES);
+				sim?.resize(width, height);
+				if (still) sim?.warm(STILL_FRAMES);
 			};
-			// The first fit is now, before the first frame (the stage redraws a
-			// still field straight after); later ones wait for the resizing to stop.
+			// The first fit is now, before the first frame; later ones wait for the resizing to stop.
 			const first = !fitted.width;
 			fitted = { width, height };
-			if (first) {
-				fit();
-				return;
-			}
+			if (first) return fit();
 			clearTimeout(timer);
 			timer = window.setTimeout(() => {
 				fit();
-				if (s.still) s.redraw();
+				if (still) stage?.redraw();
 			}, RESIZE_WAIT);
 		},
-		update({ still }, now, frameDt) {
-			if (still || !sim || !frameDt) return;
-			sim.step(motion.frame(sim, now, frameDt));
-		},
-		uniforms({ gl, uniform, still }) {
+		update({ encoder, bind, still }, now, frameDt) {
 			if (!sim) return;
-			gl.uniform1i(uniform('uDye'), 0);
-			const [tx, ty] = sim.bindDye(0);
-			const { colours, lamp, clock, gain } = motion.state;
-			gl.uniform1f(uniform('uTime'), still ? STILL_TIME : clock);
-			gl.uniform3fv(uniform('uPal'), colours);
-			gl.uniform2f(uniform('uDyeTxl'), tx, ty);
-			gl.uniform2f(uniform('uLight'), lamp.x, lamp.y);
-			gl.uniform1f(uniform('uGain'), gain);
+			sim.step(encoder, still || !frameDt ? 0 : motion.frame(sim, now, frameDt));
+			bind({ dye: sim.dye() });
 		},
+		frame({ set, still }) {
+			const { colours, lamp, clock, gain } = motion.state;
+			set({ time: still ? STILL_TIME : clock, pal: paletteList(colours), light: [lamp.x, lamp.y], gain });
+		},
+		giveUp: standIn,
 	});
-
-	if (!stage) {
-		// No WebGL, or no float render target: the colours, still.
-		el.style.background = inkFallback(settings.colors);
-		const unwatch = watchColors(el, (next) => {
-			el.style.background = inkFallback(three(next.colors));
-		});
-		return () => {
-			stop();
-			unwatch();
-		};
-	}
 
 	// New colours: the ink heads for them. Those set before it started are
 	// its colours from the first frame; a still field takes them at once.
 	let started = false;
 	const unwatch = watchColors(el, (next) => {
-		motion.recolour(three(next.colors), !started || stage.still);
-		if (stage.still && started) stage.redraw();
+		colors = three(next.colors);
+		if (standing) return standIn();
+		motion.recolour(colors, !started || stage?.still === true);
+		if (stage?.still && started) stage.redraw();
 	});
 	started = true;
-	if (stage.still) stage.redraw();
 
 	/**
 	 * Drops ink where the element is pressed.
@@ -326,7 +314,7 @@ export function inkField(el, config) {
 		const at = pressAt(el, e);
 		if (at) sim?.drop(at.x, at.y);
 	};
-	const drops = settings.drops && !stage.still;
+	const drops = settings.drops && stage && !stage.still;
 	if (drops) document.addEventListener('pointerdown', press, { passive: true });
 
 	return () => {

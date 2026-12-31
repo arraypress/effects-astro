@@ -63,7 +63,7 @@ export interface CascadeOptions {
 }
 
 /** The settings' defaults, shared by the shader and the JavaScript twins (`idle`, `reactive` and `fill` depend on the cell). */
-export declare const CASCADE_DEFAULTS: {
+export const CASCADE_DEFAULTS: {
 	cell: 'hex' | 'dot';
 	pitch: number;
 	stroke: [number, number];
@@ -77,31 +77,25 @@ export declare const CASCADE_DEFAULTS: {
 };
 
 /** Each cell's own defaults: an idle and a reactive size, and how it is drawn. */
-export declare const CELL_DEFAULTS: {
+export const CELL_DEFAULTS: {
 	hex: { idle: number; reactive: number; fill: 'solid' | 'outline' | 'core' };
 	dot: { idle: number; reactive: number; fill: 'solid' | 'outline' | 'core' };
 };
 
-/** How `fill` is passed to the shader. */
-export declare const FILLS: Record<'solid' | 'outline' | 'core', number>;
-
-/** Spectrum and cascade axes by direction: the spectrum index is the first two times (column, row), the cascade index the last two. */
-export declare const DIRECTIONS: Record<'right' | 'left' | 'up' | 'down', number[]>;
-
 /** The settings with every default filled in, the cell's own included. */
-export declare function cascadeOptions(config?: CascadeGridConfig): CascadeOptions;
+export function cascadeOptions(config?: CascadeGridConfig): CascadeOptions;
 
 /** A band's level at a moment, 0–1, before the quiet area: `cascadeLevel(a, b + 1, h, t + lag)` equals `cascadeLevel(a, b, h, t)`. */
-export declare function cascadeLevel(a: number, b: number, h: number, t: number, config?: CascadeGridConfig): number;
+export function cascadeLevel(a: number, b: number, h: number, t: number, config?: CascadeGridConfig): number;
 
 /** The lattice's spacing on a target: a cell's width and a row's height. */
-export declare function latticeOf(config: CascadeGridConfig, width: number, ratio?: number): { pitch: number; rowHeight: number };
+export function latticeOf(config: CascadeGridConfig, width: number, ratio?: number): { pitch: number; rowHeight: number };
 
 /** The cell a point is in (x from the left edge, y down from the middle row), and its centre. */
-export declare function latticeCell(cell: 'hex' | 'dot', x: number, y: number, pitch: number): { col: number; row: number; x: number; y: number };
+export function latticeCell(cell: 'hex' | 'dot', x: number, y: number, pitch: number): { col: number; row: number; x: number; y: number };
 
 /** One frame, cell by cell: each cell's centre (from the top left) and its level, the quiet area included. */
-export declare function cascadeCells(
+export function cascadeCells(
 	config: CascadeGridConfig,
 	width: number,
 	height: number,
@@ -109,10 +103,10 @@ export declare function cascadeCells(
 ): { col: number; row: number; x: number; y: number; level: number }[];
 
 /** The two colours as the shader takes them: an idle cell's and a reactive one's. */
-export declare function cascadeColors(config: CascadeGridConfig): [string, string];
+export function cascadeColors(config: CascadeGridConfig): [string, string];
 
-/** A CSS `background` showing the grid at rest (idle cells over the `background` colour), for before the shader starts and without WebGL. */
-export declare function cascadeStill(config: CascadeGridConfig, width?: number): string;
+/** A CSS `background` showing the grid at rest (idle cells over the `background` colour), for before the shader starts and without WebGPU. */
+export function cascadeStill(config: CascadeGridConfig, width?: number): string;
 
 /** Starts the grid on an element (its first canvas is drawn into). Returns a function that stops it. */
-export declare function cascadeGrid(el: HTMLElement, config: CascadeGridConfig): () => void;
+export function cascadeGrid(el: HTMLElement, config: CascadeGridConfig): () => void;

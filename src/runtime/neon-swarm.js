@@ -14,21 +14,21 @@
  * the final pass tone-maps over the ground with a little bloom.
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background shows.
+ * WebGPU it removes its canvas and the element's background shows.
  */
 
 import { createStage } from './stage.js';
-import { createPoints } from './points.js';
 import { createFeedback } from './feedback.js';
+import { createPoints } from './points.js';
 import { canvasShape, samplePoints, edgePoints } from './shape.js';
-import { createSwarm, disperse, setHomes, settle, stepSwarm } from './swarm.js';
-import { GLSL_PALETTE, paletteUniform } from './glsl.js';
+import { WGSL_PALETTE, paletteList, paletteUniform } from './wgsl.js';
 import { parseColor } from './color.js';
 import { canHover, isMobileGpu } from './device.js';
 import { pointerIn } from './pointer.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { createSwarm, disperse, setHomes, settle, stepSwarm } from './swarm.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {object} NeonSwarmConfig
@@ -47,90 +47,12 @@ import { frameNow } from './loop.js';
  * @property {number} [scatter=1] How hard the pointer scatters them; 0 for not at all.
  */
 
-/** The final pass: the trails, tone-mapped with a soft bloom, over the ground. */
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uRatio;
-uniform sampler2D uTrails;
-uniform vec3 uGround;
-uniform vec3 uCentre;
-${GLSL_PALETTE}
-void main() {
-	vec2 uv = gl_FragCoord.xy / uRes;
-	float aspect = uRes.x / uRes.y;
-	vec3 light = texture2D(uTrails, uv).rgb;
-	// Bloom: two rings of taps round the pixel, so the swarm glows into the dark,
-	// turned a different way at every pixel so the taps leave grain, not ghosts.
-	vec2 px = uRatio / uRes;
-	vec3 bloom = vec3(0.0);
-	float spin = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
-	for (int i = 0; i < 6; i++) {
-		float a = float(i) * 1.0472 + spin;
-		vec2 o = vec2(cos(a), sin(a)) * px;
-		bloom += texture2D(uTrails, uv + o * 7.0).rgb + texture2D(uTrails, uv - o.yx * 18.0).rgb * 0.7;
-	}
-	bloom /= 6.0;
-	// A faint wash of the palette behind the shape.
-	vec2 d = (uv - uCentre.xy) * vec2(aspect, 1.0);
-	vec3 col = uGround + pal(uTime * 0.02 + 0.3) * exp(-dot(d, d) / (uCentre.z * uCentre.z)) * 0.045;
-	col += 1.0 - exp(-(light * 1.5 + bloom * 0.7));
-	gl_FragColor = vec4(col, 1.0);
-}
-`;
-
-/** Each particle: where it is (in heights, y up), a seed, its speed. */
-const VERTEX = `
-precision highp float;
-attribute vec4 p;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uRatio;
-uniform vec2 uShift;
-uniform float uSize;
-uniform float uGain;
-varying vec3 vColour;
-varying float vAlpha;
-${GLSL_PALETTE}
-void main() {
-	float aspect = uRes.x / uRes.y;
-	gl_Position = vec4(p.x / aspect * 2.0 - 1.0 + uShift.x, p.y * 2.0 - 1.0, 0.0, 1.0);
-	float s = p.z;
-	// Fast particles run hot: brighter, and whiter.
-	float hot = clamp(p.w * 1.6, 0.0, 1.0);
-	// Each particle is one of the palette's colours, never a blend (neon does not
-	// come in muddy in-betweens): which one runs in bands across the mark, drifting
-	// slowly, with the seed dithering the borders between them.
-	float band = (p.x * 0.5 + p.y * 0.36) * 1.6 + uTime * 0.02;
-	vec3 c = pal(floor(band * 3.0 + fract(s * 5.31) * 0.9) / 3.0);
-	vColour = mix(c, vec3(1.0), hot * 0.5);
-	float twinkle = 0.65 + 0.35 * sin(uTime * (1.5 + s * 3.0) + s * 50.0);
-	vAlpha = uGain * twinkle * (1.2 + hot * 1.8);
-	// The sprite is three times the core, for its halo.
-	gl_PointSize = uSize * uRatio * 3.0 * (0.7 + 0.6 * fract(s * 7.13));
-}
-`;
-
-/** A neon sprite: a hot core and a faint halo round it. */
-const SPRITE = `
-precision highp float;
-varying vec3 vColour;
-varying float vAlpha;
-void main() {
-	vec2 d = gl_PointCoord - 0.5;
-	float r = dot(d, d) * 4.0;
-	float a = (exp(-r * 16.0) + 0.16 * exp(-r * 4.0)) * (1.0 - r);
-	gl_FragColor = vec4(vColour * max(a, 0.0) * vAlpha, 0.0);
-}
-`;
-
 /** The default colours: neon cyan, lime and magenta. */
 const COLORS = ['#00e5ff', '#b4ff1f', '#ff2bd1'];
 /** Where the shape sits by default: the right half, so copy can sit on the left. */
 const AREA = { x: 0.46, y: 0.08, width: 0.5, height: 0.84 };
 /** How many times each particle is drawn along its path a frame. */
-export const STAMPS = 3;
+const STAMPS = 3;
 /** The share of particles homed on the edge rather than the fill: the outline reads bright and crisp. */
 const EDGE = 0.3;
 
@@ -141,7 +63,7 @@ const EDGE = 0.3;
  * @returns {{ colors: string[], background: string, area: { x: number, y: number, width: number, height: number }, count: number, size: number, trail: number, flow: number, scatter: number }}
  *   All of them but the shape's own; `count` halved on phones.
  */
-export function swarmSettings(config) {
+function swarmSettings(config) {
 	return {
 		colors: pickColors(config, COLORS),
 		background: config.background ?? '#030406',
@@ -160,7 +82,7 @@ export function swarmSettings(config) {
  * @param {NeonSwarmConfig} config The settings.
  * @returns {import('./shape.js').ShapeSource} What to draw.
  */
-export const swarmShape = (config) => ({ text: config.text, font: config.font, src: config.src, area: config.area ?? AREA, padding: 0.06 });
+const swarmShape = (config) => ({ text: config.text, font: config.font, src: config.src, area: config.area ?? AREA, padding: 0.06 });
 
 /**
  * The faint wash behind the shape.
@@ -169,7 +91,7 @@ export const swarmShape = (config) => ({ text: config.text, font: config.font, s
  * @param {number} aspect The canvas's width over its height.
  * @returns {[number, number, number]} Its middle (0–1, y up) and its reach, in heights.
  */
-export const swarmWash = (area, aspect) => [area.x + area.width / 2, 1 - area.y - area.height / 2, Math.min(area.width * aspect, area.height) * 0.6];
+const swarmWash = (area, aspect) => [area.x + area.width / 2, 1 - area.y - area.height / 2, Math.min(area.width * aspect, area.height) * 0.6];
 
 /**
  * @typedef {object} NeonFlock
@@ -188,7 +110,7 @@ export const swarmWash = (area, aspect) => [area.x + area.width / 2, 1 - area.y 
  * @param {ReturnType<typeof swarmSettings>} o The settings.
  * @returns {NeonFlock} It, with no shape yet.
  */
-export function neonFlock({ count, area, flow, scatter }) {
+function neonFlock({ count, area, flow, scatter }) {
 	const swarm = createSwarm(count);
 	const data = new Float32Array(count * STAMPS * 4);
 	for (let i = 0; i < count * STAMPS; i++) data[i * 4 + 2] = (Math.floor(i / STAMPS) * 0.618034) % 1;
@@ -233,6 +155,69 @@ export function neonFlock({ count, area, flow, scatter }) {
 	return flock;
 }
 
+/** The final pass: the trails, tone-mapped with a soft bloom, over the ground. */
+const LIGHT = `
+${WGSL_PALETTE}
+// The trails' light at a place, y up.
+fn trail(uv: vec2f) -> vec3f { return textureSampleLevel(trails, trailsSampler, vec2f(uv.x, 1.0 - uv.y), 0.0).rgb; }
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let at = vec2f(pos.x, u.res.y - pos.y);
+	let uv = at / u.res;
+	let aspect = u.res.x / u.res.y;
+	let light = trail(uv);
+	// Bloom: two rings of taps round the pixel, so the swarm glows into the dark,
+	// turned a different way at every pixel so the taps leave grain, not ghosts.
+	let px = u.ratio / u.res;
+	var bloom = vec3f(0.0);
+	let spin = fract(sin(dot(at, vec2f(12.9898, 78.233))) * 43758.5453) * 6.2832;
+	for (var i = 0; i < 6; i++) {
+		let a = f32(i) * 1.0472 + spin;
+		let o = vec2f(cos(a), sin(a)) * px;
+		bloom += trail(uv + o * 7.0) + trail(uv - o.yx * 18.0) * 0.7;
+	}
+	bloom /= 6.0;
+	// A faint wash of the palette behind the shape.
+	let d = (uv - u.wash.xy) * vec2f(aspect, 1.0);
+	var col = u.ground + pal(u.time * 0.02 + 0.3, u.pal) * exp(-dot(d, d) / (u.wash.z * u.wash.z)) * 0.045;
+	col += 1.0 - exp(-(light * 1.5 + bloom * 0.7));
+	return vec4f(col, 1.0);
+}
+`;
+
+/** Each particle: where it is (in heights, y up), a seed, its speed. */
+const PARTICLE = `
+${WGSL_PALETTE}
+fn particle(p: vec4f) -> Particle {
+	let aspect = u.res.x / u.res.y;
+	let pos = vec4f(p.x / aspect * 2.0 - 1.0, p.y * 2.0 - 1.0, 0.0, 1.0);
+	let s = p.z;
+	// Fast particles run hot: brighter, and whiter.
+	let hot = clamp(p.w * 1.6, 0.0, 1.0);
+	// Each particle is one of the palette's colours, never a blend (neon does not
+	// come in muddy in-betweens): which one runs in bands across the mark, drifting
+	// slowly, with the seed dithering the borders between them.
+	let band = (p.x * 0.5 + p.y * 0.36) * 1.6 + u.time * 0.02;
+	let c = pal(floor(band * 3.0 + fract(s * 5.31) * 0.9) / 3.0, u.pal);
+	let twinkle = 0.65 + 0.35 * sin(u.time * (1.5 + s * 3.0) + s * 50.0);
+	// The sprite is three times the core, for its halo.
+	let size = u.size * u.ratio * 3.0 * (0.7 + 0.6 * fract(s * 7.13));
+	return Particle(pos, size, mix(c, vec3f(1.0), hot * 0.5), u.gain * twinkle * (1.2 + hot * 1.8));
+}
+`;
+
+/** A neon sprite: a hot core and a faint halo round it. */
+const SPRITE = `
+@fragment fn fs(sprite: Sprite) -> @location(0) vec4f {
+	let d = sprite.at - 0.5;
+	let r = dot(d, d) * 4.0;
+	let a = (exp(-r * 16.0) + 0.16 * exp(-r * 4.0)) * (1.0 - r);
+	return vec4f(sprite.colour * max(a, 0.0) * sprite.alpha, 0.0);
+}
+`;
+
+/** The length taken for a frame no time has passed in (the first, and a still one), seconds. */
+const FRAME = 1 / 60;
+
 /**
  * Starts a neon swarm on an element: an opaque canvas inside it, filling it.
  *
@@ -242,30 +227,45 @@ export function neonFlock({ count, area, flow, scatter }) {
  */
 export function neonSwarm(el, config) {
 	const o = swarmSettings(config);
-	let palette = paletteUniform(o.colors);
+	let palette = paletteList(paletteUniform(o.colors));
 	const start = frameNow();
 	const flock = neonFlock(o);
-	/** Bumped on each resize, so a slow shape drawn for an old size is dropped. */
+	/** Bumped on each resize and when the device has gone, so a slow shape drawn for the last one is dropped. */
 	let generation = 0;
-	/** @type {import('./points.js').Points | null} */
-	let points = null;
-	/** @type {import('./feedback.js').Feedback | null} */
-	let trails = null;
+	/** What draws the particles, made for each device. */
+	/** @type {import('./points.js').Points} */
+	let points;
+	/** What they leave behind them, made for each device. */
+	/** @type {import('./feedback.js').Feedback} */
+	let trails;
+	/** Whether nothing has been drawn into the trails at this size. */
+	let blank = true;
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: LIGHT,
+		uniforms: { time: 'f32', ratio: 'f32', ground: 'vec3f', wash: 'vec3f', pal: 'array<vec3f, 3>' },
+		textures: { trails: 'linear' },
 		alpha: false,
-		setup({ gl, uniform }) {
-			points = createPoints(gl, VERTEX, SPRITE);
-			trails = createFeedback(gl, { precise: true });
-			if (!points || !trails) return false;
-			gl.uniform1i(uniform('uTrails'), 0);
-			gl.uniform3fv(uniform('uGround'), parseColor(o.background));
-			return () => trails?.dispose();
+		async setup({ gpu, set, keep }) {
+			set({ ground: parseColor(o.background) });
+			trails = keep(await createFeedback(gpu));
+			points = keep(
+				await createPoints(gpu, {
+					code: PARTICLE,
+					uniforms: { time: 'f32', ratio: 'f32', size: 'f32', gain: 'f32', pal: 'array<vec3f, 3>' },
+					sprite: SPRITE,
+					format: 'rgba16float',
+				}),
+			);
+			points.set({ size: o.size });
+			return () => void generation++;
 		},
-		resize({ canvas, still }) {
-			trails?.resize(canvas.width, canvas.height);
+		resize({ canvas, ratio, still, set }) {
 			const aspect = canvas.width / canvas.height;
+			trails.resize(canvas.width, canvas.height);
+			blank = true;
+			points.set({ res: [canvas.width, canvas.height], ratio });
+			set({ ratio, wash: swarmWash(o.area, aspect) });
 			const mine = ++generation;
 			canvasShape(swarmShape(config), canvas)
 				.then((mask) => {
@@ -275,41 +275,26 @@ export function neonSwarm(el, config) {
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
 		},
-		update({ gl, canvas, ratio, still }, now, dt) {
-			if (!points || !trails) return;
-			const t = (now - start) / 1000;
-			const aspect = canvas.width / canvas.height;
-			if (flock.homed && !still) flock.step(dt, aspect, o.scatter > 0 && canHover() ? pointerIn(el) : null);
-			if (flock.homed) points.upload(flock.stamps(dt || 1 / 60));
-			// The fade a frame, kept the same whatever the frame rate; a still frame has no trail.
-			const fade = still ? 0 : o.trail ** ((dt || 1 / 60) * 60);
-			const u = points.program.uniform;
-			const sprites = points;
-			trails.draw(fade, () => {
-				if (!flock.homed) return;
-				sprites.passes(0, () => {
-					gl.uniform2f(u('uRes'), canvas.width, canvas.height);
-					gl.uniform1f(u('uTime'), t);
-					gl.uniform1f(u('uRatio'), ratio);
-					gl.uniform1f(u('uSize'), o.size);
-					gl.uniform1f(u('uGain'), (1 - fade) / STAMPS);
-					gl.uniform3fv(u('uPal'), palette);
-				});
-			});
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, trails.texture());
+		update({ canvas, encoder, still }, now, dt) {
+			// drawn again with no time passed, the trails are left as they are
+			if (!flock.homed || !(dt > 0 || still || blank)) return;
+			if (dt > 0) flock.step(dt, canvas.width / canvas.height, o.scatter > 0 && canHover() ? pointerIn(el) : null);
+			points.upload(flock.stamps(dt || FRAME));
+			// the fade a frame, kept the same whatever the frame rate; a still frame has no trail
+			const fade = still ? 0 : o.trail ** ((dt || FRAME) * 60);
+			points.set({ time: (now - start) / 1000, pal: palette, gain: (1 - fade) / STAMPS });
+			trails.draw(encoder, fade, (render) => points.draw(render));
+			blank = false;
 		},
-		uniforms({ gl, uniform, canvas, ratio }, now) {
-			gl.uniform1f(uniform('uTime'), (now - start) / 1000);
-			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform3f(uniform('uCentre'), ...swarmWash(o.area, canvas.width / canvas.height));
-			gl.uniform3fv(uniform('uPal'), palette);
+		frame({ set, bind }, now) {
+			set({ time: (now - start) / 1000, pal: palette });
+			bind({ trails: trails.view() });
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		palette = paletteUniform(next.colors);
+		palette = paletteList(paletteUniform(next.colors));
 		if (stage.still) stage.redraw();
 	});
 	return () => {

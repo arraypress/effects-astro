@@ -5,7 +5,7 @@ import { fakeBrowser, fakeElement, settle, uniformsOf } from './fake-gpu.js';
 import { holdFrames } from '../src/runtime/loop.js';
 import { uniformBlock, uniformLayout } from '../src/runtime/uniforms.js';
 import { paperSettings, paperValues } from '../src/runtime/paper.js';
-import { loadPaperShader, paperShader, valuesFor } from '../src/runtime/paper.gpu.js';
+import { loadPaperShader, paperShader, valuesFor } from '../src/runtime/paper.js';
 import { paperSizing } from '../src/vendor/paper/sizing.js';
 import { PRESETS } from '../src/vendor/paper/presets.js';
 
@@ -17,7 +17,7 @@ const names = readdirSync(folder).filter((f) => f.endsWith('.gpu.js')).map((f) =
 const hostValues = (values, canvas = { width: 400, height: 500, pixelRatio: 2, imageAspectRatio: 1.5 }) => ({ ...canvas, isImage: true, time: 1, ...paperSizing(values, canvas) });
 
 test('every shader in WGSL loads by its name, from a path written out, beside the one it was translated from', async () => {
-	const host = readFileSync(new URL('../src/runtime/paper.gpu.js', import.meta.url), 'utf8');
+	const host = readFileSync(new URL('../src/runtime/paper.js', import.meta.url), 'utf8');
 	const originals = readdirSync(folder);
 	for (const name of names) {
 		assert.ok(host.includes(`import('../vendor/paper/shaders/${name}.gpu.js')`), name);

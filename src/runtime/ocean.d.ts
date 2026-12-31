@@ -1,6 +1,4 @@
 import type { PaletteName } from './palettes.js';
-import type { OceanQuality } from './ocean/shader.js';
-import type { OceanView } from './ocean/view.js';
 import type { WaveSet } from './ocean/waves.js';
 
 export interface OceanConfig {
@@ -30,12 +28,6 @@ export interface OceanConfig {
 	quiet?: { x?: number; y?: number; radius?: number; depth?: number } | null;
 }
 
-/** Where the sea's clock starts, seconds: the waves already built up (the still frame too). */
-export const OCEAN_START: number;
-
-/** The budget the sea is drawn with here (the full one, or a phone's), with the most pixels per CSS pixel. */
-export function oceanQuality(): OceanQuality & { ratio: number };
-
 /** The sea and where it is seen from. */
 export interface OceanSea {
 	/** The waves. */
@@ -49,15 +41,6 @@ export interface OceanSea {
 	/** How high the camera is above the water, metres: clear of the waves. */
 	height: number;
 }
-
-/** The sea and where it is seen from, worked out from the settings. */
-export function oceanSea(config: OceanConfig, quality: OceanQuality): OceanSea;
-
-/** How far the clouds have drifted with the wind at a time (seconds): x and z, in sky units. */
-export function cloudDrift(sea: OceanSea, time: number): [number, number];
-
-/** The camera: `follow` eases it towards where the pointer is taking it (seconds since the last frame), `view` is where it is now (the frame's width over its height). */
-export function oceanCamera(el: HTMLElement, sea: OceanSea): { follow(dt: number): void; view(aspect: number): OceanView };
 
 /** Starts the ocean in `el`'s canvas. Returns a function that stops it. */
 export function ocean(el: HTMLElement, config: OceanConfig): () => void;

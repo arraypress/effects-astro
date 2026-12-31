@@ -1,55 +1,68 @@
-import type { GL } from './gl.js';
+import type { Gpu, SamplerKind } from './gpu.js';
+import type { UniformValue } from './uniforms.js';
 
-/** A running full-canvas effect: its context, canvas and program. */
+/** What an effect's callbacks are given: one start of the effect on one device. */
 export interface Stage {
-	gl: GL;
+	gpu: Gpu;
 	canvas: HTMLCanvasElement;
-	program: WebGLProgram;
-	uniform(name: string): WebGLUniformLocation | null;
+	/** This frame's commands (in `update`, `frame` and `after`). */
+	encoder: GPUCommandEncoder;
+	/** Sets some of the shader's uniforms; they keep until changed. */
+	set(values: Record<string, UniformValue>): void;
+	/** Sets some of the shader's textures. */
+	bind(textures: Record<string, GPUTextureView>): void;
+	/** Has something destroyed when the stage stops (at once, if it already has). Returns it. */
+	keep<T extends { destroy(): void }>(made: T): T;
 	/** True with prefers-reduced-motion or the `still` option: one frame, redrawn on changes. */
 	still: boolean;
 	/** The pixel ratio the canvas is drawn at. */
 	ratio: number;
-	/** Draws a frame now. */
+}
+
+/** What the caller holds, from before the device is there until after it has gone. */
+export interface StageHandle {
+	canvas: HTMLCanvasElement;
+	still: boolean;
+	/** Draws a frame now (for still stages after a change); nothing before the first. */
 	redraw(): void;
 }
 
 export interface StageOptions {
-	/** The fragment shader; `uRes` (canvas size in pixels) is set for it. */
-	fragment: string;
-	/** A vertex shader of its own (position attribute at location 0). Default passes the triangle through. */
-	vertex?: string;
+	/** The effect's WGSL: a fragment entry `fs`. `u.res`, the canvas size in pixels, is set for it. Left out by an effect that is all geometry, drawn in `after` on a clear canvas. */
+	shader?: string;
+	/** What it reads as `u.name`, with their WGSL types (`res` is added). */
+	uniforms?: Record<string, string>;
+	/** The pictures it reads, each with its sampler's kind. */
+	textures?: Record<string, SamplerKind>;
 	/** Transparent (premultiplied) or opaque canvas. Default true. */
 	alpha?: boolean;
 	/** Share of the pixel ratio to draw at. Default 1. */
 	scale?: number;
-	/** Lower the resolution while frames run slow (a weak GPU), down to half; a step that does not help is taken back and adjusting stops. Default true. */
-	adaptive?: boolean;
-	/** Draw at most this many frames a second (0: every frame). A slow effect asks for 30; a recording's held frames always draw. Default 0. */
+	/** Draw at most this many frames a second (0: every frame); a recording's held frames always draw. Default 0. */
 	fps?: number;
-	/** Accept WebGL 1 without WebGL 2. Default true. */
-	webgl1?: boolean;
-	/** Smooth the edges of geometry drawn into it (multisampling): for effects that draw meshes. Default false. */
+	/** Lower the resolution while frames run slow, down to half. Default true. */
+	adaptive?: boolean;
+	/** Smooth the edges of geometry drawn into it: passes drawn in `after` then take `samples: 4`. Default false. */
 	antialias?: boolean;
+	/** Give the canvas a depth buffer, empty at the start of each frame: passes drawn in `after` then say what they do with it (`depth`). Default false. */
+	depth?: boolean;
 	/** One frame (redrawn after resizes and redraws), never the loop, as with reduced motion. Default false. */
 	still?: boolean;
-	/** Once, after the context is made; returns a clean-up, or false when the effect cannot run here (the canvas is removed). */
-	setup?(stage: Stage): (() => void) | false | void;
-	/** After each resize. */
+	/** Once a device (again on a new one if it is lost): make what belongs to it. Returns a clean-up, or false when the effect cannot run here. May wait. */
+	setup?(stage: Stage): void | false | (() => void) | Promise<void | false | (() => void)>;
+	/** After each resize, and before the first frame. */
 	resize?(stage: Stage): void;
-	/** Each frame, before the program is bound (free to run other passes). */
+	/** Each frame, first: other passes. */
 	update?(stage: Stage, now: number, dt: number): void;
-	/** Each frame, with the program bound. */
-	uniforms?(stage: Stage, now: number, dt: number): void;
-	/** Each frame, after the effect's pass: draw on top of it. */
-	after?(stage: Stage, now: number, dt: number): void;
+	/** Each frame: set the uniforms and textures that change. */
+	frame?(stage: Stage, now: number, dt: number): void;
+	/** Each frame, after the effect's shader: draw on top of it. */
+	after?(stage: Stage, now: number, dt: number, render: GPURenderPassEncoder): void;
+	/** When the effect can't run here or can't go on and the canvas has been removed: put away, or show, what goes with that. It may be called before `createStage` returns. */
+	giveUp?(): void;
 }
 
-/** Starts a full-canvas effect in `el`'s canvas. `stage` is null without WebGL (the canvas is removed). */
-export function createStage(el: HTMLElement, options: StageOptions): { stage: Stage | null; stop(): void };
+/** Starts a full-canvas WebGPU effect in `el`'s canvas, at once and by itself. `stage` is null in a browser without WebGPU (the canvas is removed, and the still stays). */
+export declare function createStage(el: HTMLElement, options: StageOptions): { stage: StageHandle | null; stop(): void };
 
-/** The frame rate a slow effect asks for (30): half a 60 Hz screen's work, nothing to see for it. */
-export declare const SLOW_FPS: number;
-
-/** A frame-rate cap: given the seconds since the last frame, the seconds to draw (the passed-over frames' with its own) or 0 to pass it over. */
-export declare function frameGate(fps: number, lead?: number): (dt: number) => number;
+export { SLOW_FPS } from './pacing.js';

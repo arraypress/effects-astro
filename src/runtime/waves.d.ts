@@ -63,20 +63,6 @@ export interface WaveBarsConfig {
 	quiet?: { x?: number; y?: number; radius?: number; depth?: number } | null;
 }
 
-/** SignalLines' settings when none are given, its colours aside. */
-export declare const LINE_DEFAULTS: Readonly<Required<Pick<SignalLinesConfig, 'pulse' | 'lines' | 'amplitude' | 'speed' | 'pulses' | 'glow' | 'grain' | 'depth' | 'bend'>>>;
-/** WaveBars' settings when none are given, its colours aside. */
-export declare const BAR_DEFAULTS: Readonly<Required<Pick<WaveBarsConfig, 'step' | 'bar' | 'height' | 'every' | 'sweep' | 'grain' | 'peaks' | 'glow' | 'scrub'>>>;
-/** Most pulses running at once. */
-export declare const PULSES: number;
-/** Texels across the colour gradient. */
-export declare const GRADIENT: number;
-/** Points across the sound's waveform. */
-export declare const WAVE_POINTS: number;
-
-/** A left-to-right gradient through some hex colours, mixed in Oklab: `GRADIENT` RGBA texels, sRGB bytes. */
-export declare function gradient(colors: string[]): Uint8Array;
-
 /** SignalLines' settings as they are drawn: the defaults in, each in its range. */
 export interface LineSettings {
 	/** The colours to start with, at least one. */
@@ -101,9 +87,6 @@ export interface LineSettings {
 	bend: number;
 }
 
-/** Fills SignalLines' settings in. */
-export declare function lineSettings(config: SignalLinesConfig): LineSettings;
-
 /** WaveBars' settings as they are drawn: the defaults in, each in its range. */
 export interface BarSettings {
 	/** The colours to start with, at least one. */
@@ -127,9 +110,6 @@ export interface BarSettings {
 	/** How much the bars under the pointer rise and light. */
 	scrub: number;
 }
-
-/** Fills WaveBars' settings in. */
-export declare function barSettings(config: WaveBarsConfig): BarSettings;
 
 /** The size of what is drawn on (CSS px), and whether it is one still frame. */
 export interface Box {
@@ -159,18 +139,6 @@ export interface LineFrame {
 	wave: Uint8Array | null;
 }
 
-/** What moves in the signal lines: their clock, the pulses, the pointer and the sound (`source`: the `audio` setting). */
-export declare function lineMotion(
-	el: HTMLElement,
-	settings: LineSettings,
-	source?: AudioSource,
-): {
-	/** Starts following the sound (not for a still frame); returns what stops it. */
-	listen(still: boolean): () => void;
-	/** Moves everything on by `dt` seconds to the time `now` (ms). */
-	read(box: Box, now: number, dt: number): LineFrame;
-};
-
 /** What the bars' shader reads for one frame. */
 export interface BarFrame {
 	/** Where this frame's grain is taken from. */
@@ -182,20 +150,6 @@ export interface BarFrame {
 	/** Each bar, a texel of four bytes: its height's 16 bits, then its peak mark's. */
 	bars: Uint8Array;
 }
-
-/** What moves in the wave bars: their heights and peak marks, the playhead, the pointer and the sound (`source`: the `audio` setting). */
-export declare function barMotion(
-	el: HTMLElement,
-	settings: BarSettings,
-	source?: AudioSource,
-): {
-	/** Starts following the sound (not for a still frame); returns what stops it. */
-	listen(still: boolean): () => void;
-	/** Fits the bars to a width (CSS px); gives how many there are. */
-	resize(width: number): number;
-	/** Moves everything on by `dt` seconds to the time `now` (ms). */
-	read(box: Box, now: number, dt: number): BarFrame;
-};
 
 /** Starts signal lines in `el`'s canvas (WebGL; the canvas is removed without it). Returns a function that stops it. */
 export function signalLines(el: HTMLElement, config: SignalLinesConfig): () => void;

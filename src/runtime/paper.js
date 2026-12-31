@@ -18,18 +18,19 @@
  * `gradient` makes one from colours when there is no picture.
  *
  * Each shader is its own module, loaded when used, so a page pays only for
- * the shaders on it. Needs WebGL 2; without it the element's background
+ * the shaders on it. Needs WebGPU; without it the element's background
  * shows. With prefers-reduced-motion, one still frame.
  */
 
 import { createStage } from './stage.js';
+import { gpuBytes, gpuImage } from './texture.js';
+import { uniformLayout } from './uniforms.js';
+import { paperSizing } from '../vendor/paper/sizing.js';
 import { watchColors } from './mount.js';
-import { loadImage, imageTexture } from './image.js';
-import { vertexShaderSource } from '../vendor/paper/vertex-shader.js';
+import { loadImage } from './image.js';
 import { getShaderColorFromString } from '../vendor/paper/get-shader-color-from-string.js';
 import { getShaderNoiseTexture } from '../vendor/paper/get-shader-noise-texture.js';
 import { PRESETS, ENUMS, RENAMES, FITS } from '../vendor/paper/presets.js';
-import { frameNow } from './loop.js';
 
 /**
  * @typedef {object} PaperConfig
@@ -44,74 +45,14 @@ import { frameNow } from './loop.js';
  * @property {number} [scale=1] Share of the pixel ratio drawn at.
  */
 
-/**
- * Each shader's module, loaded on first use, in its own chunk. The paths
- * are literals, not built from the name: a bundler gives a literal path its
- * own chunk, but leaves a template path in a package as it is (Vite's
- * dynamic-import-vars skips node_modules), and the built site 404s on it.
- */
-const LOADERS = {
-	'color-panels': () => import('../vendor/paper/shaders/color-panels.js'),
-	dithering: () => import('../vendor/paper/shaders/dithering.js'),
-	'dot-grid': () => import('../vendor/paper/shaders/dot-grid.js'),
-	'dot-orbit': () => import('../vendor/paper/shaders/dot-orbit.js'),
-	'fluted-glass': () => import('../vendor/paper/shaders/fluted-glass.js'),
-	'gem-smoke': () => import('../vendor/paper/shaders/gem-smoke.js'),
-	'god-rays': () => import('../vendor/paper/shaders/god-rays.js'),
-	'grain-gradient': () => import('../vendor/paper/shaders/grain-gradient.js'),
-	'halftone-cmyk': () => import('../vendor/paper/shaders/halftone-cmyk.js'),
-	'halftone-dots': () => import('../vendor/paper/shaders/halftone-dots.js'),
-	heatmap: () => import('../vendor/paper/shaders/heatmap.js'),
-	'image-dithering': () => import('../vendor/paper/shaders/image-dithering.js'),
-	'lens-distortion': () => import('../vendor/paper/shaders/lens-distortion.js'),
-	'liquid-metal': () => import('../vendor/paper/shaders/liquid-metal.js'),
-	'mesh-gradient': () => import('../vendor/paper/shaders/mesh-gradient.js'),
-	metaballs: () => import('../vendor/paper/shaders/metaballs.js'),
-	'neuro-noise': () => import('../vendor/paper/shaders/neuro-noise.js'),
-	'paper-texture': () => import('../vendor/paper/shaders/paper-texture.js'),
-	'perlin-noise': () => import('../vendor/paper/shaders/perlin-noise.js'),
-	'pulsing-border': () => import('../vendor/paper/shaders/pulsing-border.js'),
-	'simplex-noise': () => import('../vendor/paper/shaders/simplex-noise.js'),
-	'smoke-ring': () => import('../vendor/paper/shaders/smoke-ring.js'),
-	spiral: () => import('../vendor/paper/shaders/spiral.js'),
-	'static-mesh-gradient': () => import('../vendor/paper/shaders/static-mesh-gradient.js'),
-	'static-radial-gradient': () => import('../vendor/paper/shaders/static-radial-gradient.js'),
-	swirl: () => import('../vendor/paper/shaders/swirl.js'),
-	voronoi: () => import('../vendor/paper/shaders/voronoi.js'),
-	warp: () => import('../vendor/paper/shaders/warp.js'),
-	water: () => import('../vendor/paper/shaders/water.js'),
-	waves: () => import('../vendor/paper/shaders/waves.js'),
-};
-
 /** The shaders that sample their picture blurred (mip levels), as Paper's React components set up. */
-export const MIPMAPPED = new Set(['fluted-glass', 'gem-smoke', 'heatmap', 'liquid-metal', 'lens-distortion', 'paper-texture', 'water']);
+const MIPMAPPED = new Set(['fluted-glass', 'gem-smoke', 'heatmap', 'liquid-metal', 'lens-distortion', 'paper-texture', 'water']);
 
 /** The shaders whose picture preparation reads a dark shape: given a black silhouette, so a white or coloured logo works. */
 const SILHOUETTE = new Set(['heatmap']);
 
 /** Settings that are not uniforms: they steer the host. */
 const HOST = new Set(['speed', 'frame']);
-
-/**
- * A shader's module name as its export's prefix: `god-rays` → `godRays`.
- *
- * @param {string} name The file name.
- * @returns {string} camelCase.
- */
-const camel = (name) => name.replace(/-(\w)/g, (_, c) => c.toUpperCase());
-
-/**
- * A shader's module, by name.
- *
- * @param {string} name The shader (`mesh-gradient`, `gem-smoke`…).
- * @returns {Promise<Record<string, any>>} Its module: the fragment shader and any picture helper.
- * @throws {TypeError} When there is no shader by that name.
- */
-async function load(name) {
-	const loader = Object.hasOwn(LOADERS, name) ? LOADERS[/** @type {keyof typeof LOADERS} */ (name)] : undefined;
-	if (!loader) throw new TypeError(`No Paper shader "${name}" (there are ${Object.keys(LOADERS).join(', ')})`);
-	return loader();
-}
 
 /**
  * The shader's settings: its preset (the named one or its first), with the
@@ -247,7 +188,7 @@ function gradientImage(colors, angle) {
  * @returns {Promise<{ image?: HTMLImageElement, noiseTexture?: HTMLImageElement }>} Those there are, loaded.
  * @throws {Error} When the image can't be loaded.
  */
-export async function paperPictures(config, { image, noiseTexture, prepare }) {
+async function paperPictures(config, { image, noiseTexture, prepare }) {
 	/** @type {{ image?: HTMLImageElement, noiseTexture?: HTMLImageElement }} */
 	const pictures = {};
 	if (image) {
@@ -276,7 +217,7 @@ export async function paperPictures(config, { image, noiseTexture, prepare }) {
  * @param {Promise<() => void>} starting It: how to stop it, once it has started. A failure is a warning.
  * @returns {() => void} Stops it, at once or as soon as it has started.
  */
-export function stoppable(starting) {
+function stoppable(starting) {
 	let stopped = false;
 	let stop = () => {};
 	starting
@@ -288,6 +229,67 @@ export function stoppable(starting) {
 	return () => {
 		stopped = true;
 		stop();
+	};
+}
+
+/** @typedef {import('../vendor/paper/wgsl.js').PaperShader} PaperShader */
+
+/**
+ * Each shader, loaded on first use, in its own chunk. The paths are written
+ * out, not built from the name: a bundler leaves a path it can't read as it
+ * is, and the built site would have no file there.
+ *
+ * @type {Record<string, () => Promise<PaperShader>>}
+ */
+const LOADERS = {
+	dithering: () => import('../vendor/paper/shaders/dithering.js').then((m) => m.dithering),
+	'fluted-glass': () => import('../vendor/paper/shaders/fluted-glass.js').then((m) => m.flutedGlass),
+	'gem-smoke': () => import('../vendor/paper/shaders/gem-smoke.js').then((m) => m.gemSmoke),
+	'god-rays': () => import('../vendor/paper/shaders/god-rays.js').then((m) => m.godRays),
+	'grain-gradient': () => import('../vendor/paper/shaders/grain-gradient.js').then((m) => m.grainGradient),
+	'mesh-gradient': () => import('../vendor/paper/shaders/mesh-gradient.js').then((m) => m.meshGradient),
+	'neuro-noise': () => import('../vendor/paper/shaders/neuro-noise.js').then((m) => m.neuroNoise),
+	'paper-texture': () => import('../vendor/paper/shaders/paper-texture.js').then((m) => m.paperTexture),
+	'pulsing-border': () => import('../vendor/paper/shaders/pulsing-border.js').then((m) => m.pulsingBorder),
+	warp: () => import('../vendor/paper/shaders/warp.js').then((m) => m.warp),
+};
+
+/** The settings a shader reads under another name, as WGSL keeps theirs for itself. */
+const RENAMED = /** @type {Record<string, string>} */ ({ type: 'kind' });
+
+/** What fills up a list of colours shorter than the shader's: nothing reads it. */
+const NO_COLOR = [0, 0, 0, 0];
+
+/**
+ * A shader, by name.
+ *
+ * @param {string} name The shader (`mesh-gradient`, `gem-smoke`…).
+ * @returns {Promise<PaperShader>} It.
+ * @throws {TypeError} When there is no shader by that name.
+ */
+export async function loadPaperShader(name) {
+	if (!Object.hasOwn(LOADERS, name)) throw new TypeError(`No Paper shader "${name}" (there are ${Object.keys(LOADERS).join(', ')})`);
+	return LOADERS[name]();
+}
+
+/**
+ * Picks out what a shader reads. A list of colours is made as long as the shader's, which has room for so many.
+ *
+ * @param {PaperShader['uniforms']} uniforms The settings it lists.
+ * @returns {(values: Record<string, any>) => Record<string, import('./uniforms.js').UniformValue>} Given some values, those it reads, as it reads them.
+ */
+export function valuesFor(uniforms) {
+	const { fields } = uniformLayout(uniforms);
+	return (values) => {
+		/** @type {Record<string, import('./uniforms.js').UniformValue>} */
+		const out = {};
+		for (const [setting, value] of Object.entries(values)) {
+			const name = RENAMED[setting] ?? setting;
+			const field = fields[name];
+			if (!field) continue;
+			out[name] = field.type.startsWith('array') ? Array.from({ length: field.runs }, (_, i) => value[i] ?? NO_COLOR) : value;
+		}
+		return out;
 	};
 }
 
@@ -303,86 +305,56 @@ export function paperShader(el, config) {
 }
 
 /**
- * Loads the shader and its pictures, then starts it.
+ * Loads the shader, then starts it.
  *
  * @param {HTMLElement} el The element.
  * @param {PaperConfig} config The settings.
  * @returns {Promise<() => void>} Stops it.
  */
 async function start(el, config) {
-	const module = await load(config.shader);
-	const fragment = module[`${camel(config.shader)}FragmentShader`];
-	if (!fragment) throw new Error(`No fragment shader in Paper's "${config.shader}"`);
-	let settings = paperSettings(config);
-
-	const prepare = module[Object.keys(module).find((k) => k.startsWith('toProcessed')) ?? ''];
-	const found = await paperPictures(config, { image: fragment.includes('u_image'), noiseTexture: fragment.includes('u_noiseTexture'), prepare });
-	/** @type {Record<string, HTMLImageElement>} */
-	const pictures = Object.fromEntries(Object.entries(found).map(([name, img]) => [`u_${name}`, img]));
-
-	const startTime = frameNow();
-	/** @type {Map<string, { type: number, size: number, location: WebGLUniformLocation }>} */
-	const active = new Map();
+	const { shader, uniforms, textures = {}, prepare } = await loadPaperShader(config.shader);
+	const read = valuesFor(uniforms);
+	const settings = paperSettings(config);
+	const values = paperValues(config.shader, settings);
+	const { speed = 1, frame: from = 0 } = settings;
+	const timed = 'time' in uniforms;
+	/** The colours it has now: a live change replaces them. */
+	let colors = read({ colors: values.colors, colorsCount: values.colorsCount });
+	/** @type {ReturnType<typeof paperPictures> | null} Loaded once, whatever happens to the device. */
+	let pictures = null;
+	let imageAspectRatio = 1;
+	/** @type {number | null} The time of its first frame, ms: it starts from there, however long its pictures took. */
+	let startTime = null;
 
 	const { stage, stop } = createStage(el, {
-		fragment,
-		vertex: vertexShaderSource,
-		webgl1: false,
+		shader,
+		uniforms,
+		textures,
 		scale: config.scale ?? 1,
-		setup({ gl, program }) {
-			const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
-			for (let i = 0; i < count; i++) {
-				const info = /** @type {WebGLActiveInfo} */ (gl.getActiveUniform(program, i));
-				const name = info.name.replace(/\[0\]$/, '');
-				const location = gl.getUniformLocation(program, info.name);
-				if (location) active.set(name, { type: info.type, size: info.size, location });
-			}
-			// The pictures, each on its own unit, with its aspect ratio where the shader wants it.
-			let unit = 0;
-			for (const [name, img] of Object.entries(pictures)) {
-				const slot = active.get(name);
-				if (!slot) continue;
-				gl.activeTexture(gl.TEXTURE0 + unit);
-				imageTexture(gl, img, { mipmap: name === 'u_image' && MIPMAPPED.has(config.shader) });
-				gl.uniform1i(slot.location, unit);
-				const ratio = active.get(`${name}AspectRatio`);
-				if (ratio) gl.uniform1f(ratio.location, img.naturalWidth / img.naturalHeight);
-				unit++;
-			}
-			const isImage = active.get('u_isImage');
-			if (isImage) gl.uniform1i(isImage.location, pictures.u_image ? 1 : 0);
+		async setup({ gpu, set, bind, keep }) {
+			const { image, noiseTexture } = await (pictures ??= paperPictures(config, { image: 'image' in textures, noiseTexture: 'noiseTexture' in textures, prepare }));
+			// without a picture, one clear pixel
+			if ('image' in textures) bind({ image: keep(image ? await gpuImage(gpu, image, { mipmap: MIPMAPPED.has(config.shader) }) : gpuBytes(gpu)).view });
+			if ('noiseTexture' in textures) bind({ noiseTexture: keep(noiseTexture ? await gpuImage(gpu, noiseTexture) : gpuBytes(gpu)).view });
+			if (image) imageAspectRatio = image.naturalWidth / image.naturalHeight;
+			set(read({ ...values, isImage: !!image }));
 		},
-		uniforms({ gl, canvas, ratio }, now) {
-			/**
-			 * Sets one uniform by its declared type.
-			 *
-			 * @param {string} name The uniform.
-			 * @param {any} value Its value.
-			 */
-			const set = (name, value) => {
-				const slot = active.get(name);
-				if (!slot || value === undefined) return;
-				const { type, location } = slot;
-				if (type === gl.FLOAT) gl.uniform1f(location, Number(value));
-				else if (type === gl.BOOL || type === gl.INT) gl.uniform1i(location, value ? Number(value) : 0);
-				else if (type === gl.FLOAT_VEC2) gl.uniform2fv(location, value);
-				else if (type === gl.FLOAT_VEC3) gl.uniform3fv(location, value.slice(0, 3));
-				else if (type === gl.FLOAT_VEC4) {
-					const flat = Array.isArray(value[0]) ? value.flat() : value;
-					if (flat.length) gl.uniform4fv(location, flat);
-				}
-			};
-			const time = ((now - startTime) / 1000) * (settings.speed ?? 1) + (settings.frame ?? 0) / 1000;
-			set('u_time', time);
-			set('u_resolution', [canvas.width, canvas.height]);
-			set('u_pixelRatio', ratio);
-			for (const [name, value] of Object.entries(paperUniforms(config.shader, settings))) set(name, value);
+		resize({ set, canvas: { width, height }, ratio }) {
+			const canvas = { width, height, pixelRatio: ratio, imageAspectRatio };
+			set(read({ ...canvas, ...paperSizing(/** @type {any} */ (values), canvas) }));
+		},
+		frame({ set, still }, now) {
+			set(colors);
+			startTime ??= now;
+			// a still keeps to its moment, whenever it is drawn again
+			const seconds = still ? 0 : (now - startTime) / 1000;
+			if (timed) set({ time: seconds * speed + from / 1000 });
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		settings = { ...settings, colors: next.colors };
+		colors = read(paperValues(config.shader, { colors: next.colors }));
 		if (stage.still) stage.redraw();
 	});
 	return () => {

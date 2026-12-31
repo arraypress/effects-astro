@@ -25,8 +25,8 @@ export interface ShaderBackgroundConfig {
 	lazy?: boolean | string;
 }
 
-/** Every shader background's fragment shader, by name. */
-export const SHADER_BACKGROUNDS: Record<ShaderBackgroundName, string>;
+/** Every shader background's shader and the settings it reads, by name. */
+export const SHADER_BACKGROUNDS: Record<ShaderBackgroundName, BackgroundShader>;
 
 /** Reads `#rgb`, `#rrggbb` or `rgb()`/`rgba()`; null for anything else. */
 export function readColor(value: string): Rgb | null;
@@ -37,14 +37,17 @@ export function shaderBackgroundPalette(from: { accent?: string; background?: st
 /** Speed (0–4, default 1), intensity (0–2, default 1) and the still frame (default 12), read and clamped. */
 export function shaderBackgroundSettings(config: Partial<ShaderBackgroundConfig>): { speed: number; intensity: number; frame: number };
 
-/** The CSS `background` that stands in without WebGL: soft pools of the first and third colours. */
+/** The CSS `background` that stands in without WebGPU: soft pools of the first and third colours. */
 export function shaderBackgroundFallback(palette: Rgb[]): string;
 
 /** The four colours now: the accent and background tokens as the element sees them, under the `colors` or `palette` given. */
 export function livePalette(el: HTMLElement, config: { colors?: string[]; palette?: string }): [Rgb, Rgb, Rgb, Rgb];
 
-/** How a shader background leans towards the pointer: call it once a frame for where the smoothed pointer is (0–1 from the bottom left) and how present it is (0–1). */
-export function backgroundPointer(el: HTMLElement, interactive: boolean): (still: boolean) => { mouse: [number, number]; pointer: number };
-
 /** Starts a shader background in `el`'s canvas. Returns a function that stops it. */
 export function shaderBackground(el: HTMLElement, config: ShaderBackgroundConfig): () => void;
+
+/** A shader background's fragment shader (WGSL), and the settings it reads as `u.name` with their WGSL types. */
+export interface BackgroundShader {
+	uniforms: Record<string, string>;
+	shader: string;
+}

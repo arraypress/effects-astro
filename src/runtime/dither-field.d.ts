@@ -38,7 +38,7 @@ export interface DitherFieldConfig {
 }
 
 /** The settings' defaults, shared by the shader and `ditherDots`. */
-export declare const DITHER_DEFAULTS: {
+export const DITHER_DEFAULTS: {
 	dot: number;
 	scale: number;
 	contrast: number;
@@ -52,41 +52,23 @@ export declare const DITHER_DEFAULTS: {
 	origin: [number, number];
 };
 
-/** The dither's zones on the field's 0–1 value and how the rings reach it (each is explained in the module). */
-export declare const ZONES: {
-	edge: number;
-	core: number;
-	bias: number;
-	inner: number;
-	fuzz: number;
-	gain: number;
-	lift: number;
-	warp: number;
-	warpScale: number;
-	fadeFrom: number;
-	fadeTo: number;
-};
-
-/** Where on the ring signal an offset starts it, so two cards ripple apart. */
-export declare function phaseOf(offset: [number, number] | undefined): number;
-
 /** The 8×8 Bayer threshold at a dot, 0–63/64 (it repeats every 8 dots). */
-export declare function bayer(x: number, y: number): number;
+export function bayer(x: number, y: number): number;
 
 /** The smooth 1-D noise the rings are cut from, 0–1; one lattice step is one ring's spacing. */
-export declare function ripplePulse(s: number): number;
+export function ripplePulse(s: number): number;
 
 /** How strong the ring is `d` widths from the origin at `time` seconds, 0–1 before `ripple` scales it. */
-export declare function rippleAt(d: number, time: number, config?: DitherFieldConfig): number;
+export function rippleAt(d: number, time: number, config?: DitherFieldConfig): number;
 
 /** One frame dot for dot, as the shader draws it on a target exactly `cols` by `rows` dots: −1 empty, or a tone 0 (edge) to 1 (core). */
-export declare function ditherDots(config: DitherFieldConfig, cols: number, rows: number, time?: number): number[][];
+export function ditherDots(config: DitherFieldConfig, cols: number, rows: number, time?: number): number[][];
 
 /** The two colours as the shader takes them: the dim edge's and the bright core's. */
-export declare function ditherColors(config: DitherFieldConfig): [string, string];
+export function ditherColors(config: DitherFieldConfig): [string, string];
 
-/** A CSS `background` that stands in for the field before the shader starts and without WebGL. */
-export declare function ditherStill(config: DitherFieldConfig): string;
+/** A CSS `background` that stands in for the field before the shader starts and without WebGPU. */
+export function ditherStill(config: DitherFieldConfig): string;
 
 /** Starts the field on an element (its first canvas is drawn into, one pixel a dot). Returns a function that stops it. */
-export declare function ditherField(el: HTMLElement, config: DitherFieldConfig): () => void;
+export function ditherField(el: HTMLElement, config: DitherFieldConfig): () => void;

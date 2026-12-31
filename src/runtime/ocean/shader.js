@@ -1,8 +1,8 @@
 /**
  * @module @arraypress/effects-astro/ocean/shader
  *
- * The ocean's fragment shader (GLSL ES 1.00): open sea to the horizon
- * under an analytic sky, one pass, every pixel its own ray.
+ * The ocean's fragment shader, in WGSL: open sea to the horizon under an
+ * analytic sky, one pass, every pixel its own ray.
  *
  * The sea is a heightfield: a sum of directional waves with sharp crests
  * and long troughs (each `exp(S·(sin θ - 1))`, a trochoid's profile), the
@@ -25,8 +25,7 @@
  * dithered against banding.
  */
 
-import { GLSL_OKLAB } from '../color.js';
-import { GLSL_NOISE, GLSL_QUIET } from '../glsl.js';
+import { WGSL_NOISE, WGSL_OKLAB, WGSL_QUIET } from '../wgsl.js';
 
 /**
  * @typedef {object} OceanQuality
@@ -37,71 +36,92 @@ import { GLSL_NOISE, GLSL_QUIET } from '../glsl.js';
  */
 
 /**
- * The fragment shader for a quality: the loops are fixed at compile time.
+ * What the shader reads, as `u.name`, for a quality.
  *
  * @param {OceanQuality} quality The budget.
+ * @returns {Record<string, string>} Each setting's name and WGSL type.
+ */
+export function oceanUniforms({ waves }) {
+	return {
+		eye: 'vec3f',
+		right: 'vec3f',
+		up: 'vec3f',
+		fwd: 'vec3f',
+		lens: 'vec2f', // the focal length and the shift, in units of the frame's height
+		shape: `array<vec4f, ${waves}>`,
+		motion: `array<vec4f, ${Math.ceil(waves / 2)}>`, // two waves to an item: each one's phase and sharpness
+		crest: 'f32',
+		slope: 'f32',
+		sun: 'vec3f',
+		light: 'vec3f',
+		power: 'f32',
+		size: 'f32',
+		zenith: 'vec3f',
+		horizon: 'vec3f',
+		glow: 'vec3f',
+		deep: 'vec3f',
+		scatter: 'vec3f',
+		cloud: 'vec3f',
+		haze: 'f32',
+		exposure: 'f32',
+		stars: 'f32',
+		clouds: 'f32',
+		foam: 'f32',
+		time: 'f32',
+		drift: 'vec2f',
+		wind: 'vec2f',
+		quiet: 'vec4f',
+	};
+}
+
+/**
+ * The fragment shader for a quality: the loops are fixed at compile time.
+ *
+ * @param {OceanQuality} quality The budget (an even number of waves).
  * @returns {string} The shader.
  */
 export function oceanShader({ waves, geometry, steps, refine }) {
 	return `
-precision highp float;
-#define WAVES ${waves}
-#define GEO ${geometry}
-#define STEPS ${steps}
-#define REFINE ${refine}
-#define EARTH 6371000.0
-#define DRAG 0.32
-#define ANISO 6.0
-#define SHARP 0.09
-#define PI 3.14159265
-uniform vec2 uRes;
-uniform vec3 uEye;
-uniform vec3 uRight;
-uniform vec3 uUp;
-uniform vec3 uFwd;
-uniform vec2 uLens;
-uniform vec4 uShape[WAVES];
-uniform vec2 uMotion[WAVES];
-uniform float uCrest;
-uniform float uSlope;
-uniform vec3 uSun;
-uniform vec3 uLight;
-uniform float uPower;
-uniform float uSize;
-uniform vec3 uZenith;
-uniform vec3 uHorizon;
-uniform vec3 uGlow;
-uniform vec3 uDeep;
-uniform vec3 uScatter;
-uniform vec3 uCloud;
-uniform float uHaze;
-uniform float uExposure;
-uniform float uStars;
-uniform float uClouds;
-uniform float uFoam;
-uniform float uTime;
-uniform vec2 uDrift;
-uniform vec2 uWind;
-${GLSL_OKLAB}
-${GLSL_NOISE}
-${GLSL_QUIET}
+// The waves, the ones the surface is lifted by, the steps to it, and the halvings that settle where it is hit.
+const WAVES = ${waves};
+const GEO = ${geometry};
+const STEPS = ${steps};
+const REFINE = ${refine};
+// The Earth's radius, m.
+const EARTH = 6371000.0;
+// How far a wave pulls the smaller ones after it towards its crest.
+const DRAG = 0.32;
+// The most a pixel's footprint on the water counts as stretched, times its width.
+const ANISO = 6.0;
+// How rough the water is where every wave is drawn.
+const SHARP = 0.09;
+const PI = 3.14159265;
+${WGSL_OKLAB}
+${WGSL_NOISE}
+${WGSL_QUIET}
 
-// The scene's colours in linear light, converted once a pixel in main().
-vec3 cZenith, cHorizon, cGlow, cLight, cDeep, cScatter, cCloud;
+// The scene's colours in linear light, converted once a pixel in fs().
+var<private> cZenith: vec3f;
+var<private> cHorizon: vec3f;
+var<private> cGlow: vec3f;
+var<private> cLight: vec3f;
+var<private> cDeep: vec3f;
+var<private> cScatter: vec3f;
+var<private> cCloud: vec3f;
 
 // Krzysztof Narkowicz's fit of the ACES filmic tone curve (2015).
-vec3 aces(vec3 x) {
-	return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+fn aces(x: vec3f) -> vec3f {
+	return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
 }
 
 // The sky without its clouds or sun disc: the horizon's haze rising into
 // the zenith, and the sun's glow, wide and low along the horizon.
-vec3 skyBase(vec3 rd) {
-	float y = max(rd.y, 0.0);
-	float mu = max(dot(rd, uSun), 0.0);
+fn skyBase(rd: vec3f) -> vec3f {
+	let y = max(rd.y, 0.0);
+	let mu = max(dot(rd, u.sun), 0.0);
 	// The horizon's band is deeper towards the sun, thinner away from it.
-	vec3 col = mix(cHorizon, cZenith, 1.0 - exp(-y * mix(16.0, 7.0, mu * mu)));
-	float low = exp(-y * 9.0);
+	var col = mix(cHorizon, cZenith, 1.0 - exp(-y * mix(16.0, 7.0, mu * mu)));
+	let low = exp(-y * 9.0);
 	col += cGlow * (0.3 * pow(mu, 8.0) * (0.25 + low) + 0.5 * pow(mu, 90.0) + 0.06 * low * mu);
 	return col;
 }
@@ -110,66 +130,68 @@ vec3 skyBase(vec3 rd) {
 // perspective, so it crowds into streaks towards the horizon, torn into
 // wisps at its edges. Reflections, blurred by the waves, take a cheaper
 // warp (fine 0).
-float cloudAt(vec3 rd, float fine) {
-	if (uClouds <= 0.0 || rd.y <= 0.0) return 0.0;
-	vec2 q = rd.xz / (rd.y + 0.04) * 0.7 + uDrift;
-	q = vec2(dot(q, vec2(uWind.y, -uWind.x)), dot(q, uWind) * 1.8);
-	float n = fbm(q * 0.4 + (fine > 0.0 ? fbm(q * 0.25 + 7.0) : noise(q * 0.25 + 7.0)) * 1.6);
-	float cover = smoothstep(0.56 - 0.14 * uClouds, 0.8, n) * (0.5 + 0.5 * noise(q * 3.3));
+fn cloudAt(rd: vec3f, fine: f32) -> f32 {
+	if (u.clouds <= 0.0 || rd.y <= 0.0) { return 0.0; }
+	let sheet = rd.xz / (rd.y + 0.04) * 0.7 + u.drift;
+	let q = vec2f(dot(sheet, vec2f(u.wind.y, -u.wind.x)), dot(sheet, u.wind) * 1.8);
+	var warp: f32;
+	if (fine > 0.0) { warp = fbm(q * 0.25 + 7.0); } else { warp = noise(q * 0.25 + 7.0); }
+	let n = fbm(q * 0.4 + warp * 1.6);
+	let cover = smoothstep(0.56 - 0.14 * u.clouds, 0.8, n) * (0.5 + 0.5 * noise(q * 3.3));
 	return cover * smoothstep(0.0, 0.12, rd.y);
 }
 
 // The clouds' colour along a ray: shaded underneath, their undersides lit
 // warm low down, their edges bright towards the sun.
-vec3 cloudColor(vec3 rd, float cover) {
-	float mu = max(dot(rd, uSun), 0.0);
-	float low = exp(-max(rd.y, 0.0) * 4.0);
-	return cCloud + cGlow * (0.45 * low * (0.3 + 0.7 * mu)) + cLight * uPower * 0.12 * pow(mu, 14.0) * (1.3 - cover);
+fn cloudColor(rd: vec3f, cover: f32) -> vec3f {
+	let mu = max(dot(rd, u.sun), 0.0);
+	let low = exp(-max(rd.y, 0.0) * 4.0);
+	return cCloud + cGlow * (0.45 * low * (0.3 + 0.7 * mu)) + cLight * u.power * 0.12 * pow(mu, 14.0) * (1.3 - cover);
 }
 
 // Stars: a sparse grid of points, each a pixel or two across, twinkling.
-float starsAt(vec3 rd, float pix) {
-	if (uStars <= 0.0 || rd.y <= 0.0) return 0.0;
-	vec2 sp = vec2(atan(rd.z, rd.x), rd.y) * 160.0;
-	vec2 cell = floor(sp);
-	float r = hash(cell);
-	if (r < 0.982) return 0.0;
-	vec2 at = vec2(hash(cell + 3.1), hash(cell + 7.7)) * 0.6 + 0.2;
-	float d = length(fract(sp) - at) / (pix * 160.0);
-	float twinkle = 0.7 + 0.3 * sin(uTime * (2.0 + 3.0 * r) + r * 40.0);
-	return smoothstep(1.4, 0.0, d) * (r - 0.982) * 55.0 * twinkle * smoothstep(0.02, 0.25, rd.y) * uStars;
+fn starsAt(rd: vec3f, pix: f32) -> f32 {
+	if (u.stars <= 0.0 || rd.y <= 0.0) { return 0.0; }
+	let sp = vec2f(atan2(rd.z, rd.x), rd.y) * 160.0;
+	let cell = floor(sp);
+	let r = hash(cell);
+	if (r < 0.982) { return 0.0; }
+	let at = vec2f(hash(cell + 3.1), hash(cell + 7.7)) * 0.6 + 0.2;
+	let d = length(fract(sp) - at) / (pix * 160.0);
+	let twinkle = 0.7 + 0.3 * sin(u.time * (2.0 + 3.0 * r) + r * 40.0);
+	return (1.0 - smoothstep(0.0, 1.4, d)) * (r - 0.982) * 55.0 * twinkle * smoothstep(0.02, 0.25, rd.y) * u.stars;
 }
 
 // The whole sky along a ray: gradient, glow, clouds, and the sun or moon.
-vec3 skyColor(vec3 rd, float pix) {
-	vec3 col = skyBase(rd);
-	float cover = cloudAt(rd, 1.0);
+fn skyColor(rd: vec3f, pix: f32) -> vec3f {
+	var col = skyBase(rd);
+	let cover = cloudAt(rd, 1.0);
 	col = mix(col, cloudColor(rd, cover), cover);
-	float mu = dot(rd, uSun);
-	float angle = sqrt(max(2.0 * (1.0 - mu), 0.0));
-	float disc = smoothstep(uSize, uSize * 0.8, angle);
+	let mu = dot(rd, u.sun);
+	let angle = sqrt(max(2.0 * (1.0 - mu), 0.0));
+	let disc = 1.0 - smoothstep(u.size * 0.8, u.size, angle);
 	if (disc > 0.0) {
-		float edge = angle / uSize;
-		float limb = 1.0 - 0.45 * (1.0 - sqrt(max(1.0 - edge * edge, 0.0)));
+		let edge = angle / u.size;
+		var limb = 1.0 - 0.45 * (1.0 - sqrt(max(1.0 - edge * edge, 0.0)));
 		// The moon is mottled; the sun only darkens at its limb.
-		vec3 local = rd - uSun;
-		limb *= mix(1.0, 0.8 + 0.25 * noise(local.xy / uSize * 2.5 + 4.0), uStars);
-		col += cLight * uPower * 0.7 * disc * limb * (1.0 - 0.9 * cover);
+		let local = rd - u.sun;
+		limb *= mix(1.0, 0.8 + 0.25 * noise(local.xy / u.size * 2.5 + 4.0), u.stars);
+		col += cLight * u.power * 0.7 * disc * limb * (1.0 - 0.9 * cover);
 	}
 	// The bloom a lens sees round it.
-	float m = max(mu, 0.0);
-	col += cLight * uPower * (0.03 * pow(m, 700.0) + 0.12 * pow(m, 7000.0)) * (1.0 - 0.7 * cover);
-	col += vec3(0.8, 0.88, 1.0) * starsAt(rd, pix) * (1.0 - cover);
+	let m = max(mu, 0.0);
+	col += cLight * u.power * (0.03 * pow(m, 700.0) + 0.12 * pow(m, 7000.0)) * (1.0 - 0.7 * cover);
+	col += vec3f(0.8, 0.88, 1.0) * starsAt(rd, pix) * (1.0 - cover);
 	return col;
 }
 
 // How far along a ray it meets the sea's mean surface raised by level, a
 // sphere the Earth's size; -1 when it misses. The stable root of
 // above + rd.y·t + t²/(2R) = 0.
-float toLevel(vec3 ro, vec3 rd, float level) {
-	float above = ro.y - level;
-	float disc = rd.y * rd.y - 2.0 * above / EARTH;
-	if (rd.y >= 0.0 || disc < 0.0) return -1.0;
+fn toLevel(ro: vec3f, rd: vec3f, level: f32) -> f32 {
+	let above = ro.y - level;
+	let disc = rd.y * rd.y - 2.0 * above / EARTH;
+	if (rd.y >= 0.0 || disc < 0.0) { return -1.0; }
 	return 2.0 * above / (-rd.y + sqrt(disc));
 }
 
@@ -178,98 +200,110 @@ float toLevel(vec3 ro, vec3 rd, float level) {
 // Along it, the footprint stretches as the ray grazes the surface; the
 // stretch is capped at ANISO times its width, or only the waves running
 // across the view would survive into the distance, as a fan of stripes.
-vec4 footprint(float t, vec3 rd, float pix, float grazing) {
-	vec2 along = normalize(rd.xz + vec2(0.0, 1e-6));
-	float stretch = t * pix / max(grazing, 0.015);
-	return vec4(along, max(t * pix, stretch / ANISO), stretch);
+fn footprint(t: f32, rd: vec3f, pix: f32, grazing: f32) -> vec4f {
+	let along = normalize(rd.xz + vec2f(0.0, 1e-6));
+	let stretch = t * pix / max(grazing, 0.015);
+	return vec4f(along, max(t * pix, stretch / ANISO), stretch);
 }
 
 // How much of a wave a footprint keeps: all of it while the wave spans
 // several footprints, none once it is shorter than about four.
-float keep(vec4 w, vec4 foot) {
-	vec2 seen = vec2(dot(w.xy, vec2(-foot.y, foot.x)) * foot.z, dot(w.xy, foot.xy) * foot.w);
+fn keep(w: vec4f, foot: vec4f) -> f32 {
+	let seen = vec2f(dot(w.xy, vec2f(-foot.y, foot.x)) * foot.z, dot(w.xy, foot.xy) * foot.w);
 	return 1.0 - smoothstep(0.6, 1.5, w.z * length(seen));
 }
 
-// The long waves' height at p: the surface the march finds. Waves too
+// A wave's phase now, and how sharp its crest is.
+fn motionOf(i: i32) -> vec2f {
+	let two = u.motion[i / 2];
+	return select(two.zw, two.xy, i % 2 == 0);
+}
+
+// The long waves' height at a point: the surface the march finds. Waves too
 // small for the footprint fade out.
-float seaHeight(vec2 p, vec4 foot) {
-	float h = 0.0;
-	for (int i = 0; i < GEO; i++) {
-		vec4 w = uShape[i];
-		float amp = w.w * keep(w, foot);
-		if (amp <= 0.0) continue;
-		vec2 m = uMotion[i];
-		float a = dot(w.xy, p) * w.z + m.x;
-		float e = exp(m.y * (sin(a) - 1.0));
+fn seaHeight(point: vec2f, foot: vec4f) -> f32 {
+	var p = point;
+	var h = 0.0;
+	for (var i = 0; i < GEO; i++) {
+		let w = u.shape[i];
+		let amp = w.w * keep(w, foot);
+		if (amp <= 0.0) { continue; }
+		let m = motionOf(i);
+		let a = dot(w.xy, p) * w.z + m.x;
+		let e = exp(m.y * (sin(a) - 1.0));
 		h += amp * (2.0 * e - 1.0);
 		p -= w.xy * (m.y * cos(a) * e * amp * DRAG);
 	}
 	return h;
 }
 
-// The whole sea at p, seen along rd: height (x) and slope (y: dh/dx, z:
-// dh/dz). The long waves come first; the short ones are then filtered by
-// how the ray grazes the long waves' own slope there, so the backs of
-// crests do not shimmer. The short waves swell and calm in patches, as
-// gusts leave them; those too small for the footprint are left out, their
-// slopes summed into rough instead. swell is the long waves alone.
-vec3 seaDetail(vec2 p, vec3 rd, float t, float pix, out float rough, out vec3 swell) {
-	vec3 h = vec3(0.0);
-	rough = 0.0;
-	vec4 foot = footprint(t, rd, pix, -rd.y);
-	float gust = 0.55 + 0.9 * noise(p * 0.021 - uWind * uTime * 0.05);
-	for (int i = 0; i < WAVES; i++) {
+// The sea at a point. The whole sea and the long waves alone (swell): height (x) and slope (y: dh/dx, z: dh/dz).
+// Rough: the summed slopes of the waves too small to see.
+struct SeaDetail { whole: vec3f, swell: vec3f, rough: f32 }
+
+// The whole sea at a point, seen along rd. The long waves come first; the
+// short ones are then filtered by how the ray grazes the long waves' own
+// slope there, so the backs of crests do not shimmer. The short waves
+// swell and calm in patches, as gusts leave them; those too small for the
+// footprint are left out, their slopes summed into rough instead.
+fn seaDetail(point: vec2f, rd: vec3f, t: f32, pix: f32) -> SeaDetail {
+	var p = point;
+	var h = vec3f(0.0);
+	var swell = vec3f(0.0);
+	var rough = 0.0;
+	var foot = footprint(t, rd, pix, -rd.y);
+	let gust = 0.55 + 0.9 * noise(p * 0.021 - u.wind * u.time * 0.05);
+	for (var i = 0; i < WAVES; i++) {
 		if (i == GEO) {
 			swell = h;
-			foot = footprint(t, rd, pix, -dot(rd, normalize(vec3(-h.y, 1.0, -h.z))));
+			foot = footprint(t, rd, pix, -dot(rd, normalize(vec3f(-h.y, 1.0, -h.z))));
 		}
-		vec4 w = uShape[i];
-		vec2 m = uMotion[i];
-		float amp = w.w * (i < GEO ? 1.0 : gust);
-		float kept = keep(w, foot);
+		let w = u.shape[i];
+		let m = motionOf(i);
+		var amp = w.w * select(gust, 1.0, i < GEO);
+		let kept = keep(w, foot);
 		// The wave's mean square slope: (a·k)² · 0.4·S for this profile.
-		float slope = amp * w.z;
+		let slope = amp * w.z;
 		rough += slope * slope * 0.4 * m.y * (1.0 - kept);
-		if (kept <= 0.0) continue;
+		if (kept <= 0.0) { continue; }
 		amp *= kept;
-		float a = dot(w.xy, p) * w.z + m.x;
-		float e = exp(m.y * (sin(a) - 1.0));
-		float c = cos(a);
-		h += vec3(amp * (2.0 * e - 1.0), (2.0 * amp * m.y * c * e * w.z) * w.xy);
-		if (i < GEO) p -= w.xy * (m.y * c * e * amp * DRAG);
+		let a = dot(w.xy, p) * w.z + m.x;
+		let e = exp(m.y * (sin(a) - 1.0));
+		let c = cos(a);
+		h += vec3f(amp * (2.0 * e - 1.0), (2.0 * amp * m.y * c * e * w.z) * w.xy);
+		if (i < GEO) { p -= w.xy * (m.y * c * e * amp * DRAG); }
 	}
-	return h;
+	return SeaDetail(h, swell, rough);
 }
 
 // How far a point on a ray is above the sea (negative below it).
-float gap(vec3 ro, vec3 rd, float t, float pix) {
-	vec3 p = ro + rd * t;
+fn gap(ro: vec3f, rd: vec3f, t: f32, pix: f32) -> f32 {
+	let p = ro + rd * t;
 	return p.y + t * t / (2.0 * EARTH) - seaHeight(p.xz, footprint(t, rd, pix, -rd.y));
 }
 
 // Where a ray meets the sea, or -1 when it passes over to the sky: a march
 // through the band the waves can reach, then false-position steps.
-float marchSea(vec3 ro, vec3 rd, float pix) {
-	float t0 = toLevel(ro, rd, uCrest);
-	if (t0 < 0.0) return -1.0;
-	float t1 = toLevel(ro, rd, -uCrest);
+fn marchSea(ro: vec3f, rd: vec3f, pix: f32) -> f32 {
+	let t0 = toLevel(ro, rd, u.crest);
+	if (t0 < 0.0) { return -1.0; }
+	var t1 = toLevel(ro, rd, -u.crest);
 	// Grazing the far crests but no trough: it may pass over them to the sky.
-	bool grazing = t1 < 0.0;
-	if (grazing) t1 = -rd.y * EARTH;
+	let grazing = t1 < 0.0;
+	if (grazing) { t1 = -rd.y * EARTH; }
 	// Each step goes as far as the sea could rise to meet the ray, given
 	// how steep the long waves get: long strides high above the water,
 	// short ones as it skims a crest, so crests are not stepped over. It
 	// never stalls (a share of the distance at least), and the last step is
 	// the far end.
-	float ta = t0;
-	float fa = gap(ro, rd, t0, pix);
-	float tb = t1;
-	float fb = -1.0;
-	bool hit = false;
-	for (int i = 0; i <= STEPS; i++) {
-		float t = i == STEPS ? t1 : min(ta + max(fa / (uSlope - rd.y), ta * 0.02), t1);
-		float f = gap(ro, rd, t, pix);
+	var ta = t0;
+	var fa = gap(ro, rd, t0, pix);
+	var tb = t1;
+	var fb = -1.0;
+	var hit = false;
+	for (var i = 0; i <= STEPS; i++) {
+		let t = select(min(ta + max(fa / (u.slope - rd.y), ta * 0.02), t1), t1, i == STEPS);
+		let f = gap(ro, rd, t, pix);
 		if (f < 0.0) {
 			tb = t;
 			fb = f;
@@ -278,23 +312,23 @@ float marchSea(vec3 ro, vec3 rd, float pix) {
 		}
 		ta = t;
 		fa = f;
-		if (t >= t1) break;
+		if (t >= t1) { break; }
 	}
-	if (!hit) return grazing ? -1.0 : t1;
+	if (!hit) { return select(t1, -1.0, grazing); }
 	// Regula falsi, Illinois style: an end kept twice has its gap halved, so it converges from both sides.
-	float side = 0.0;
-	for (int i = 0; i < REFINE; i++) {
-		float t = ta + (tb - ta) * fa / (fa - fb);
-		float f = gap(ro, rd, t, pix);
+	var side = 0.0;
+	for (var i = 0; i < REFINE; i++) {
+		let t = ta + (tb - ta) * fa / (fa - fb);
+		let f = gap(ro, rd, t, pix);
 		if (f < 0.0) {
 			tb = t;
 			fb = f;
-			if (side < 0.0) fa *= 0.5;
+			if (side < 0.0) { fa *= 0.5; }
 			side = -1.0;
 		} else {
 			ta = t;
 			fa = f;
-			if (side > 0.0) fb *= 0.5;
+			if (side > 0.0) { fb *= 0.5; }
 			side = 1.0;
 		}
 	}
@@ -302,88 +336,89 @@ float marchSea(vec3 ro, vec3 rd, float pix) {
 }
 
 // The sea's colour where a ray meets it, t along.
-vec3 seaColor(vec3 ro, vec3 rd, float t, float pix) {
-	vec3 p = ro + rd * t;
-	float rough;
-	vec3 swell;
-	vec3 h = seaDetail(p.xz, rd, t, pix, rough, swell);
-	vec3 n = normalize(vec3(-h.y, 1.0, -h.z));
-	vec3 v = -rd;
+fn seaColor(ro: vec3f, rd: vec3f, t: f32, pix: f32) -> vec3f {
+	let p = ro + rd * t;
+	let sea = seaDetail(p.xz, rd, t, pix);
+	var n = normalize(vec3f(-sea.whole.y, 1.0, -sea.whole.z));
+	let v = -rd;
 	// A ripple's back, turned from the eye, is hidden behind its own crest:
 	// what the pixel sees leans towards the eye, and catches no sun.
-	float facing = dot(n, v);
+	let facing = dot(n, v);
 	n = normalize(n + v * max(0.0, 0.02 - facing));
-	float nv = max(dot(n, v), 0.0);
+	let nv = max(dot(n, v), 0.0);
 
 	// Fresnel: the sky the water mirrors, against its own deep colour.
-	float fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+	let fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
 	// Rough water mirrors the sky over a spread of heights, higher on average than a smooth sea.
-	vec3 r = reflect(rd, n);
-	r.y = abs(r.y) + sqrt(rough) * 0.7;
+	var r = reflect(rd, n);
+	r.y = abs(r.y) + sqrt(sea.rough) * 0.7;
 	r = normalize(r);
-	float cover = cloudAt(r, 0.0);
-	vec3 sky = mix(skyBase(r), cloudColor(r, cover), cover);
+	let cover = cloudAt(r, 0.0);
+	let sky = mix(skyBase(r), cloudColor(r, cover), cover);
 
 	// Light through the crests: thin water turned from the sun, seen against it, glows.
-	float crest = clamp(swell.x / uCrest + 0.5, 0.0, 1.0);
-	vec3 level = normalize(vec3(uSun.x, 0.0, uSun.z) + 1e-5);
-	float against = pow(max(dot(rd, level), 0.0), 3.0);
-	float thin = pow(clamp(0.5 - 0.5 * dot(uSun, n), 0.0, 1.0), 3.0);
-	vec3 ambient = cZenith * 0.6 + cHorizon * 0.4;
-	vec3 body = cDeep + cScatter * (ambient * (0.08 + 0.35 * crest * crest) * 0.6);
-	body += cScatter * cLight * uPower * (0.4 * crest * crest * crest * crest * against * thin + 0.015 * crest * nv * nv) * smoothstep(-0.05, 0.15, uSun.y);
+	let crest = clamp(sea.swell.x / u.crest + 0.5, 0.0, 1.0);
+	let level = normalize(vec3f(u.sun.x, 0.0, u.sun.z) + 1e-5);
+	let against = pow(max(dot(rd, level), 0.0), 3.0);
+	let thin = pow(clamp(0.5 - 0.5 * dot(u.sun, n), 0.0, 1.0), 3.0);
+	let ambient = cZenith * 0.6 + cHorizon * 0.4;
+	var body = cDeep + cScatter * (ambient * (0.08 + 0.35 * crest * crest) * 0.6);
+	body += cScatter * cLight * u.power * (0.4 * crest * crest * crest * crest * against * thin + 0.015 * crest * nv * nv) * smoothstep(-0.05, 0.15, u.sun.y);
 
 	// The sun's glitter: a sharp lobe on the fine slopes, broadened by those too small to see.
-	vec3 hv = normalize(uSun + v);
-	float nh = max(dot(n, hv), 1e-3);
-	float m2 = SHARP * SHARP + rough * 0.5;
-	float nh2 = nh * nh;
-	float lobe = exp((nh2 - 1.0) / (m2 * nh2)) / (PI * m2 * nh2 * nh2);
-	float shine = 0.02 + 0.98 * pow(1.0 - max(dot(hv, v), 0.0), 5.0);
-	float nl = max(dot(n, uSun), 0.0);
+	let hv = normalize(u.sun + v);
+	let nh = max(dot(n, hv), 1e-3);
+	let m2 = SHARP * SHARP + sea.rough * 0.5;
+	let nh2 = nh * nh;
+	let lobe = exp((nh2 - 1.0) / (m2 * nh2)) / (PI * m2 * nh2 * nh2);
+	let shine = 0.02 + 0.98 * pow(1.0 - max(dot(hv, v), 0.0), 5.0);
+	let nl = max(dot(n, u.sun), 0.0);
 	// Smith-Schlick masking, by the unresolved ripples: at grazing angles they hide one another.
-	float k = SHARP * 0.8;
-	float masked = nl / (nl * (1.0 - k) + k) / (nv * (1.0 - k) + k);
-	vec3 glitter = cLight * uPower * lobe * shine * masked * 0.25 * smoothstep(-0.01, 0.02, facing);
+	let k = SHARP * 0.8;
+	let masked = nl / (nl * (1.0 - k) + k) / (nv * (1.0 - k) + k);
+	let glitter = cLight * u.power * lobe * shine * masked * 0.25 * smoothstep(-0.01, 0.02, facing);
 
-	vec3 col = mix(body, sky, fresnel) + glitter;
+	var col = mix(body, sky, fresnel) + glitter;
 
 	// Whitecaps on the steepest crests of a rough sea, torn by noise, fading as they shrink below a pixel.
-	if (uFoam > 0.0) {
-		float steep = swell.x / uCrest + length(swell.yz) * 0.6;
-		float cap = smoothstep(0.42 - 0.14 * uFoam, 0.62 - 0.14 * uFoam, steep);
-		vec2 q = p.xz - uWind * uTime * 0.6;
-		float torn = noise(q * 0.3) * 0.55 + noise(q * 1.3) * 0.3 + noise(q * 4.1) * 0.15;
+	if (u.foam > 0.0) {
+		let steep = sea.swell.x / u.crest + length(sea.swell.yz) * 0.6;
+		var cap = smoothstep(0.42 - 0.14 * u.foam, 0.62 - 0.14 * u.foam, steep);
+		let q = p.xz - u.wind * u.time * 0.6;
+		let torn = noise(q * 0.3) * 0.55 + noise(q * 1.3) * 0.3 + noise(q * 4.1) * 0.15;
 		// Whitecaps come and go in groups: most crests carry none.
 		cap *= smoothstep(0.45, 0.72, torn) * smoothstep(0.45, 0.7, noise(q * 0.045 + 3.0)) * (1.0 - smoothstep(0.06, 0.4, t * pix));
-		vec3 white = ambient * 1.1 + cLight * uPower * max(uSun.y, 0.05) * 0.35;
+		let white = ambient * 1.1 + cLight * u.power * max(u.sun.y, 0.05) * 0.35;
 		col = mix(col, white, cap * 0.85);
 	}
 
 	// Haze: the air between hides the sea in the horizon's colour.
-	float air = 1.0 - exp(-t / uHaze);
-	return mix(col, skyBase(normalize(vec3(rd.x, 0.0, rd.z))), air);
+	let air = 1.0 - exp(-t / u.haze);
+	return mix(col, skyBase(normalize(vec3f(rd.x, 0.0, rd.z))), air);
 }
 
-void main() {
-	cZenith = oklabToLinear(uZenith);
-	cHorizon = oklabToLinear(uHorizon);
-	cGlow = oklabToLinear(uGlow);
-	cLight = oklabToLinear(uLight);
-	cDeep = oklabToLinear(uDeep);
-	cScatter = oklabToLinear(uScatter);
-	cCloud = oklabToLinear(uCloud);
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	cZenith = oklabToLinear(u.zenith);
+	cHorizon = oklabToLinear(u.horizon);
+	cGlow = oklabToLinear(u.glow);
+	cLight = oklabToLinear(u.light);
+	cDeep = oklabToLinear(u.deep);
+	cScatter = oklabToLinear(u.scatter);
+	cCloud = oklabToLinear(u.cloud);
 
-	vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
-	vec3 rd = normalize(uRight * uv.x + uUp * (uv.y - uLens.y) + uFwd * uLens.x);
-	float pix = 1.0 / (uLens.x * uRes.y);
-	float t = marchSea(uEye, rd, pix);
-	vec3 col = t < 0.0 ? skyColor(rd, pix) : seaColor(uEye, rd, t, pix);
+	// Heights from the bottom: up the frame is up in the world.
+	let frag = vec2f(pos.x, u.res.y - pos.y);
+	let uv = (frag - 0.5 * u.res) / u.res.y;
+	let rd = normalize(u.right * uv.x + u.up * (uv.y - u.lens.y) + u.fwd * u.lens.x);
+	let pix = 1.0 / (u.lens.x * u.res.y);
+	let t = marchSea(u.eye, rd, pix);
+	var col: vec3f;
+	if (t < 0.0) { col = skyColor(rd, pix); } else { col = seaColor(u.eye, rd, t, pix); }
 
-	col = oklabToSrgb(aces(col * uExposure));
-	col *= mix(1.0 - uQuiet.w, 1.0, quietOpen(uv));
-	col += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;
-	gl_FragColor = vec4(col, 1.0);
+	col = oklabToSrgb(aces(col * u.exposure));
+	col *= mix(1.0 - u.quiet.w, 1.0, quietOpen(uv, u.quiet));
+	col += (hash(frag + fract(u.time) * 61.0) - 0.5) / 255.0;
+	return vec4f(col, 1.0);
 }
 `;
 }

@@ -27,13 +27,13 @@
  * The signal's cycle is here in plain JavaScript too (`signalAt`, `burstAt`).
  * Transparent until the photo has loaded (the element's own still shows),
  * then opaque; with prefers-reduced-motion (or `speed: 0`) the photo as it
- * is. Without WebGL nothing is drawn.
+ * is. Without WebGPU nothing is drawn.
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
-import { GLSL_HASH33 } from './hash-noise.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
-import { loadImage, imageTexture, coverScale, GLSL_COVER } from './image.js';
+import { gpuImage } from './texture.js';
+import { WGSL_COVER, WGSL_HASH33, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { loadImage, coverScale } from './image.js';
 import { frameNow } from './loop.js';
 import { prefersReducedMotion } from './device.js';
 
@@ -88,7 +88,7 @@ export const CHROMA = { from: 0.12, to: 0.3 };
  * @param {Partial<PhotoGlitchConfig>} config The settings.
  * @returns {typeof GLITCH_DEFAULTS & { speed: number }} The settings.
  */
-export const glitchSettings = (config) => ({ ...GLITCH_DEFAULTS, speed: 1, ...config });
+const glitchSettings = (config) => ({ ...GLITCH_DEFAULTS, speed: 1, ...config });
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const smooth = (a, b, x) => {
@@ -142,157 +142,8 @@ export function areaOf(r, g, b) {
 	return smooth(CHROMA.from, CHROMA.to, Math.max(r, g, b) - Math.min(r, g, b));
 }
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform sampler2D uPhoto;
-uniform vec2 uScale;
-uniform float uReady;
-uniform float uLive;
-uniform float uPhase;
-uniform float uTicks;
-uniform float uAmount;
-uniform float uTear;
-uniform float uStreak;
-uniform float uSplit;
-uniform float uBlocks;
-uniform float uFade;
-uniform float uScan;
-uniform float uArea;
-uniform float uSeed;
-${GLSL_COVER}
-${GLSL_QUIET}
-${GLSL_HASH33}
-
-// one number from two, different for each seed
-float h1(float a, float b) { return hash33(vec3(a + 3.0, b + 5.0, uSeed * 7.0 + 1.0)).x; }
-
-// the photo at a box point (0-1, y down), read at a softness (its mipmap bias)
-vec3 photo(vec2 uv, float bias) { return texture2D(uPhoto, coverUv(uv, uScale), bias).rgb; }
-
-float chroma(vec3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
-
-// where the picture is broken: where its colour is strong, spread along the rows (a sorted row runs on past its
-// colour) and a little up and down, so the whole torn patch moves as one
-float areaAt(vec2 uv) {
-	float s = chroma(photo(uv, 3.0));
-	for (int i = 1; i <= 3; i++) {
-		float d = float(i) * 0.032;
-		float side = max(chroma(photo(uv + vec2(d, 0.0), 3.0)), chroma(photo(uv - vec2(d, 0.0), 3.0)));
-		s = max(s, side * (1.0 - 0.17 * float(i)));
-	}
-	s = max(s, 0.8 * max(chroma(photo(uv + vec2(0.0, 0.022), 3.0)), chroma(photo(uv - vec2(0.0, 0.022), 3.0))));
-	return mix(smoothstep(${CHROMA.from.toFixed(3)}, ${CHROMA.to.toFixed(3)}, s), 1.0, uArea);
-}
-
-float bump(float x, float c, float w) { float d = (x - c) / w; return exp(-d * d); }
-
-// how hard it glitches at a moment of the cycle (burstAt in the JS)
-float burstAt(float p) {
-	float b = 0.16 + 0.6 * bump(p, 0.14, 0.012) + 0.5 * bump(p, 0.31, 0.01);
-	b += 0.85 * smoothstep(${(SIGNAL.breaks - 0.02).toFixed(3)}, ${(SIGNAL.gone - 0.02).toFixed(3)}, p) * (1.0 - smoothstep(${(SIGNAL.gone - 0.02).toFixed(3)}, ${(SIGNAL.gone + 0.06).toFixed(3)}, p));
-	b += 0.9 * smoothstep(${(SIGNAL.returns - 0.01).toFixed(3)}, ${(SIGNAL.returns + 0.03).toFixed(3)}, p) * (1.0 - smoothstep(${(SIGNAL.returns + 0.08).toFixed(3)}, 0.98, p));
-	return clamp(b, 0.0, 1.0);
-}
-
-void main() {
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 uv = px / uRes;
-	float aspect = uRes.x / uRes.y;
-	if (uReady < 0.5) { gl_FragColor = vec4(0.0); return; }
-	vec3 base = photo(uv, 0.0);
-	if (uLive < 0.5) { gl_FragColor = vec4(base, 1.0); return; }
-
-	// a little quieter where the copy sits
-	vec2 q = vec2((uv.x - 0.5) * aspect, 0.5 - uv.y);
-	float open = quietOpen(q);
-	float dim = mix(1.0 - uQuiet.w * 0.45, 1.0, open);
-
-	float m = areaAt(uv);
-	if (m < 0.004) { gl_FragColor = vec4(base * dim, 1.0); return; }
-
-	float p = uPhase;
-	float tick = floor(p * uTicks);
-	float a = burstAt(p) * uAmount;
-
-	// rows of two heights: stretches of hairlines between stretches of thick bands
-	float coarse = floor(uv.y * 9.0);
-	float rows = mix(26.0, 96.0, step(0.5, h1(coarse, 3.0)));
-	float row = floor(uv.y * rows) + coarse * 131.0;
-	float rh = h1(row, 11.0);
-
-	// breaking up: the rows go one by one, in no order, blinking before they do
-	float going = smoothstep(${SIGNAL.breaks.toFixed(3)}, ${SIGNAL.gone.toFixed(3)}, p);
-	float rowOut = smoothstep(rh * 0.8, rh * 0.8 + 0.2, going);
-	float blink = going * (1.0 - going) * 4.0 * step(0.55, h1(row, tick + 40.0));
-	// coming back: a line runs down the frame, and the rows return behind it (each a touch early or late)
-	float sw = (p - ${SIGNAL.returns.toFixed(3)}) / ${(SIGNAL.back - SIGNAL.returns).toFixed(3)};
-	float lineY = sw * 1.1 - 0.05 + (rh - 0.5) * 0.04;
-	float rowBack = step(0.0, sw) * smoothstep(-0.02, 0.02, lineY - uv.y);
-	float P = 1.0 - uFade * clamp(rowOut * (1.0 - rowBack) + 0.7 * blink * (1.0 - rowOut), 0.0, 1.0);
-
-	// rows thrown sideways: few and near while it holds, many and far as it breaks
-	float share = 0.03 + 0.6 * a * a;
-	float thrown = step(1.0 - share, h1(row, tick * 1.7 + 1.0));
-	float dx = (h1(row + 5.0, tick * 1.7 + 2.0) - 0.5) * 2.0 * uTear * thrown * (0.15 + a);
-
-	// rows swelling into flat streaks and letting go: each band lives a few times a cycle, and while it does its rows
-	// are drawn out from a few points along them, as a pixel sort draws a row out
-	float band = floor(uv.y * 15.0);
-	float lives = 1.0 + floor(h1(band, 5.0) * 3.0);
-	float lp = p * lives + h1(band, 6.0);
-	float life = fract(lp);
-	float which = mod(floor(lp), lives);
-	float swell = sin(3.14159265 * life);
-	swell = swell * swell * swell;
-	float on = step(0.62 - 0.4 * min(a, 1.0), h1(band + 9.0, which));
-	float k = uStreak * swell * on * (0.3 + 0.7 * min(a, 1.0));
-	float parts = 2.0 + floor(h1(band + 13.0, which) * 4.0);
-	float anchor = (floor(uv.x * parts + rh) + 0.5 - rh) / parts;
-
-	vec2 src = uv;
-	src.x = mix(src.x, anchor, k * 0.9 * m);
-	src.x += dx * m;
-
-	// blocks that show the wrong part of the picture
-	vec2 cell = floor(vec2(uv.x * aspect, uv.y) * 13.0);
-	float tb = floor(tick / 2.0);
-	float broke = step(1.0 - uBlocks * 0.2 * min(a, 1.0), hash33(vec3(cell + uSeed * 3.0 + 1.0, tb)).x);
-	vec2 jump = (hash33(vec3(cell + 3.7, tb + 9.0)).xy - 0.5) * vec2(0.24, 0.03) * broke;
-	src += jump * m * m;
-
-	// the rows the line has just brought back are still hot: brighter, their colours further apart, cooling behind it
-	float heat = step(0.0, sw) * step(uv.y, lineY) * exp(-(lineY - uv.y) / 0.16) * (1.0 - smoothstep(1.0, 1.5, sw));
-
-	// the colours a little apart, further as it breaks
-	float sp = uSplit * (0.35 + 2.2 * a + 2.5 * heat) * m * (0.5 + rh);
-	vec3 live = vec3(photo(src + vec2(sp, 0.0), 0.0).r, photo(src, 0.0).g, photo(src - vec2(sp, 0.0), 0.0).b);
-	live *= 1.0 + 0.45 * a * a + 0.7 * heat;
-
-	// gone: the colour has drained out of it. What is left is the same torn rows in a dim grey, a part of the grey
-	// portrait now, with a little static and a few short runs of row that still spark
-	float lum = dot(live, vec3(0.299, 0.587, 0.114));
-	float fuzz = hash33(vec3(floor(px * 0.5), tick)).x - 0.5;
-	vec3 dead = vec3(lum * 0.46 + fuzz * 0.035) * vec3(0.92, 0.98, 1.05);
-	float run = floor(uv.x * 7.0 + rh * 5.0);
-	float spark = step(0.965, h1(row + run * 17.0, floor(tick / 2.0) + 60.0));
-	dead = mix(dead, live, spark * 0.85);
-
-	vec3 inArea = mix(dead, live, P);
-	// the returning line: the picture's own colours, white hot
-	float line = step(0.0, sw) * step(sw, 1.0) * exp(-pow((uv.y - lineY) / 0.011, 2.0));
-	inArea += (live * 1.6 + 0.35) * line * uFade;
-	// scan lines, plainest where the signal is weakest
-	float lines = 0.5 + 0.5 * sin(px.y * 3.14159265 / max(1.5, uRes.y / 260.0));
-	inArea *= 1.0 - uScan * lines * (0.18 + 0.82 * max(1.0 - P, min(a, 1.0)));
-
-	vec3 col = mix(base, inArea, m) * dim;
-	gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
-
 /**
- * A CSS `background` that stands in before the shader starts and without WebGL: the photo itself, covering.
+ * A CSS `background` that stands in before the shader starts and without WebGPU: the photo itself, covering.
  *
  * @param {Pick<PhotoGlitchConfig, 'src'>} config The settings.
  * @returns {string} The CSS background.
@@ -300,6 +151,162 @@ void main() {
 export function photoGlitchStill(config) {
 	return `center / cover no-repeat url(${JSON.stringify(config.src)})`;
 }
+
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	scale: 'vec2f',
+	live: 'f32',
+	phase: 'f32',
+	ticks: 'f32',
+	amount: 'f32',
+	tear: 'f32',
+	streak: 'f32',
+	split: 'f32',
+	blocks: 'f32',
+	fade: 'f32',
+	scan: 'f32',
+	area: 'f32',
+	seed: 'f32',
+	quiet: 'vec4f',
+};
+
+/** A number as WGSL takes it. */
+const n = (/** @type {number} */ value) => value.toFixed(3);
+
+const SHADER = `
+// The photo is read after an early return, and where a row is torn its coordinate jumps, so the mipmap is picked from a
+// step between two neighbouring pixels: WGSL won't have it without being told. It is what the GLSL does too, and part of
+// the look: a blurred hairline along some torn edges, above or below by how the pixels pair up.
+diagnostic(off, derivative_uniformity);
+${WGSL_COVER}
+${WGSL_QUIET}
+${WGSL_HASH33}
+
+// one number from two, different for each seed
+fn h1(a: f32, b: f32) -> f32 { return hash33(vec3f(a + 3.0, b + 5.0, u.seed * 7.0 + 1.0)).x; }
+
+// the photo at a box point (0-1, y down), read at a softness (its mipmap bias)
+fn at(uv: vec2f, bias: f32) -> vec3f { return textureSampleBias(photo, photoSampler, coverUv(uv, u.scale), bias).rgb; }
+
+fn chroma(c: vec3f) -> f32 { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+
+// where the picture is broken: where its colour is strong, spread along the rows (a sorted row runs on past its
+// colour) and a little up and down, so the whole torn patch moves as one
+fn areaAt(uv: vec2f) -> f32 {
+	var s = chroma(at(uv, 3.0));
+	for (var i = 1.0; i <= 3.0; i += 1.0) {
+		let d = vec2f(i * 0.032, 0.0);
+		let side = max(chroma(at(uv + d, 3.0)), chroma(at(uv - d, 3.0)));
+		s = max(s, side * (1.0 - 0.17 * i));
+	}
+	let d = vec2f(0.0, 0.022);
+	s = max(s, 0.8 * max(chroma(at(uv + d, 3.0)), chroma(at(uv - d, 3.0))));
+	return mix(smoothstep(${n(CHROMA.from)}, ${n(CHROMA.to)}, s), 1.0, u.area);
+}
+
+fn bump(x: f32, c: f32, w: f32) -> f32 { let d = (x - c) / w; return exp(-d * d); }
+
+// how hard it glitches at a moment of the cycle (burstAt in the JS)
+fn burstAt(p: f32) -> f32 {
+	var b = 0.16 + 0.6 * bump(p, 0.14, 0.012) + 0.5 * bump(p, 0.31, 0.01);
+	b += 0.85 * smoothstep(${n(SIGNAL.breaks - 0.02)}, ${n(SIGNAL.gone - 0.02)}, p) * (1.0 - smoothstep(${n(SIGNAL.gone - 0.02)}, ${n(SIGNAL.gone + 0.06)}, p));
+	b += 0.9 * smoothstep(${n(SIGNAL.returns - 0.01)}, ${n(SIGNAL.returns + 0.03)}, p) * (1.0 - smoothstep(${n(SIGNAL.returns + 0.08)}, 0.98, p));
+	return clamp(b, 0.0, 1.0);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = pos.xy;
+	let uv = px / u.res;
+	let aspect = u.res.x / u.res.y;
+	let base = at(uv, 0.0);
+	if (u.live < 0.5) { return vec4f(base, 1.0); }
+
+	// a little quieter where the copy sits
+	let open = quietOpen(vec2f((uv.x - 0.5) * aspect, 0.5 - uv.y), u.quiet);
+	let dim = mix(1.0 - u.quiet.w * 0.45, 1.0, open);
+
+	let m = areaAt(uv);
+	if (m < 0.004) { return vec4f(base * dim, 1.0); }
+
+	let p = u.phase;
+	let tick = floor(p * u.ticks);
+	let a = burstAt(p) * u.amount;
+
+	// rows of two heights: stretches of hairlines between stretches of thick bands
+	let coarse = floor(uv.y * 9.0);
+	let rows = mix(26.0, 96.0, step(0.5, h1(coarse, 3.0)));
+	let row = floor(uv.y * rows) + coarse * 131.0;
+	let rh = h1(row, 11.0);
+
+	// breaking up: the rows go one by one, in no order, blinking before they do
+	let going = smoothstep(${n(SIGNAL.breaks)}, ${n(SIGNAL.gone)}, p);
+	let rowOut = smoothstep(rh * 0.8, rh * 0.8 + 0.2, going);
+	let blink = going * (1.0 - going) * 4.0 * step(0.55, h1(row, tick + 40.0));
+	// coming back: a line runs down the frame, and the rows return behind it (each a touch early or late)
+	let sw = (p - ${n(SIGNAL.returns)}) / ${n(SIGNAL.back - SIGNAL.returns)};
+	let lineY = sw * 1.1 - 0.05 + (rh - 0.5) * 0.04;
+	let rowBack = step(0.0, sw) * smoothstep(-0.02, 0.02, lineY - uv.y);
+	let there = 1.0 - u.fade * clamp(rowOut * (1.0 - rowBack) + 0.7 * blink * (1.0 - rowOut), 0.0, 1.0);
+
+	// rows thrown sideways: few and near while it holds, many and far as it breaks
+	let share = 0.03 + 0.6 * a * a;
+	let thrown = step(1.0 - share, h1(row, tick * 1.7 + 1.0));
+	let dx = (h1(row + 5.0, tick * 1.7 + 2.0) - 0.5) * 2.0 * u.tear * thrown * (0.15 + a);
+
+	// rows swelling into flat streaks and letting go: each band lives a few times a cycle, and while it does its rows
+	// are drawn out from a few points along them, as a pixel sort draws a row out
+	let band = floor(uv.y * 15.0);
+	let lives = 1.0 + floor(h1(band, 5.0) * 3.0);
+	let lp = p * lives + h1(band, 6.0);
+	let life = fract(lp);
+	let which = floor(lp) % lives; // neither is ever negative, so % is mod
+	let arc = sin(3.14159265 * life);
+	let swell = arc * arc * arc;
+	let on = step(0.62 - 0.4 * min(a, 1.0), h1(band + 9.0, which));
+	let k = u.streak * swell * on * (0.3 + 0.7 * min(a, 1.0));
+	let parts = 2.0 + floor(h1(band + 13.0, which) * 4.0);
+	let anchor = (floor(uv.x * parts + rh) + 0.5 - rh) / parts;
+
+	var src = uv;
+	src.x = mix(src.x, anchor, k * 0.9 * m);
+	src.x += dx * m;
+
+	// blocks that show the wrong part of the picture
+	let cell = floor(vec2f(uv.x * aspect, uv.y) * 13.0);
+	let tb = floor(tick / 2.0);
+	let broke = step(1.0 - u.blocks * 0.2 * min(a, 1.0), hash33(vec3f(cell + u.seed * 3.0 + 1.0, tb)).x);
+	let jump = (hash33(vec3f(cell + 3.7, tb + 9.0)).xy - 0.5) * vec2f(0.24, 0.03) * broke;
+	src += jump * m * m;
+
+	// the rows the line has just brought back are still hot: brighter, their colours further apart, cooling behind it
+	let heat = step(0.0, sw) * step(uv.y, lineY) * exp(-(lineY - uv.y) / 0.16) * (1.0 - smoothstep(1.0, 1.5, sw));
+
+	// the colours a little apart, further as it breaks
+	let sp = vec2f(u.split * (0.35 + 2.2 * a + 2.5 * heat) * m * (0.5 + rh), 0.0);
+	var live = vec3f(at(src + sp, 0.0).r, at(src, 0.0).g, at(src - sp, 0.0).b);
+	live *= 1.0 + 0.45 * a * a + 0.7 * heat;
+
+	// gone: the colour has drained out of it. What is left is the same torn rows in a dim grey, a part of the grey
+	// portrait now, with a little static and a few short runs of row that still spark
+	let lum = dot(live, vec3f(0.299, 0.587, 0.114));
+	let fuzz = hash33(vec3f(floor(px * 0.5), tick)).x - 0.5;
+	var dead = vec3f(lum * 0.46 + fuzz * 0.035) * vec3f(0.92, 0.98, 1.05);
+	let run = floor(uv.x * 7.0 + rh * 5.0);
+	let spark = step(0.965, h1(row + run * 17.0, floor(tick / 2.0) + 60.0));
+	dead = mix(dead, live, spark * 0.85);
+
+	var inArea = mix(dead, live, there);
+	// the returning line: the picture's own colours, white hot
+	let line = step(0.0, sw) * step(sw, 1.0) * bump(uv.y, lineY, 0.011);
+	inArea += (live * 1.6 + 0.35) * line * u.fade;
+	// scan lines, plainest where the signal is weakest
+	let lines = 0.5 + 0.5 * sin(px.y * 3.14159265 / max(1.5, u.res.y / 260.0));
+	inArea *= 1.0 - u.scan * lines * (0.18 + 0.82 * max(1.0 - there, min(a, 1.0)));
+
+	let col = mix(base, inArea, m) * dim;
+	return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
 
 /**
  * Starts the signal on an element: a canvas inside it (its first), the photo loaded from `src`.
@@ -313,69 +320,49 @@ export function photoGlitch(el, config) {
 	const loop = Math.max(0.5, o.loop);
 	const frozen = o.speed <= 0 || prefersReducedMotion();
 	const start = frameNow();
-	let ready = false;
+	const clamp01 = (/** @type {number} */ x) => Math.min(1, Math.max(0, x));
 	let imageAspect = 1;
-	let aspect = 0.8;
-	/** @type {WebGLTexture | null} */
-	let texture = null;
+	/** Loaded once, whatever happens to the device. */
+	/** @type {Promise<HTMLImageElement> | null} */
+	let photo = null;
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: { photo: 'linear' },
 		alpha: true,
 		still: frozen,
 		fps: SLOW_FPS, // the glitch steps a dozen times a second and the fades are slow: every other frame is enough
-		setup({ gl, uniform }) {
-			gl.uniform1i(uniform('uPhoto'), 0);
-			gl.uniform1f(uniform('uLive'), frozen ? 0 : 1);
-			gl.uniform1f(uniform('uTicks'), Math.max(1, Math.round(loop * Math.max(1, o.ticks))));
-			gl.uniform1f(uniform('uAmount'), Math.min(2, Math.max(0, o.amount)));
-			gl.uniform1f(uniform('uTear'), o.tear);
-			gl.uniform1f(uniform('uStreak'), clamp01(o.streak));
-			gl.uniform1f(uniform('uSplit'), o.split);
-			gl.uniform1f(uniform('uBlocks'), clamp01(o.blocks));
-			gl.uniform1f(uniform('uFade'), clamp01(o.fade));
-			gl.uniform1f(uniform('uScan'), clamp01(o.scan));
-			gl.uniform1f(uniform('uArea'), o.area === 'all' ? 1 : 0);
-			gl.uniform1f(uniform('uSeed'), o.seed);
-			return () => gl.deleteTexture(texture);
+		async setup({ gpu, set, bind, keep }) {
+			set({
+				live: !frozen,
+				ticks: Math.max(1, Math.round(loop * Math.max(1, o.ticks))),
+				amount: Math.min(2, Math.max(0, o.amount)),
+				tear: o.tear,
+				streak: clamp01(o.streak),
+				split: o.split,
+				blocks: clamp01(o.blocks),
+				fade: clamp01(o.fade),
+				scan: clamp01(o.scan),
+				area: o.area === 'all',
+				seed: o.seed,
+			});
+			const image = await (photo ??= loadImage(config.src));
+			imageAspect = image.naturalWidth / image.naturalHeight;
+			bind({ photo: keep(await gpuImage(gpu, image, { mipmap: true })).view });
 		},
-		resize({ gl, uniform, canvas }) {
-			aspect = canvas.width / canvas.height;
-			gl.uniform2fv(uniform('uScale'), coverScale(imageAspect, aspect));
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, aspect));
+		resize({ set, canvas }) {
+			const aspect = canvas.width / canvas.height;
+			set({ scale: coverScale(imageAspect, aspect), quiet: quietUniform(config.quiet, aspect) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uPhase'), signalAt(o, ((now - start) / 1000) * Math.max(0, o.speed)).phase);
-			gl.uniform1f(uniform('uReady'), ready ? 1 : 0);
-			if (texture) {
-				gl.activeTexture(gl.TEXTURE0);
-				gl.bindTexture(gl.TEXTURE_2D, texture);
-			}
+		frame({ set }, now) {
+			set({ phase: signalAt(o, ((now - start) / 1000) * Math.max(0, o.speed)).phase });
 		},
 	});
 	if (!stage) return stop;
 	// it repeats exactly: a recording takes one whole cycle (./export/field-video.js)
 	if (!frozen) el.dataset.effectCycle = String(loop / o.speed);
-
-	let alive = true;
-	loadImage(o.src)
-		.then((image) => {
-			if (!alive) return;
-			const { gl, uniform, program } = stage;
-			gl.activeTexture(gl.TEXTURE0);
-			texture = imageTexture(gl, image, { mipmap: true });
-			imageAspect = image.naturalWidth / image.naturalHeight;
-			gl.useProgram(program);
-			gl.uniform2fv(uniform('uScale'), coverScale(imageAspect, aspect));
-			ready = true;
-			stage.redraw();
-		})
-		.catch((error) => {
-			// the still stays
-			console.warn('[effects-astro]', error);
-		});
 	return () => {
-		alive = false;
 		delete el.dataset.effectCycle;
 		stop();
 	};

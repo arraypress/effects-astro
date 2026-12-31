@@ -14,17 +14,6 @@
  */
 const fract = (n) => n - Math.floor(n);
 
-/** GLSL (ES 1.00): `float bayer8(vec2 cell)`, the threshold 0–63/64 at a dot (it repeats every 8 dots). */
-export const GLSL_BAYER = `
-float bayer2(vec2 a) { return fract(a.x * 0.5 + a.y * a.y * 0.75); }
-float bayer8(vec2 cell) {
-	vec2 a = mod(floor(cell), 8.0);
-	vec2 b = floor(a * 0.5);
-	vec2 c = floor(a * 0.25);
-	return bayer2(a) + bayer2(b) * 0.25 + bayer2(c) * 0.0625;
-}
-`;
-
 /**
  * The 8×8 Bayer threshold at a dot (the shader's `bayer8`): the classic
  * ordered-dither matrix, 0/64 to 63/64.

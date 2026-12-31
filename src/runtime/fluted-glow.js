@@ -16,17 +16,16 @@
  * `fluteSample`).
  *
  * Opaque: it paints its `background` (default near-black) everywhere.
- * Without WebGL nothing is drawn; with prefers-reduced-motion it is one
+ * Without WebGPU nothing is drawn; with prefers-reduced-motion it is one
  * still frame.
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
-import { GLSL_HASH33 } from './hash-noise.js';
-import { GLSL_OKLAB, parseColor, toOklab, toHex, mixOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_OKLAB, WGSL_HASH33, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, toHex, mixOklab } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {'ring' | 'orb' | 'rise'} GlowShape
@@ -78,91 +77,12 @@ export const GLOW_DEFAULTS = {
 const VIOLET = ['#3a1a7a', '#8f7cff', '#f2eeff'];
 
 /**
- * GLSL: `float glowAt(vec2 p, float t)`, how bright the light behind the
- * glass is at a point (heights from the top left), 0–1 and beyond at its
- * hottest. `glowAt` below is the same in JavaScript.
- */
-const GLSL_GLOW = `
-uniform float uShape;
-uniform float uSizeL;
-uniform float uThick;
-uniform float uGlow;
-uniform float uBreathe;
-uniform float uDrift;
-uniform float uRate;
-uniform vec2 uCentre;
-uniform float uSeed;
-float glowAt(vec2 p, float t) {
-	float ph = 6.2831853 * t * uRate;
-	float grow = 1.0 + uBreathe * sin(ph + uSeed);
-	vec2 c = uCentre + uDrift * vec2(sin(ph * 0.7 + uSeed * 1.3), cos(ph * 0.53 + uSeed * 0.7));
-	if (uShape < 0.5) {
-		float d = (length(p - c) - uSizeL * grow) / max(uThick, 0.01);
-		return uGlow * exp(-d * d);
-	}
-	if (uShape < 1.5) {
-		float d = length(p - c) / max(uSizeL * grow, 0.01);
-		return uGlow * exp(-d * d * 1.6);
-	}
-	float top = uCentre.y * 2.0 - uSizeL * grow;
-	float sway = 0.06 * sin(p.x * 5.0 + ph + uSeed);
-	return uGlow * smoothstep(top - 0.25, top + 0.55, p.y + sway);
-}
-`;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uFlutes;
-uniform float uSqueeze;
-uniform float uSeams;
-uniform float uGrain;
-uniform vec3 uBg;
-uniform vec3 uRamp[3];
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_HASH33}
-${GLSL_GLOW}
-
-void main() {
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	float aspect = uRes.x / uRes.y;
-	// Heights from the top left; the flutes measured in widths.
-	vec2 p = px / uRes.y;
-	float fw = 1.0 / uFlutes;
-	float fx = px.x / uRes.x;
-	float idx = floor(fx / fw);
-	float local = (fx / fw - idx) * 2.0 - 1.0;
-	float sx = ((idx + 0.5) * fw + local * 0.5 * fw * uSqueeze) * aspect;
-	float i = glowAt(vec2(sx, p.y), uTime);
-
-	vec2 q = vec2(p.x - 0.5 * aspect, 0.5 - p.y);
-	i *= mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-
-	// The ramp: ground, deep, mid, hot, by how bright.
-	vec3 lab = mix(uBg, uRamp[0], smoothstep(0.0, 0.35, i));
-	lab = mix(lab, uRamp[1], smoothstep(0.3, 0.75, i));
-	lab = mix(lab, uRamp[2], smoothstep(0.8, 1.2, i));
-	vec3 col = fromOklab(lab);
-
-	// Each flute a little darker toward its seams, a highlight on its left seam, a shadow on its right.
-	float seam = 1.0 - uSeams * 0.35 * (1.0 - cos(local * 1.5707963));
-	seam += uSeams * 0.25 * smoothstep(-0.86, -1.0, local) * (0.3 + i);
-	seam -= uSeams * 0.3 * smoothstep(0.86, 1.0, local);
-	col *= seam;
-	col += (hash33(vec3(px, floor(uTime * 24.0))).x - 0.5) * uGrain;
-	gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
-
-/**
  * The settings, filled with the defaults, with the shape's number.
  *
  * @param {FlutedGlowConfig} config The settings.
  * @returns {typeof GLOW_DEFAULTS & { shapeIndex: number, speed: number }} The settings.
  */
-export function glowSettings(config) {
+function glowSettings(config) {
 	const o = { ...GLOW_DEFAULTS, speed: 1, ...config };
 	return { ...o, shapeIndex: Math.max(0, GLOW_SHAPES.indexOf(o.shape)) };
 }
@@ -227,7 +147,7 @@ export function glowColors(config) {
 
 /**
  * A CSS `background` that stands in for the light before the shader starts
- * and without WebGL: the ring, orb or rise as a CSS gradient, under upright
+ * and without WebGPU: the ring, orb or rise as a CSS gradient, under upright
  * stripes for the flutes.
  *
  * @param {FlutedGlowConfig} config The settings (`colors`/`palette`, `background`, `shape`, `flutes`, `size`, `thickness`, `centre`).
@@ -255,6 +175,90 @@ export function glowStill(config, aspect = 0.8) {
 	return [flute, light, ground].join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	flutes: 'f32',
+	squeeze: 'f32',
+	seams: 'f32',
+	grain: 'f32',
+	bg: 'vec3f',
+	shape: 'f32',
+	size: 'f32',
+	thick: 'f32',
+	glow: 'f32',
+	breathe: 'f32',
+	drift: 'f32',
+	rate: 'f32',
+	centre: 'vec2f',
+	seed: 'f32',
+	quiet: 'vec4f',
+	ramp: 'array<vec3f, 3>',
+};
+
+/**
+ * WGSL: `glowAt(p, t)`, how bright the light behind the glass is at a point
+ * (heights from the top left), 0–1 and beyond at its hottest. `glowAt` in
+ * ./fluted-glow.js is the same in JavaScript.
+ */
+const WGSL_GLOW = `
+// Its shape by number, in the order of GLOW_SHAPES: a ring, an orb, or light rising from below.
+fn glowAt(p: vec2f, t: f32) -> f32 {
+	let ph = 6.2831853 * t * u.rate;
+	let grow = 1.0 + u.breathe * sin(ph + u.seed);
+	let c = u.centre + u.drift * vec2f(sin(ph * 0.7 + u.seed * 1.3), cos(ph * 0.53 + u.seed * 0.7));
+	if (u.shape < 0.5) {
+		let d = (length(p - c) - u.size * grow) / max(u.thick, 0.01);
+		return u.glow * exp(-d * d);
+	}
+	if (u.shape < 1.5) {
+		let d = length(p - c) / max(u.size * grow, 0.01);
+		return u.glow * exp(-d * d * 1.6);
+	}
+	let top = u.centre.y * 2.0 - u.size * grow;
+	let sway = 0.06 * sin(p.x * 5.0 + ph + u.seed);
+	return u.glow * smoothstep(top - 0.25, top + 0.55, p.y + sway);
+}
+`;
+
+/** The fragment shader, in WGSL. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_HASH33}
+${WGSL_GLOW}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = pos.xy;
+	let aspect = u.res.x / u.res.y;
+	// Heights from the top left; the flutes measured in widths.
+	let p = px / u.res.y;
+	let fw = 1.0 / u.flutes;
+	let fx = px.x / u.res.x;
+	let idx = floor(fx / fw);
+	let local = (fx / fw - idx) * 2.0 - 1.0;
+	let sx = ((idx + 0.5) * fw + local * 0.5 * fw * u.squeeze) * aspect;
+	var i = glowAt(vec2f(sx, p.y), u.time);
+
+	let q = vec2f(p.x - 0.5 * aspect, 0.5 - p.y);
+	i *= mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+
+	// The ramp: ground, deep, mid, hot, by how bright.
+	var lab = mix(u.bg, u.ramp[0], smoothstep(0.0, 0.35, i));
+	lab = mix(lab, u.ramp[1], smoothstep(0.3, 0.75, i));
+	lab = mix(lab, u.ramp[2], smoothstep(0.8, 1.2, i));
+	var col = fromOklab(lab);
+
+	// Each flute a little darker toward its seams, a highlight on its left seam, a shadow on its right.
+	var seam = 1.0 - u.seams * 0.35 * (1.0 - cos(local * 1.5707963));
+	seam += u.seams * 0.25 * (1.0 - smoothstep(-1.0, -0.86, local)) * (0.3 + i);
+	seam -= u.seams * 0.3 * smoothstep(0.86, 1.0, local);
+	col *= seam;
+	col += (hash33(vec3f(px, floor(u.time * 24.0))).x - 0.5) * u.grain;
+	return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
+
 /**
  * Starts the light on an element: a canvas inside it (its first), at the
  * stage's capped pixel ratio.
@@ -265,40 +269,46 @@ export function glowStill(config, aspect = 0.8) {
  */
 export function flutedGlow(el, config) {
 	const o = glowSettings(config);
-	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
+	/**
+	 * A colour as the shader takes it.
+	 *
+	 * @param {string} c A CSS colour.
+	 * @returns {[number, number, number]} It in Oklab.
+	 */
+	const lab = (c) => toOklab(parseColor(c));
 	let ramp = glowColors(config).map(lab);
-	const ground = lab(o.background);
 	const start = frameNow();
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
 		still: o.speed <= 0,
 		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uFlutes'), Math.max(1, o.flutes));
-			gl.uniform1f(uniform('uSqueeze'), o.squeeze);
-			gl.uniform1f(uniform('uSeams'), o.seams);
-			gl.uniform1f(uniform('uGrain'), o.grain);
-			gl.uniform3f(uniform('uBg'), ground[0], ground[1], ground[2]);
-			gl.uniform1f(uniform('uShape'), o.shapeIndex);
-			gl.uniform1f(uniform('uSizeL'), o.size);
-			gl.uniform1f(uniform('uThick'), o.thickness);
-			gl.uniform1f(uniform('uGlow'), o.glow);
-			gl.uniform1f(uniform('uBreathe'), o.breathe);
-			gl.uniform1f(uniform('uDrift'), o.drift);
-			gl.uniform1f(uniform('uRate'), o.rate);
-			gl.uniform1f(uniform('uSeed'), o.seed);
+		setup({ set }) {
+			set({
+				flutes: Math.max(1, o.flutes),
+				squeeze: o.squeeze,
+				seams: o.seams,
+				grain: o.grain,
+				bg: lab(o.background),
+				shape: o.shapeIndex,
+				size: o.size,
+				thick: o.thickness,
+				glow: o.glow,
+				breathe: o.breathe,
+				drift: o.drift,
+				rate: o.rate,
+				seed: o.seed,
+			});
 		},
-		resize({ gl, uniform }) {
+		resize({ set }) {
 			const w = Math.max(1, el.clientWidth);
 			const h = Math.max(1, el.clientHeight);
-			gl.uniform2f(uniform('uCentre'), o.centre[0] * (w / h), o.centre[1]);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
+			set({ centre: [o.centre[0] * (w / h), o.centre[1]], quiet: quietUniform(config.quiet, w / h) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, o.speed));
-			gl.uniform3fv(uniform('uRamp[0]'), new Float32Array(ramp.flat()));
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, o.speed), ramp });
 		},
 	});
 	if (!stage) return stop;

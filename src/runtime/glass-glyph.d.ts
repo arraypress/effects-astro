@@ -46,30 +46,12 @@ export interface GlassGlyphConfig {
 	sway?: number;
 }
 
-/** The settings when none are given. */
-export declare const GLYPH_DEFAULTS: Readonly<Required<Omit<GlassGlyphConfig, 'text' | 'font' | 'src' | 'light' | 'colors' | 'palette'>>>;
-
 /** The colours as the shader takes them, RGB 0–1: the light's, the light's in the smoked glass, and the glass's own. */
 export interface GlyphColors {
 	glow: Rgb;
 	glass: Rgb;
 	tint: Rgb;
 }
-
-/** Works out the colours from the light's and the glass's tint (the light's again without one). */
-export declare function glyphColors(colors: string[]): GlyphColors;
-
-/** The colours an effect starts with: its own, its palette's, or the defaults. */
-export declare function startColors(config: GlassGlyphConfig): GlyphColors;
-
-/** How finely the shape's field is drawn for a canvas: its size in pixels, and how far from the shape's edge it reaches in them. */
-export declare function glyphFieldSize(canvas: { width: number; height: number }): { width: number; height: number; reach: number };
-
-/** Draws the shape's signed distance, one byte a pixel, rows from the top: 0.5 at its edge, more inside. */
-export declare function glyphField(config: GlassGlyphConfig, size: { width: number; height: number; reach: number }): Promise<Uint8Array>;
-
-/** How the slab turns, on its own and away from the pointer over `el`: a function that moves it on a frame, given the seconds in (null for a still frame), and gives its lean (right and up) and where the beams cross (0–1 from the bottom left). */
-export declare function glyphMotion(el: HTMLElement, config: GlassGlyphConfig): (seconds: number | null) => { tilt: [number, number]; cross: [number, number] };
 
 /** Starts glass in `el`'s canvas. Returns a function that stops it. */
 export function glassGlyph(el: HTMLElement, config: GlassGlyphConfig): () => void;

@@ -20,236 +20,25 @@
  * as light through tinted glass is, casting a shadow with a caustic in it.
  * `flow` swells its top slowly, like liquid, and `lightDrift` moves the light.
  *
- * Opaque: it paints its `background` everywhere. Without WebGL the canvas
+ * Opaque: it paints its `background` everywhere. Without WebGPU the canvas
  * goes and the element's background shows. With reduced motion it is one
  * still frame: the final state (the logo at rest, or the glass held).
  */
 
 import { createStage } from './stage.js';
-import { drawShape, distanceField, blurField } from './shape.js';
-import { parseColor } from './color.js';
-import { GLSL_STUDIO, lightVector } from './glass-optics.js';
+import { gpuBytes, gpuImage } from './texture.js';
+import { WGSL_COVER } from './wgsl.js';
+import { WGSL_STUDIO, loadBackdrop, lightVector } from './glass-optics.js';
 import { DROP_SIZE, dropAt, dropLayout } from './glass-drop-plan.js';
-import { loadImage, imageTexture, coverScale } from './image.js';
+import { parseColor } from './color.js';
+import { coverScale } from './image.js';
+import { latest } from './latest.js';
 import { frameNow } from './loop.js';
+import { drawShape, distanceField, blurField } from './shape.js';
 
 /**
- * @typedef {import('./glass-drop.js').GlassDropConfig} GlassDropConfig
+ * @typedef {GlassDropConfig} GlassDropConfig
  */
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform sampler2D uMask;
-uniform sampler2D uSdf;
-uniform float uSpread;
-uniform vec2 uCentre;
-uniform float uEdge;
-uniform float uMarkBox;
-uniform float uScale;
-uniform float uForm;
-uniform float uRadius;
-uniform float uDrop;
-uniform float uMorph;
-uniform float uWobble;
-uniform float uTime;
-uniform float uRipple;
-uniform float uMarkIn;
-uniform float uGlass;
-uniform vec3 uGround;
-uniform vec3 uInk;
-uniform vec3 uPlate;
-uniform vec3 uLight;
-uniform float uDepth;
-uniform float uDispersion;
-uniform float uBevel;
-uniform float uHighlights;
-uniform float uCaustics;
-uniform float uBloom;
-uniform float uRipples;
-uniform float uTint;
-uniform vec2 uLightDir;
-uniform sampler2D uPhoto;
-uniform float uHasPhoto;
-uniform float uAspect;
-uniform vec2 uCover;
-uniform float uDim;
-uniform float uSoft;
-// the mip bias the backdrop is read at: soft round the glass, sharp through it (a lens brings what is behind into focus)
-float gBias = 0.0;
-uniform float uFlow;
-uniform float uMagnify;
-uniform float uShadow;
-${GLSL_STUDIO}
-
-// The logo's coverage at p (heights from the glass's middle), its box 'box' high.
-float markCover(vec2 p, float box) {
-	vec2 uv = p / box + 0.5;
-	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
-	return texture2D(uMask, vec2(uv.x, 1.0 - uv.y)).r;
-}
-
-// The logo's signed distance, in heights, positive inside.
-float markField(vec2 p) {
-	vec2 uv = p / uMarkBox + 0.5;
-	vec2 c = clamp(uv, 0.0, 1.0);
-	float d = (texture2D(uSdf, vec2(c.x, 1.0 - c.y)).r - 0.5) * 2.0 * uSpread * uMarkBox;
-	return d - length(uv - c) * uMarkBox;
-}
-
-// A rounded square's signed distance, positive inside.
-float roundBox(vec2 p, float hw, float r) {
-	vec2 q = abs(p) - vec2(hw - r);
-	return -(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r);
-}
-
-// The glass's signed distance now: the drop, becoming the tile or the logo, its edge still rippling.
-float glassField(vec2 p) {
-	float drop = uDrop - length(p);
-	float target = uForm < 0.5 ? roundBox(p, uEdge * 0.5, uEdge * uRadius) : markField(p);
-	float a = atan(p.y, p.x);
-	float wave = sin(a * 3.0 + uTime * 5.0) * 0.6 + sin(a * 5.0 - uTime * 7.3) * 0.4;
-	return mix(drop, target, uMorph) + wave * uWobble * (uDrop * 0.1 + uEdge * 0.012 * clamp(uMorph, 0.0, 1.0));
-}
-
-// The bevel's reach now: the whole drop while it is a drop, the set bevel once it has spread.
-float bevelNow() {
-	float shape = uForm < 0.5 ? uEdge : uMarkBox;
-	return max(mix(uDrop, uBevel * shape, clamp(uMorph, 0.0, 1.0)), 1e-4);
-}
-
-// The glass's height, 0 at its edge rising to 1 past the bevel: a quarter round, so the rim is steep.
-float heightAt(float g, float b) {
-	float s = clamp(g / b, 0.0, 1.0);
-	return sqrt(s * (2.0 - s));
-}
-
-// A slow swell over the glass's top, like liquid still settling: a height to add inside the bevel.
-float flowAt(vec2 p) {
-	if (uFlow <= 0.0) return 0.0;
-	float t = uTime;
-	return uFlow * 0.05 * (sin(p.x * 17.0 + t * 0.9) * cos(p.y * 13.0 - t * 0.7) + 0.6 * sin((p.x + p.y) * 23.0 - t * 1.3));
-}
-
-// The ground: its colour, a faint pool of light about the middle, and the rings the drop sent out.
-vec3 ground(vec2 p) {
-	vec3 col = uGround + (uLight - uGround) * 0.03 * uGlass * exp(-dot(p, p) * 5.0);
-	if (uHasPhoto > 0.5) {
-		// a photo behind the glass, covering the element as CSS 'cover' does, dimmed so the glass reads over it
-		vec2 sp = p + uCentre;
-		vec2 uv = (vec2(sp.x / uAspect, 1.0 - sp.y) - 0.5) * uCover + 0.5;
-		col = texture2D(uPhoto, clamp(uv, 0.001, 0.999), gBias).rgb * uDim;
-	}
-	if (uRipple > 0.0) {
-		float r = length(p);
-		for (int k = 0; k < 3; k++) {
-			float age = uRipple - float(k) * 0.32;
-			if (age <= 0.0) continue;
-			float at = uDrop * 1.1 + age * 0.42;
-			float w = 0.004 + age * 0.006;
-			float ring = exp(-pow((r - at) / w, 2.0));
-			col += mix(uLight, uInk, 0.35) * ring * exp(-age * 1.6) * 0.28 * uRipples / (1.0 + float(k));
-		}
-	}
-	return col;
-}
-
-// What lies under the glass (and, once it melts, what is left): the ground, the tile's plate, the logo.
-vec3 scene(vec2 p, float plateCover) {
-	vec3 col = ground(p);
-	col = mix(col, uPlate, plateCover * uGlass);
-	return mix(col, uInk, markCover(p, uMarkBox * uScale) * uMarkIn);
-}
-
-void main() {
-	vec2 p = gl_FragCoord.xy / uRes.y - uCentre;
-	float px = 1.0 / uRes.y;
-	float b = bevelNow();
-	float g = glassField(p);
-
-	// The slope of the glass, from its height either side.
-	vec2 e = vec2(px * 1.5, 0.0);
-	float hx = heightAt(glassField(p + e.xy), b) - heightAt(glassField(p - e.xy), b);
-	float hy = heightAt(glassField(p + e.yx), b) - heightAt(glassField(p - e.yx), b);
-	vec2 slope = vec2(hx, hy) / (2.0 * e.x) * b;
-	float inGlass = smoothstep(0.0, b, g);
-	slope += vec2(flowAt(p + e.xy) - flowAt(p - e.xy), flowAt(p + e.yx) - flowAt(p - e.yx)) / (2.0 * e.x) * b * inGlass;
-	float h = heightAt(g, b);
-	vec3 n = normalize(vec3(-slope * uDepth * 0.55 * uGlass, 1.0));
-	vec2 outward = length(slope) > 1e-5 ? -normalize(slope) : vec2(0.0);
-
-	float cover = clamp(g / (px * 1.2) + 0.5, 0.0, 1.0);
-	float plate = uForm < 0.5 ? cover : 0.0;
-
-	// Through the glass: magnified a little, bent at the rim, the colours parting there.
-	// (over a photo the bend is stronger, so it visibly bends and magnifies what is behind; the colours part as far as it bends)
-	vec2 rim = n.xy * uDepth * mix(0.06, 0.11, uHasPhoto);
-	vec2 lens = p * (1.0 - h * uMagnify * uGlass);
-	float split = uDispersion * mix(0.3, 0.45, uHasPhoto);
-	gBias = 0.0;
-	vec3 through = vec3(
-		scene(lens - rim * (1.0 + split), plate).r,
-		scene(lens - rim, plate).g,
-		scene(lens - rim * (1.0 - split), plate).b
-	);
-	if (uForm > 0.5) {
-		// The logo made of glass: the ground through it, tinted the logo's colour, deepest where it is thickest.
-		if (uHasPhoto > 0.5) {
-			// clear glass over a photo: the photo through it, taking the logo's colour as light does through tinted glass
-			// (deeper where it is thicker), lifted, as glass gathers light from the room round it: over a dark part of the
-			// photo it still glows a little, never a black hole
-			vec3 absorb = pow(max(uInk, vec3(0.02)), vec3((0.35 + 0.9 * h) * uTint));
-			through = through * mix(vec3(1.0), absorb, uGlass) * (1.0 + 0.3 * uGlass) + mix(uLight, uInk, 0.35) * 0.07 * uGlass;
-		} else {
-			float tint = mix(1.0, uTint * (0.75 + 0.25 * h), uGlass);
-			through = mix(through, uInk * (0.82 + 0.18 * h + 0.12 * (1.0 - uGlass)), tint);
-		}
-	}
-
-	// What the glass mirrors: the studio, along the bevels as they turn toward it.
-	vec3 view = vec3(0.0, 0.0, -1.0);
-	vec3 mirrored = studio(reflect(view, n), uLightDir, uLight);
-	float fres = schlick(n.z, 0.04);
-	vec3 col = through * (1.0 - fres * 0.6) + mirrored * (0.25 + fres * 1.6) * uHighlights * uGlass;
-	if (uHasPhoto > 0.5) {
-		// the room the glass mirrors on its face too: a soft window of light swept across it from the light's side, and a
-		// faint lit inner edge all round, so the glass reads even over the darkest part of the photo
-		float across = dot(p, uLightDir) / max(uMarkBox, 1e-4);
-		float window = smoothstep(-0.1, 0.45, across) * (1.0 - smoothstep(0.45, 0.75, across));
-		col += uLight * window * (0.07 + 0.18 * h) * uHighlights * uGlass;
-		col += mix(uLight, uInk, 0.4) * 0.16 * uGlass * smoothstep(b * 0.7, b * 0.05, g) * smoothstep(0.0, px * 2.0, g);
-	}
-
-	// Thick glass goes dark in a band just inside its rim, where the view inside reflects back off the far wall.
-	col *= 1.0 - 0.26 * uHasPhoto * uGlass * smoothstep(b * 0.85, b * 0.2, g) * smoothstep(0.0, px * 2.5, g);
-	// The lip: a hairline brightest facing the light; light gathered just inside the rim on the far side.
-	float facing = dot(outward, uLightDir);
-	float lip = exp(-pow(g / (px * 1.3), 2.0));
-	col += uLight * lip * (0.25 + 0.55 * max(facing, 0.0)) * uHighlights * uGlass;
-	float inner = smoothstep(b * 0.9, 0.0, g) * smoothstep(0.0, px * 3.0, g);
-	col += mix(uLight, uInk, 0.5) * inner * max(-facing, 0.0) * 0.32 * uCaustics * uGlass;
-
-	// Outside: the ground, the light the glass focuses onto it on the side away from the light, and a soft bloom.
-	gBias = uSoft * uHasPhoto;
-	vec3 outside = scene(p, 0.0);
-	// (the logo's own field stops a little way out, so its glow stays closer)
-	float reach = uForm < 0.5 ? uEdge : uMarkBox * 0.4;
-	float near = exp(min(g, 0.0) / (reach * 0.05 + 1e-4));
-	outside += mix(uLight, uInk, 0.6) * near * max(-facing, 0.0) * 0.14 * uCaustics * uGlass;
-	outside += mix(uLight, uInk, 0.5) * exp(min(g, 0.0) / (reach * 0.09 + 1e-4)) * 0.12 * uBloom * uGlass;
-	if (uShadow > 0.0) {
-		// its shadow on what is behind, cast away from the light, and the light the glass focuses into it
-		float gs = glassField(p + uLightDir * reach * 0.07);
-		float shade = smoothstep(-reach * 0.05, reach * 0.03, gs);
-		outside *= 1.0 - 0.5 * uShadow * shade * uGlass;
-		float gc = glassField(p + uLightDir * reach * 0.035);
-		float focus = exp(-pow(gc / (reach * 0.012 + 1e-4), 2.0)) * step(g, 0.0);
-		outside += mix(uLight, uInk, 0.45) * focus * 0.35 * uShadow * uCaustics * uGlass;
-	}
-
-	gl_FragColor = vec4(mix(outside, col, cover), 1.0);
-}
-`;
 
 /**
  * The defaults: a white logo under dark navy glass on black, lit from the top left. The glass's size and timing have
@@ -257,7 +46,7 @@ void main() {
  *
  * @type {Readonly<Required<Omit<GlassDropConfig, 'src' | 'text' | 'font' | 'area' | 'form' | 'size' | 'markScale' | 'restScale' | 'speed' | 'delay' | 'hold' | 'loop' | 'loopDelay' | 'backdrop' | 'rest'>>>}
  */
-export const DROP_DEFAULTS = Object.freeze({
+const DROP_DEFAULTS = Object.freeze({
 	background: '#000000',
 	color: '#ffffff',
 	plate: '#0a1020',
@@ -286,7 +75,7 @@ const FIELD_MAX = 360;
 
 /** How far from the logo's edge its field reaches, in the field's pixels, and as a share of its box. */
 const FIELD_REACH = Math.round(FIELD_MAX / 9);
-export const FIELD_SPREAD = FIELD_REACH / FIELD_MAX;
+const FIELD_SPREAD = FIELD_REACH / FIELD_MAX;
 
 /**
  * The logo as the shader reads it, one byte a pixel, rows from the top.
@@ -307,7 +96,7 @@ export const FIELD_SPREAD = FIELD_REACH / FIELD_MAX;
  * @returns {Promise<DropShapes>} The logo.
  * @throws {Error} When its image cannot be loaded.
  */
-export async function dropShapes(config, layout, height) {
+async function dropShapes(config, layout, height) {
 	const size = Math.max(64, Math.min(MASK_MAX, Math.round(Math.max(layout.mark, layout.rest) * height)));
 	const source = { text: config.text, font: config.font, src: config.src, padding: 0 };
 	const [full, small] = await Promise.all([drawShape(source, size, size), config.form === 'mark' ? drawShape(source, FIELD_MAX, FIELD_MAX) : null]);
@@ -324,45 +113,236 @@ export async function dropShapes(config, layout, height) {
  * @param {number} seconds Seconds since it started; 0 for a still frame.
  * @returns {[number, number]} A unit vector on the screen, y up.
  */
-export function dropLight({ lightAngle, lightDrift }, seconds) {
+function dropLight({ lightAngle, lightDrift }, seconds) {
 	const swing = seconds ? Math.sin(seconds * 0.23) * lightDrift * 0.7 + Math.sin(seconds * 0.11 + 1.3) * lightDrift * 0.3 : 0;
 	return lightVector(lightAngle + swing);
 }
 
 /**
- * Uploads a one-byte-a-pixel picture to a texture unit.
- *
- * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
- * @param {number} unit The texture unit.
- * @param {WebGLTexture | null} texture The texture.
- * @param {number} size Its edge, in pixels (square).
- * @param {Uint8Array | Uint8ClampedArray} data Its bytes, rows from the top.
+ * What the shader reads, as `u.name`. Those named after a setting are that setting; colours are sRGB, and lengths
+ * shares of the element's height.
  */
-function upload(gl, unit, texture, size, data) {
-	gl.activeTexture(gl.TEXTURE0 + unit);
-	gl.bindTexture(gl.TEXTURE_2D, texture);
-	gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-	gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, size, size, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, data instanceof Uint8Array ? data : new Uint8Array(data.buffer));
+const UNIFORMS = {
+	centre: 'vec2f', // the glass's middle, y up
+	edge: 'f32', // the tile's edge
+	markBox: 'f32', // the logo's box under the glass
+	scale: 'f32', // the logo's size now, times that box
+	form: 'f32', // 1 for the logo made of glass, 0 for the tile
+	radius: 'f32',
+	drop: 'f32', // the drop's radius now
+	morph: 'f32', // how far the drop has spread (`dropAt`)
+	wobble: 'f32', // how much its edge ripples
+	time: 'f32', // seconds
+	ripple: 'f32', // seconds since it landed
+	markIn: 'f32', // how far the logo has risen
+	glass: 'f32', // how much glass there is, 1 whole to 0 melted
+	ground: 'vec3f', // `background`
+	ink: 'vec3f', // `color`
+	plate: 'vec3f',
+	light: 'vec3f',
+	depth: 'f32',
+	dispersion: 'f32',
+	bevel: 'f32',
+	highlights: 'f32',
+	caustics: 'f32',
+	bloom: 'f32',
+	ripples: 'f32',
+	tint: 'f32',
+	lightDir: 'vec2f', // `dropLight`
+	hasPhoto: 'f32', // 1 with a backdrop
+	aspect: 'f32', // the element's width over its height
+	cover: 'vec2f', // how the photo is cropped to cover (`coverScale`)
+	dim: 'f32',
+	soft: 'f32', // `soften`
+	flow: 'f32',
+	magnify: 'f32',
+	shadow: 'f32',
+};
+
+/** The fragment shader: the glass as a height over a signed distance, what is under it bent through it, then its light and its shadow. */
+const SHADER = `
+${WGSL_COVER}
+${WGSL_STUDIO}
+
+// How far the logo's field reaches from its edge, a share of its box.
+const SPREAD = ${FIELD_SPREAD};
+
+// the mip bias the backdrop is read at: soft round the glass, sharp through it (a lens brings what is behind into focus)
+var<private> gBias = 0.0;
+
+// The logo's coverage at p (heights from the glass's middle), its box 'box' high.
+fn markCover(p: vec2f, box: f32) -> f32 {
+	let uv = p / box + 0.5;
+	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { return 0.0; }
+	return textureSampleLevel(mask, maskSampler, vec2f(uv.x, 1.0 - uv.y), 0.0).r;
 }
 
-/**
- * Makes an empty, smoothly filtered, edge-clamped texture on a unit.
- *
- * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
- * @param {number} unit The texture unit.
- * @returns {WebGLTexture | null} The texture.
- */
-function texture(gl, unit) {
-	const t = gl.createTexture();
-	gl.activeTexture(gl.TEXTURE0 + unit);
-	gl.bindTexture(gl.TEXTURE_2D, t);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-	gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 1, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array([0]));
-	return t;
+// The logo's signed distance, in heights, positive inside.
+fn markField(p: vec2f) -> f32 {
+	let uv = p / u.markBox + 0.5;
+	let c = clamp(uv, vec2f(0.0), vec2f(1.0));
+	let d = (textureSampleLevel(sdf, sdfSampler, vec2f(c.x, 1.0 - c.y), 0.0).r - 0.5) * 2.0 * SPREAD * u.markBox;
+	return d - length(uv - c) * u.markBox;
 }
+
+// A rounded square's signed distance, positive inside.
+fn roundBox(p: vec2f, hw: f32, r: f32) -> f32 {
+	let q = abs(p) - vec2f(hw - r);
+	return -(length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r);
+}
+
+// The glass's signed distance now: the drop, becoming the tile or the logo, its edge still rippling.
+fn glassField(p: vec2f) -> f32 {
+	let drop = u.drop - length(p);
+	var shape: f32;
+	if (u.form < 0.5) { shape = roundBox(p, u.edge * 0.5, u.edge * u.radius); } else { shape = markField(p); }
+	let a = atan2(p.y, p.x);
+	let wave = sin(a * 3.0 + u.time * 5.0) * 0.6 + sin(a * 5.0 - u.time * 7.3) * 0.4;
+	return mix(drop, shape, u.morph) + wave * u.wobble * (u.drop * 0.1 + u.edge * 0.012 * clamp(u.morph, 0.0, 1.0));
+}
+
+// The bevel's reach now: the whole drop while it is a drop, the set bevel once it has spread.
+fn bevelNow() -> f32 {
+	let shape = select(u.markBox, u.edge, u.form < 0.5);
+	return max(mix(u.drop, u.bevel * shape, clamp(u.morph, 0.0, 1.0)), 1e-4);
+}
+
+// The glass's height, 0 at its edge rising to 1 past the bevel: a quarter round, so the rim is steep.
+fn heightAt(g: f32, b: f32) -> f32 {
+	let s = clamp(g / b, 0.0, 1.0);
+	return sqrt(s * (2.0 - s));
+}
+
+// A slow swell over the glass's top, like liquid still settling: a height to add inside the bevel.
+fn flowAt(p: vec2f) -> f32 {
+	if (u.flow <= 0.0) { return 0.0; }
+	let t = u.time;
+	return u.flow * 0.05 * (sin(p.x * 17.0 + t * 0.9) * cos(p.y * 13.0 - t * 0.7) + 0.6 * sin((p.x + p.y) * 23.0 - t * 1.3));
+}
+
+// The ground: its colour, a faint pool of light about the middle, and the rings the drop sent out.
+fn groundAt(p: vec2f) -> vec3f {
+	var col = u.ground + (u.light - u.ground) * 0.03 * u.glass * exp(-dot(p, p) * 5.0);
+	if (u.hasPhoto > 0.5) {
+		// a photo behind the glass, covering the element as CSS 'cover' does, dimmed so the glass reads over it
+		let sp = p + u.centre;
+		let uv = coverUv(vec2f(sp.x / u.aspect, 1.0 - sp.y), u.cover);
+		col = textureSampleBias(photo, photoSampler, clamp(uv, vec2f(0.001), vec2f(0.999)), gBias).rgb * u.dim;
+	}
+	if (u.ripple > 0.0) {
+		let r = length(p);
+		for (var k = 0; k < 3; k++) {
+			let age = u.ripple - f32(k) * 0.32;
+			if (age <= 0.0) { continue; }
+			let at = u.drop * 1.1 + age * 0.42;
+			let w = 0.004 + age * 0.006;
+			let off = (r - at) / w;
+			let ring = exp(-off * off);
+			col += mix(u.light, u.ink, 0.35) * ring * exp(-age * 1.6) * 0.28 * u.ripples / (1.0 + f32(k));
+		}
+	}
+	return col;
+}
+
+// What lies under the glass (and, once it melts, what is left): the ground, the tile's plate, the logo.
+fn scene(p: vec2f, plateCover: f32) -> vec3f {
+	var col = groundAt(p);
+	col = mix(col, u.plate, plateCover * u.glass);
+	return mix(col, u.ink, markCover(p, u.markBox * u.scale) * u.markIn);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// heights from the glass's middle, y up
+	let p = vec2f(pos.x, u.res.y - pos.y) / u.res.y - u.centre;
+	let px = 1.0 / u.res.y;
+	let b = bevelNow();
+	let g = glassField(p);
+
+	// The slope of the glass, from its height either side.
+	let e = vec2f(px * 1.5, 0.0);
+	let hx = heightAt(glassField(p + e.xy), b) - heightAt(glassField(p - e.xy), b);
+	let hy = heightAt(glassField(p + e.yx), b) - heightAt(glassField(p - e.yx), b);
+	var slope = vec2f(hx, hy) / (2.0 * e.x) * b;
+	let inGlass = smoothstep(0.0, b, g);
+	slope += vec2f(flowAt(p + e.xy) - flowAt(p - e.xy), flowAt(p + e.yx) - flowAt(p - e.yx)) / (2.0 * e.x) * b * inGlass;
+	let h = heightAt(g, b);
+	let n = normalize(vec3f(-slope * u.depth * 0.55 * u.glass, 1.0));
+	var outward = vec2f(0.0);
+	if (length(slope) > 1e-5) { outward = -normalize(slope); }
+
+	let cover = clamp(g / (px * 1.2) + 0.5, 0.0, 1.0);
+	let plate = select(0.0, cover, u.form < 0.5);
+
+	// Through the glass: magnified a little, bent at the rim, the colours parting there.
+	// (over a photo the bend is stronger, so it visibly bends and magnifies what is behind; the colours part as far as it bends)
+	let rim = n.xy * u.depth * mix(0.06, 0.11, u.hasPhoto);
+	let lens = p * (1.0 - h * u.magnify * u.glass);
+	let split = u.dispersion * mix(0.3, 0.45, u.hasPhoto);
+	gBias = 0.0;
+	var through = vec3f(
+		scene(lens - rim * (1.0 + split), plate).r,
+		scene(lens - rim, plate).g,
+		scene(lens - rim * (1.0 - split), plate).b,
+	);
+	if (u.form > 0.5) {
+		// The logo made of glass: the ground through it, tinted the logo's colour, deepest where it is thickest.
+		if (u.hasPhoto > 0.5) {
+			// clear glass over a photo: the photo through it, taking the logo's colour as light does through tinted glass
+			// (deeper where it is thicker), lifted, as glass gathers light from the room round it: over a dark part of the
+			// photo it still glows a little, never a black hole
+			let absorb = pow(max(u.ink, vec3f(0.02)), vec3f((0.35 + 0.9 * h) * u.tint));
+			through = through * mix(vec3f(1.0), absorb, u.glass) * (1.0 + 0.3 * u.glass) + mix(u.light, u.ink, 0.35) * 0.07 * u.glass;
+		} else {
+			let tint = mix(1.0, u.tint * (0.75 + 0.25 * h), u.glass);
+			through = mix(through, u.ink * (0.82 + 0.18 * h + 0.12 * (1.0 - u.glass)), tint);
+		}
+	}
+
+	// What the glass mirrors: the studio, along the bevels as they turn toward it.
+	let view = vec3f(0.0, 0.0, -1.0);
+	let mirrored = studio(reflect(view, n), u.lightDir, u.light);
+	let fres = schlick(n.z, 0.04);
+	var col = through * (1.0 - fres * 0.6) + mirrored * (0.25 + fres * 1.6) * u.highlights * u.glass;
+	if (u.hasPhoto > 0.5) {
+		// the room the glass mirrors on its face too: a soft window of light swept across it from the light's side, and a
+		// faint lit inner edge all round, so the glass reads even over the darkest part of the photo
+		let across = dot(p, u.lightDir) / max(u.markBox, 1e-4);
+		let window = smoothstep(-0.1, 0.45, across) * (1.0 - smoothstep(0.45, 0.75, across));
+		col += u.light * window * (0.07 + 0.18 * h) * u.highlights * u.glass;
+		col += mix(u.light, u.ink, 0.4) * 0.16 * u.glass * (1.0 - smoothstep(b * 0.05, b * 0.7, g)) * smoothstep(0.0, px * 2.0, g);
+	}
+
+	// Thick glass goes dark in a band just inside its rim, where the view inside reflects back off the far wall.
+	col *= 1.0 - 0.26 * u.hasPhoto * u.glass * (1.0 - smoothstep(b * 0.2, b * 0.85, g)) * smoothstep(0.0, px * 2.5, g);
+	// The lip: a hairline brightest facing the light; light gathered just inside the rim on the far side.
+	let facing = dot(outward, u.lightDir);
+	let lipAt = g / (px * 1.3);
+	let lip = exp(-lipAt * lipAt);
+	col += u.light * lip * (0.25 + 0.55 * max(facing, 0.0)) * u.highlights * u.glass;
+	let inner = (1.0 - smoothstep(0.0, b * 0.9, g)) * smoothstep(0.0, px * 3.0, g);
+	col += mix(u.light, u.ink, 0.5) * inner * max(-facing, 0.0) * 0.32 * u.caustics * u.glass;
+
+	// Outside: the ground, the light the glass focuses onto it on the side away from the light, and a soft bloom.
+	gBias = u.soft;
+	var outside = scene(p, 0.0);
+	// (the logo's own field stops a little way out, so its glow stays closer)
+	let reach = select(u.markBox * 0.4, u.edge, u.form < 0.5);
+	let near = exp(min(g, 0.0) / (reach * 0.05 + 1e-4));
+	outside += mix(u.light, u.ink, 0.6) * near * max(-facing, 0.0) * 0.14 * u.caustics * u.glass;
+	outside += mix(u.light, u.ink, 0.5) * exp(min(g, 0.0) / (reach * 0.09 + 1e-4)) * 0.12 * u.bloom * u.glass;
+	if (u.shadow > 0.0) {
+		// its shadow on what is behind, cast away from the light, and the light the glass focuses into it
+		let gs = glassField(p + u.lightDir * reach * 0.07);
+		let shade = smoothstep(-reach * 0.05, reach * 0.03, gs);
+		outside *= 1.0 - 0.5 * u.shadow * shade * u.glass;
+		let gc = glassField(p + u.lightDir * reach * 0.035) / (reach * 0.012 + 1e-4);
+		let focus = exp(-gc * gc) * step(g, 0.0);
+		outside += mix(u.light, u.ink, 0.45) * focus * 0.35 * u.shadow * u.caustics * u.glass;
+	}
+
+	return vec4f(mix(outside, col, cover), 1.0);
+}
+`;
 
 /**
  * Starts the glass drop on an element: an opaque canvas inside it, filling it.
@@ -373,111 +353,82 @@ function texture(gl, unit) {
  */
 export function glassDrop(el, config) {
 	const c = { ...DROP_DEFAULTS, ...config };
-	const form = c.form === 'mark' ? 1 : 0;
 	const start = frameNow();
-	let generation = 0;
-	/** The tile's edge in heights, from the last resize. */
-	let tile = 0;
-	/** The shape's textures, made in setup. */
-	let mask = /** @type {WebGLTexture | null} */ (null);
-	let sdf = /** @type {WebGLTexture | null} */ (null);
-	/** The backdrop photo's texture, its aspect, and the element's, once known. */
-	let photo = /** @type {WebGLTexture | null} */ (null);
+	/** The logo drawn for the size there is now. */
+	const logo = latest();
+	/** The logo's mask and field on the device there is now. */
+	let mask = /** @type {import('./texture.js').Bytes | null} */ (null);
+	let sdf = /** @type {import('./texture.js').Bytes | null} */ (null);
+	/** The backdrop, loaded once whatever happens to the device; null without one, or when it can't be loaded. */
+	/** @type {Promise<HTMLImageElement | null> | null} */
+	let backdrop = null;
 	let photoAspect = 1;
-	let boxAspect = 1;
-	let alive = true;
+	/** The tile's edge, a share of the element's height, from the last resize. */
+	let tile = 0;
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: { mask: 'linear', sdf: 'linear', photo: 'linear' },
 		alpha: false,
-		setup({ gl, uniform }) {
-			mask = texture(gl, 0);
-			sdf = texture(gl, 1);
-			gl.uniform1i(uniform('uMask'), 0);
-			gl.uniform1i(uniform('uSdf'), 1);
-			gl.uniform1f(uniform('uForm'), form);
-			gl.uniform1f(uniform('uRadius'), Math.min(0.5, Math.max(0, c.radius)));
-			gl.uniform1f(uniform('uDepth'), c.depth);
-			gl.uniform1f(uniform('uDispersion'), c.dispersion);
-			gl.uniform1f(uniform('uBevel'), c.bevel);
-			gl.uniform1f(uniform('uHighlights'), c.highlights);
-			gl.uniform1f(uniform('uCaustics'), c.caustics);
-			gl.uniform1f(uniform('uBloom'), c.bloom);
-			gl.uniform1f(uniform('uRipples'), c.ripples);
-			gl.uniform1f(uniform('uTint'), c.tint);
-			gl.uniform2fv(uniform('uLightDir'), lightVector(c.lightAngle));
-			gl.uniform3fv(uniform('uGround'), parseColor(c.background));
-			gl.uniform3fv(uniform('uInk'), parseColor(c.color));
-			gl.uniform3fv(uniform('uPlate'), parseColor(c.plate));
-			gl.uniform3fv(uniform('uLight'), parseColor(c.light));
-			gl.uniform1i(uniform('uPhoto'), 2);
-			gl.uniform1f(uniform('uHasPhoto'), 0);
-			gl.uniform1f(uniform('uDim'), c.dim);
-			gl.uniform1f(uniform('uSoft'), Math.max(0, Math.min(5, c.soften)));
-			gl.uniform1f(uniform('uFlow'), Math.max(0, Math.min(2, c.flow)));
-			gl.uniform1f(uniform('uMagnify'), c.magnify);
-			gl.uniform1f(uniform('uShadow'), Math.max(0, Math.min(2, c.shadow)));
-			return () => gl.deleteTexture(photo);
+		async setup({ gpu, set, bind, keep }) {
+			set({
+				form: c.form === 'mark' ? 1 : 0,
+				radius: Math.min(0.5, Math.max(0, c.radius)),
+				depth: c.depth,
+				dispersion: c.dispersion,
+				bevel: c.bevel,
+				highlights: c.highlights,
+				caustics: c.caustics,
+				bloom: c.bloom,
+				ripples: c.ripples,
+				tint: c.tint,
+				ground: parseColor(c.background),
+				ink: parseColor(c.color),
+				plate: parseColor(c.plate),
+				light: parseColor(c.light),
+				dim: c.dim,
+				soft: Math.max(0, Math.min(5, c.soften)),
+				flow: Math.max(0, Math.min(2, c.flow)),
+				magnify: c.magnify,
+				shadow: Math.max(0, Math.min(2, c.shadow)),
+			});
+			mask = keep(gpuBytes(gpu, { channels: 1 }));
+			sdf = keep(gpuBytes(gpu, { channels: 1 }));
+			const image = await (backdrop ??= loadBackdrop(c.backdrop));
+			if (image) photoAspect = image.naturalWidth / image.naturalHeight;
+			const photo = keep(image ? await gpuImage(gpu, image, { mipmap: true }) : gpuBytes(gpu));
+			set({ hasPhoto: !!image });
+			bind({ mask: mask.view, sdf: sdf.view, photo: photo.view });
+			return logo.drop;
 		},
-		resize({ gl, uniform, canvas }) {
+		resize({ set, bind, canvas }) {
 			const aspect = canvas.width / canvas.height;
-			boxAspect = aspect;
-			gl.uniform1f(uniform('uAspect'), aspect);
-			gl.uniform2fv(uniform('uCover'), coverScale(photoAspect, aspect));
 			const layout = dropLayout(c, aspect);
-			gl.uniform2f(uniform('uCentre'), layout.centre.x * aspect, 1 - layout.centre.y);
 			tile = layout.tile;
-			gl.uniform1f(uniform('uEdge'), tile);
-			gl.uniform1f(uniform('uMarkBox'), layout.mark);
-			const mine = ++generation;
-			dropShapes(c, layout, canvas.height)
-				.then((shapes) => {
-					if (mine !== generation) return;
-					upload(gl, 0, mask, shapes.mask.size, shapes.mask.bytes);
-					if (shapes.field) {
-						upload(gl, 1, sdf, shapes.field.size, shapes.field.bytes);
-						gl.useProgram(stage?.program ?? null);
-						gl.uniform1f(uniform('uSpread'), FIELD_SPREAD);
-					}
-					if (stage?.still) stage.redraw();
-				})
-				.catch((error) => console.warn('[effects-astro]', error));
+			set({ aspect, cover: coverScale(photoAspect, aspect), centre: [layout.centre.x * aspect, 1 - layout.centre.y], edge: tile, markBox: layout.mark });
+			logo.take(dropShapes(c, layout, canvas.height), (shapes) => {
+				mask?.write(shapes.mask.bytes, shapes.mask.size, shapes.mask.size);
+				if (shapes.field) sdf?.write(shapes.field.bytes, shapes.field.size, shapes.field.size);
+				if (mask && sdf) bind({ mask: mask.view, sdf: sdf.view });
+				if (stage?.still) stage.redraw();
+			});
 		},
-		uniforms({ gl, uniform, still }, now) {
+		frame({ set, still }, now) {
 			const seconds = (now - start) / 1000;
 			const s = dropAt(still ? Infinity : seconds, c);
-			gl.uniform1f(uniform('uTime'), seconds);
-			gl.uniform1f(uniform('uDrop'), s.drop * DROP_SIZE * tile);
-			gl.uniform1f(uniform('uMorph'), s.morph);
-			gl.uniform1f(uniform('uWobble'), s.wobble);
-			gl.uniform1f(uniform('uRipple'), s.ripple);
-			gl.uniform1f(uniform('uMarkIn'), s.markIn);
-			gl.uniform1f(uniform('uGlass'), s.glass);
-			gl.uniform1f(uniform('uScale'), s.scale);
-			gl.uniform2fv(uniform('uLightDir'), dropLight(c, still ? 0 : seconds));
-			if (photo) {
-				gl.activeTexture(gl.TEXTURE2);
-				gl.bindTexture(gl.TEXTURE_2D, photo);
-			}
+			set({
+				time: seconds,
+				drop: s.drop * DROP_SIZE * tile,
+				morph: s.morph,
+				wobble: s.wobble,
+				ripple: s.ripple,
+				markIn: s.markIn,
+				glass: s.glass,
+				scale: s.scale,
+				lightDir: dropLight(c, still ? 0 : seconds),
+			});
 		},
 	});
-	if (stage && c.backdrop) {
-		loadImage(c.backdrop)
-			.then((image) => {
-				if (!alive) return;
-				const { gl, uniform, program } = stage;
-				gl.activeTexture(gl.TEXTURE2);
-				photo = imageTexture(gl, image, { mipmap: true });
-				photoAspect = image.naturalWidth / image.naturalHeight;
-				gl.useProgram(program);
-				gl.uniform1f(uniform('uHasPhoto'), 1);
-				gl.uniform2fv(uniform('uCover'), coverScale(photoAspect, boxAspect));
-				stage.redraw();
-			})
-			.catch((error) => console.warn('[effects-astro]', error));
-	}
-	return () => {
-		alive = false;
-		stop();
-	};
+	return stop;
 }

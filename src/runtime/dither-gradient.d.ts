@@ -47,10 +47,10 @@ export interface DitherGradientConfig {
 }
 
 /** The shapes, in the order the shader numbers them. */
-export declare const GRADIENT_SHAPES: readonly ['wave', 'band', 'swirl', 'pinwheel', 'steps', 'orb', 'pill'];
+export const GRADIENT_SHAPES: readonly ['wave', 'band', 'swirl', 'pinwheel', 'steps', 'orb', 'pill'];
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const GRADIENT_DEFAULTS: {
+export const GRADIENT_DEFAULTS: {
 	shape: GradientShape;
 	mode: 'bayer' | 'halftone';
 	dot: number;
@@ -76,22 +76,22 @@ export type GradientSettings = Required<Omit<DitherGradientConfig, 'colors' | 'p
 };
 
 /** The settings as the shader takes them, for a target `cols` dots wide (the steps' block is in dots). */
-export declare function gradientSettings(config: DitherGradientConfig, cols: number): GradientSettings;
+export function gradientSettings(config: DitherGradientConfig, cols: number): GradientSettings;
 
 /** The tone 0–1 at a point (widths from the top left; `H` the height in widths), before the quiet area. */
-export declare function gradientTone(s: GradientSettings, x: number, y: number, H: number, time?: number): number;
+export function gradientTone(s: GradientSettings, x: number, y: number, H: number, time?: number): number;
 
 /** One frame dot for dot on a target exactly `cols` by `rows` dots: each dot's tone after the quiet area, and whether a bayer dot is lit. */
-export declare function gradientDots(config: DitherGradientConfig, cols: number, rows: number, time?: number): { tone: number; lit: boolean }[][];
+export function gradientDots(config: DitherGradientConfig, cols: number, rows: number, time?: number): { tone: number; lit: boolean }[][];
 
 /** The three colours the dots blend through, low to high: a middle one of their own when three or more are given, else halfway in Oklab. */
-export declare function gradientRamp(config: DitherGradientConfig): [string, string, string];
+export function gradientRamp(config: DitherGradientConfig): [string, string, string];
 
 /** The two colours as the shader takes them: the dim one and the bright one. */
-export declare function gradientColors(config: DitherGradientConfig): [string, string];
+export function gradientColors(config: DitherGradientConfig): [string, string];
 
-/** A CSS `background` that stands in for the gradient before the shader starts and without WebGL. */
-export declare function gradientStill(config: DitherGradientConfig): string;
+/** A CSS `background` that stands in for the gradient before the shader starts and without WebGPU. */
+export function gradientStill(config: DitherGradientConfig): string;
 
 /** Starts the gradient on an element (its first canvas). Returns a function that stops it. */
-export declare function ditherGradient(el: HTMLElement, config: DitherGradientConfig): () => void;
+export function ditherGradient(el: HTMLElement, config: DitherGradientConfig): () => void;

@@ -33,32 +33,29 @@ export interface PhotoGlitchConfig {
 }
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const GLITCH_DEFAULTS: Required<Omit<PhotoGlitchConfig, 'src' | 'speed' | 'quiet'>>;
-
-/** The settings, filled with the defaults. */
-export declare function glitchSettings(config: Partial<PhotoGlitchConfig>): typeof GLITCH_DEFAULTS & Partial<PhotoGlitchConfig> & { speed: number };
+export const GLITCH_DEFAULTS: Required<Omit<PhotoGlitchConfig, 'src' | 'speed' | 'quiet'>>;
 
 /** The cycle's moments, as shares of it: when it starts to break up, is gone, starts to return, and is whole again. */
-export declare const SIGNAL: { breaks: number; gone: number; returns: number; back: number };
+export const SIGNAL: { breaks: number; gone: number; returns: number; back: number };
 
 /** How strong a colour has to be to count as broken: nothing below `from`, all of it from `to` (max − min of RGB). */
-export declare const CHROMA: { from: number; to: number };
+export const CHROMA: { from: number; to: number };
 
 /** How hard the signal glitches at a moment of its cycle (0–1 of it), before `amount`: 0–1. */
-export declare function burstAt(p: number): number;
+export function burstAt(p: number): number;
 
 /**
  * Where the signal is in its cycle at a time: the moment (0–1), how much of the broken part is there (1 whole,
  * `1 - fade` when gone), how hard it glitches (with `amount`), and how far down the frame the returning line is (0–1;
  * below 0 before it starts, above 1 once it has left).
  */
-export declare function signalAt(config: Partial<PhotoGlitchConfig>, t: number): { phase: number; presence: number; burst: number; sweep: number };
+export function signalAt(config: Partial<PhotoGlitchConfig>, t: number): { phase: number; presence: number; burst: number; sweep: number };
 
 /** How much a colour (RGB, 0–1) counts as part of the broken area: nothing for a grey, all of it for a strong colour. */
-export declare function areaOf(r: number, g: number, b: number): number;
+export function areaOf(r: number, g: number, b: number): number;
 
-/** A CSS `background` that stands in before the shader starts and without WebGL: the photo, covering. */
-export declare function photoGlitchStill(config: Pick<PhotoGlitchConfig, 'src'>): string;
+/** A CSS `background` that stands in before the shader starts and without WebGPU: the photo, covering. */
+export function photoGlitchStill(config: Pick<PhotoGlitchConfig, 'src'>): string;
 
 /** Starts the signal on an element (its first canvas). Returns a function that stops it. */
-export declare function photoGlitch(el: HTMLElement, config: PhotoGlitchConfig): () => void;
+export function photoGlitch(el: HTMLElement, config: PhotoGlitchConfig): () => void;

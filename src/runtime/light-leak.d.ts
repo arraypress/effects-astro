@@ -26,7 +26,7 @@ export interface LightLeakConfig {
 }
 
 /** The settings' defaults, shared by the shader and the JavaScript twin. */
-export declare const LEAK_DEFAULTS: {
+export const LEAK_DEFAULTS: {
 	scale: number;
 	warp: number;
 	octaves: number;
@@ -35,44 +35,38 @@ export declare const LEAK_DEFAULTS: {
 	drift: number;
 };
 
-/** The breath: its depth (a share of the brightness) and its rate (radians a second). */
-export declare const LEAK_BREATH: number;
-export declare const LEAK_BREATH_RATE: number;
-/** The share of the pixel ratio it draws at. */
-export declare const LEAK_RESOLUTION: number;
-
 /** The sketch's maroon ramp around #A40F27, darkest first. */
-export declare const LEAK_COLORS: string[];
+export const LEAK_COLORS: string[];
 
 /** The lattice hash (Dave Hoskins' Hash without Sine), 0–1; the shader's own. */
-export declare function leakHash(x: number, y: number): number;
+export function leakHash(x: number, y: number): number;
 
 /** Value noise with a cubic Hermite fade, 0–1. */
-export declare function valueNoise(x: number, y: number): number;
+export function valueNoise(x: number, y: number): number;
 
 /** Fractal value noise as the sketch sums it, divided by the weights' total so it spans 0–1 at any octave count. */
-export declare function fbm(x: number, y: number, octaves?: number): number;
+export function fbm(x: number, y: number, octaves?: number): number;
 
 /** A field pushed from its middle toward 0 and 1; `contrast` 1 leaves it as it is. Default 1.6. */
-export declare function leakShape(n: number, contrast?: number): number;
+export function leakShape(n: number, contrast?: number): number;
 
 /** An octave count as the shader takes it: a whole number, 1–4. */
-export declare function clampOctaves(octaves: number | undefined): number;
+export function clampOctaves(octaves: number | undefined): number;
 
 /** The four colours as the shader takes them, darkest first. */
-export declare function leakColors(config: LightLeakConfig): [string, string, string, string];
+export function leakColors(config: LightLeakConfig): [string, string, string, string];
 
 /** The three fields at a point (u, v 0–1 from the top left), as the shader samples them, quiet area and all. */
-export declare function leakFields(config: LightLeakConfig, u: number, v: number, aspect?: number, time?: number): [number, number, number];
+export function leakFields(config: LightLeakConfig, u: number, v: number, aspect?: number, time?: number): [number, number, number];
 
 /** The four colours mixed by the three fields, in Oklab: CSS hex. */
-export declare function leakMix(colors: string[], fields: [number, number, number]): string;
+export function leakMix(colors: string[], fields: [number, number, number]): string;
 
 /** The field's colour at a point (u, v 0–1 from the top left): what the shader draws there, bar the breath and dither. */
-export declare function leakColor(config: LightLeakConfig, u: number, v: number, aspect?: number, time?: number): string;
+export function leakColor(config: LightLeakConfig, u: number, v: number, aspect?: number, time?: number): string;
 
-/** A CSS background close to the field's first frame, for before the shader starts and where there is no WebGL. */
-export declare function lightLeakStill(config: LightLeakConfig, aspect?: number): string;
+/** A CSS background close to the field's first frame, for before the shader starts and where there is no WebGPU. */
+export function lightLeakStill(config: LightLeakConfig, aspect?: number): string;
 
 /** Starts the light leak on an element (its first canvas is drawn into, opaque). Returns a function that stops it. */
-export declare function lightLeak(el: HTMLElement, config: LightLeakConfig): () => void;
+export function lightLeak(el: HTMLElement, config: LightLeakConfig): () => void;

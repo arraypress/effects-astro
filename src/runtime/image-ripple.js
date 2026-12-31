@@ -16,16 +16,19 @@
  * Nothing runs while the water is calm: the photo is drawn once, and the
  * page's loop is joined only from the first stir to the moment the last
  * ripple has faded. With prefers-reduced-motion, without `interactive`,
- * without WebGL or float render targets, or when the photo cannot be read,
+ * without WebGPU or float render targets, or when the photo cannot be read,
  * it removes its canvas and the plain photo under it shows.
  */
 
 import { createStage } from './stage.js';
+import { gpuImage } from './texture.js';
 import { animate, frameNow } from './loop.js';
-import { isMobileGpu, prefersReducedMotion } from './device.js';
-import { pointerIn, trail, pressAt } from './pointer.js';
-import { loadImage, imageTexture, coverScale, GLSL_COVER } from './image.js';
-import { createHeightField, stepClock, GLSL_HEIGHT_FIELD, MAX_PUSHES } from './height-field.js';
+import { prefersReducedMotion, isMobileGpu } from './device.js';
+import { pointerIn, pressAt, trail } from './pointer.js';
+import { loadImage, coverScale } from './image.js';
+import { WGSL_COVER } from './wgsl.js';
+import { createHeightField, WGSL_HEIGHT_FIELD, stepClock, MAX_PUSHES } from './height-field.js';
+import { WGSL_FINE } from './fine.js';
 
 /**
  * @typedef {object} ImageRippleConfig
@@ -58,80 +61,7 @@ const DROP_TIME = 0.32;
 /** The most rings dropping at once. */
 const MAX_DROPS = 6;
 /** How far the slope bends the photo, element heights per unit of slope. */
-export const BEND = 0.0013;
-
-/**
- * The step: the wave equation, pushes, and a band round the edge that soaks
- * the waves up, so they run on as if the water went past the frame.
- */
-const STEP = `
-precision highp float;
-varying vec2 vUv;
-${GLSL_HEIGHT_FIELD}
-void main() {
-	vec4 s = waveState(vUv);
-	float v = s.y + waveForce(s) - wavePushes(vUv);
-	float edge = min(min(vUv.x, 1.0 - vUv.x) * uAspect, min(vUv.y, 1.0 - vUv.y));
-	v *= mix(0.86, uMotion.z, smoothstep(0.0, 0.06, edge));
-	gl_FragColor = wavePack(s.x + v, v);
-}
-`;
-
-/**
- * The render: the photo, through the water while there are waves. Red,
- * green and blue are bent by the slope by slightly different amounts, so
- * the colours part only where the water tilts (the wave fronts), and a soft
- * glint and a little shade follow the slopes that face towards and away
- * from a light at the top left. Flat water draws the photo untouched.
- */
-const RENDER = `
-precision highp float;
-uniform vec2 uRes;
-uniform sampler2D uPhoto;
-uniform sampler2D uState;
-uniform vec2 uStateTexel;
-uniform vec2 uScale;
-uniform float uAspect;
-uniform float uReady;
-uniform float uWaves;
-uniform float uBend;
-uniform float uFringe;
-${GLSL_COVER}
-
-// The photo at a point of the element (y up): transparent outside it, for 'contain'.
-vec4 photo(vec2 uv) {
-	vec2 t = coverUv(uv, uScale);
-	t.y = 1.0 - t.y;
-	vec2 inside = step(vec2(0.0), t) * step(t, vec2(1.0));
-	return texture2D(uPhoto, t) * inside.x * inside.y;
-}
-
-void main() {
-	vec2 uv = gl_FragCoord.xy / uRes;
-	if (uReady < 0.5) { gl_FragColor = vec4(0.0); return; }
-	if (uWaves < 0.5) { gl_FragColor = photo(uv); return; }
-	vec2 s = uStateTexel;
-	// The slope, per element height.
-	vec2 g = vec2(
-		texture2D(uState, uv + vec2(s.x, 0.0)).r - texture2D(uState, uv - vec2(s.x, 0.0)).r,
-		texture2D(uState, uv + vec2(0.0, s.y)).r - texture2D(uState, uv - vec2(0.0, s.y)).r
-	) / (2.0 * s * vec2(uAspect, 1.0));
-	vec2 d = g * uBend / vec2(uAspect, 1.0);
-	float f = 0.12 * uFringe;
-	vec4 r = photo(uv - d * (1.0 - f));
-	vec4 c = photo(uv - d);
-	vec4 b = photo(uv - d * (1.0 + f));
-	vec3 col = vec3(r.r, c.g, b.b);
-	// Light from the top left: slopes facing it brighten, those turned away
-	// darken a touch, and the steepest catch a glint. Flat water adds nothing.
-	vec2 light = normalize(vec2(-0.6, 0.8));
-	float facing = dot(g, light) * uBend * 60.0;
-	float glint = pow(clamp(facing, 0.0, 1.0), 3.0);
-	col *= 1.0 + clamp(facing, -0.5, 0.5) * 0.25;
-	col += vec3(1.0, 0.98, 0.94) * glint * 0.22 * c.a;
-	gl_FragColor = vec4(min(col, vec3(1.0)), c.a);
-}
-`;
+const BEND = 0.0013;
 
 /**
  * The texture-coordinate scale that fits a picture to a box the way CSS
@@ -182,7 +112,7 @@ export function waterMotion(viscosity) {
  *
  * @returns {number} Cells along the longer side: fewer on phones.
  */
-export const waterCells = () => (isMobileGpu() ? CELLS_MOBILE : CELLS);
+const waterCells = () => (isMobileGpu() ? CELLS_MOBILE : CELLS);
 
 /**
  * What one frame does to the water.
@@ -203,7 +133,7 @@ export const waterCells = () => (isMobileGpu() ? CELLS_MOBILE : CELLS);
  *   How the water moves and the pushes a step takes; `stir` puts its sleep off, `start` begins again from calm, `drop`
  *   drops a ring at a point (0–1 across and up), and `frame` moves it all on by `dt` seconds.
  */
-export function rippleSource(el, config) {
+function rippleSource(el, config) {
 	const { motion, settle } = waterMotion(config.viscosity ?? 1);
 	const reach = REACH * Math.max(0.2, config.size ?? 1);
 	const path = trail(el, { step: SPACING });
@@ -261,6 +191,69 @@ export function rippleSource(el, config) {
 }
 
 /**
+ * The step: the wave equation, pushes, and a band round the edge that soaks
+ * the waves up, so they run on as if the water went past the frame.
+ */
+const STEP = `
+${WGSL_HEIGHT_FIELD}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let uv = pos.xy / vec2f(textureDimensions(state));
+	let s = waveState(vec2i(pos.xy));
+	var v = s.y + waveForce(s) - wavePushes(uv);
+	let edge = min(min(uv.x, 1.0 - uv.x) * u.aspect, min(uv.y, 1.0 - uv.y));
+	v *= mix(0.86, u.motion.z, smoothstep(0.0, 0.06, edge));
+	return wavePack(s.x + v, v);
+}
+`;
+
+/**
+ * The render: the photo, through the water while there are waves. Red,
+ * green and blue are bent by the slope by slightly different amounts, so
+ * the colours part only where the water tilts (the wave fronts), and a soft
+ * glint and a little shade follow the slopes that face towards and away
+ * from a light at the top left. Flat water draws the photo untouched.
+ */
+const RENDER = `
+${WGSL_COVER}
+${WGSL_FINE}
+
+// The photo at a point of the element (y up): transparent outside it, for 'contain'.
+fn photoAt(uv: vec2f) -> vec4f {
+	var t = coverUv(uv, u.scale);
+	t.y = 1.0 - t.y;
+	let inside = step(vec2f(0.0), t) * step(t, vec2f(1.0));
+	return textureSample(photo, photoSampler, t) * inside.x * inside.y;
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// y up, as the water has it
+	let uv = vec2f(pos.x, u.res.y - pos.y) / u.res;
+	if (u.waves < 0.5) { return photoAt(uv); }
+	let s = 1.0 / vec2f(textureDimensions(state));
+	let box = vec2f(u.res.x / u.res.y, 1.0);
+	// The slope, per element height.
+	let g = vec2f(
+		fineAt(state, uv + vec2f(s.x, 0.0)).x - fineAt(state, uv - vec2f(s.x, 0.0)).x,
+		fineAt(state, uv + vec2f(0.0, s.y)).x - fineAt(state, uv - vec2f(0.0, s.y)).x
+	) / (2.0 * s * box);
+	let d = g * u.bend / box;
+	let f = 0.12 * u.fringe;
+	let r = photoAt(uv - d * (1.0 - f));
+	let c = photoAt(uv - d);
+	let b = photoAt(uv - d * (1.0 + f));
+	var col = vec3f(r.r, c.g, b.b);
+	// Light from the top left: slopes facing it brighten, those turned away
+	// darken a touch, and the steepest catch a glint. Flat water adds nothing.
+	let light = normalize(vec2f(-0.6, 0.8));
+	let facing = dot(g, light) * u.bend * 60.0;
+	let glint = pow(clamp(facing, 0.0, 1.0), 3.0);
+	col *= 1.0 + clamp(facing, -0.5, 0.5) * 0.25;
+	col += vec3f(1.0, 0.98, 0.94) * glint * 0.22 * c.a;
+	return vec4f(min(col, vec3f(1.0)), c.a);
+}
+`;
+
+/**
  * Starts the ripples on an element: its first canvas is drawn into, over
  * the photo the component puts under it.
  *
@@ -274,40 +267,43 @@ export function imageRipple(el, config) {
 		return () => {};
 	}
 	const source = rippleSource(el, config);
-	/** @type {import('./height-field.js').HeightField | null} */
-	let water = null;
-	/** @type {WebGLTexture | null} */
+	/** Loaded once, whatever happens to the device. */
+	/** @type {Promise<HTMLImageElement> | null} */
 	let photo = null;
+	/** The photo's width over its height, and the canvas's. */
 	let imageAspect = 1;
 	let aspect = 1;
-	let ready = false;
+	/** @type {import('./height-field.js').HeightField} */
+	let water;
+	/** What the next frame does to the water; null for one only drawn again. */
+	/** @type {WaterFrame | null} */
+	let due = null;
 	/** Unregisters the frame callback; set while the water moves. */
 	let stopLoop = /** @type {(() => void) | null} */ (null);
 
+	/** Leaves the page's loop. */
+	const sleep = () => {
+		stopLoop?.();
+		stopLoop = null;
+	};
+
 	/**
-	 * One frame while the water moves: the pointer's wake, the steps due,
+	 * One frame while the water moves: the pointer's wake and the steps due,
 	 * a draw, and sleep once the last ripple has faded.
 	 *
 	 * @param {number} now The time, ms.
 	 * @param {number} dt Seconds since the last frame.
 	 */
 	const frame = (now, dt) => {
-		if (!water || !stage) return;
-		const { steps, count, calm } = source.frame(now, dt, aspect);
-		for (let i = 0; i < steps; i++) water.step(source.motion, source.pushes, i === 0 ? count : 0);
-		if (calm) {
-			// What is left is far below a pixel. Flatten it and stop.
-			water.clear();
-			stopLoop?.();
-			stopLoop = null;
-		}
-		stage.redraw();
+		due = source.frame(now, dt, aspect);
+		if (due.calm) sleep();
+		stage?.redraw();
 	};
 
 	/** Joins the page's loop, if the water was asleep. */
 	const wake = () => {
 		source.stir();
-		if (stopLoop || !ready) return;
+		if (stopLoop) return;
 		source.start();
 		stopLoop = animate(el, frame);
 	};
@@ -324,74 +320,49 @@ export function imageRipple(el, config) {
 	 */
 	const down = (e) => {
 		const at = pressAt(el, e);
-		if (!at || !ready) return;
+		if (!at) return;
 		source.drop(at.x, at.y);
 		wake();
 	};
 
 	const { stage, stop } = createStage(el, {
-		fragment: RENDER,
+		shader: RENDER,
+		uniforms: { scale: 'vec2f', waves: 'f32', bend: 'f32', fringe: 'f32' },
+		textures: { photo: 'linear', state: 'linear' },
 		alpha: true,
 		// Drawn on demand: once at rest, and every frame only while the water moves.
 		still: true,
-		setup({ gl, uniform, program }) {
-			water = createHeightField(gl, STEP);
-			if (!water) return false;
-			gl.useProgram(program);
-			gl.uniform1i(uniform('uPhoto'), 1);
-			gl.uniform1i(uniform('uState'), 2);
-			gl.uniform1f(uniform('uBend'), BEND * (config.strength ?? 1));
-			gl.uniform1f(uniform('uFringe'), config.fringe ?? 1);
+		async setup({ gpu, set, bind, keep }) {
+			set({ bend: BEND * (config.strength ?? 1), fringe: config.fringe ?? 1 });
+			const [image, field] = await Promise.all([(photo ??= loadImage(config.src)), createHeightField(gpu, { code: STEP }).then(keep)]);
+			water = field;
+			imageAspect = image.naturalWidth / image.naturalHeight;
+			bind({ photo: keep(await gpuImage(gpu, image, { mipmap: true })).view });
 			document.addEventListener('pointermove', move, { passive: true });
 			document.addEventListener('pointerdown', down, { passive: true });
 			return () => {
 				document.removeEventListener('pointermove', move);
 				document.removeEventListener('pointerdown', down);
-				stopLoop?.();
-				stopLoop = null;
-				water?.dispose();
-				water = null;
-				gl.deleteTexture(photo);
+				sleep();
+				due = null;
 			};
 		},
-		resize({ gl, uniform, canvas }) {
+		resize({ set, canvas }) {
 			aspect = canvas.width / canvas.height;
-			gl.uniform1f(uniform('uAspect'), aspect);
-			gl.uniform2fv(uniform('uScale'), fitScale(config.fit, imageAspect, aspect));
-			// Last: it binds its own program.
-			water?.resize(waterCells(), aspect);
+			set({ scale: fitScale(config.fit, imageAspect, aspect) });
+			water.resize(waterCells(), aspect);
 		},
-		uniforms({ gl, uniform }) {
-			const waves = Boolean(water && stopLoop);
-			gl.uniform1f(uniform('uReady'), ready ? 1 : 0);
-			gl.uniform1f(uniform('uWaves'), waves ? 1 : 0);
-			if (water && waves) {
-				gl.activeTexture(gl.TEXTURE2);
-				gl.bindTexture(gl.TEXTURE_2D, water.texture());
-				gl.uniform2fv(uniform('uStateTexel'), water.texel());
-			}
+		update({ encoder }) {
+			if (!due) return;
+			for (let i = 0; i < due.steps; i++) water.step(encoder, source.motion, source.pushes, i === 0 ? due.count : 0);
+			// What is left is far below a pixel: flatten it.
+			if (due.calm) water.clear(encoder);
+			due = null;
+		},
+		frame({ set, bind }) {
+			set({ waves: stopLoop !== null });
+			bind({ state: water.view() });
 		},
 	});
-	if (!stage) return stop;
-
-	loadImage(config.src)
-		.then((image) => {
-			if (!water) return;
-			const { gl, uniform, program } = stage;
-			gl.activeTexture(gl.TEXTURE1);
-			photo = imageTexture(gl, image, { mipmap: true });
-			imageAspect = image.naturalWidth / image.naturalHeight;
-			gl.useProgram(program);
-			gl.uniform2fv(uniform('uScale'), fitScale(config.fit, imageAspect, aspect));
-			ready = true;
-			stage.redraw();
-		})
-		.catch((error) => {
-			// The plain photo stays.
-			console.warn('[effects-astro]', error);
-			stop();
-			stage.canvas.remove();
-		});
-
 	return stop;
 }

@@ -1,5 +1,5 @@
 /**
- * @module @arraypress/effects-astro/fine.gpu
+ * @module @arraypress/effects-astro/fine
  *
  * Nearly whole floats in a texture every device can draw into: each number
  * is kept as two half floats, the nearest half and what that left out. One

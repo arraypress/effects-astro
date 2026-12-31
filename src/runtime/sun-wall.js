@@ -21,14 +21,13 @@
  * Every clock is in seconds and nothing is kept between frames; the light is
  * here in plain JavaScript too (`blindsAt`, `spectrumRgb`).
  *
- * Opaque: it paints the wall everywhere. Without WebGL nothing is drawn; with
+ * Opaque: it paints the wall everywhere. Without WebGPU nothing is drawn; with
  * prefers-reduced-motion it is one still frame.
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
-import { GLSL_HASH33, GLSL_GRADIENT_NOISE } from './hash-noise.js';
+import { WGSL_HASH33, WGSL_GRADIENT_NOISE, WGSL_QUIET, quietUniform } from './wgsl.js';
 import { parseColor, toHex, mixOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
 import { frameNow } from './loop.js';
 
 /**
@@ -80,104 +79,13 @@ export const SUN_DEFAULTS = {
 	seed: 0,
 };
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uMode;
-uniform vec3 uWall;
-uniform vec3 uSun;
-uniform float uExposure;
-uniform float uAmbient;
-uniform float uAngle;
-uniform float uSlats;
-uniform float uOpen;
-uniform float uSoft;
-uniform vec2 uPatch;
-uniform vec2 uSize;
-uniform float uBand;
-uniform float uBow;
-uniform float uDrift;
-uniform float uRate;
-uniform float uGrain;
-uniform float uSeed;
-${GLSL_QUIET}
-${GLSL_HASH33}
-${GLSL_GRADIENT_NOISE}
-
-// red (0) to violet (1): the visible spectrum as a prism spreads it, brightest in the yellow-green
-vec3 spectrum(float x) {
-	vec3 c = mix(vec3(1.0, 0.08, 0.04), vec3(1.0, 0.55, 0.05), smoothstep(0.0, 0.2, x));
-	c = mix(c, vec3(1.0, 0.95, 0.2), smoothstep(0.15, 0.35, x));
-	c = mix(c, vec3(0.35, 1.0, 0.25), smoothstep(0.32, 0.5, x));
-	c = mix(c, vec3(0.1, 0.8, 1.0), smoothstep(0.48, 0.66, x));
-	c = mix(c, vec3(0.2, 0.3, 1.0), smoothstep(0.62, 0.82, x));
-	c = mix(c, vec3(0.55, 0.15, 0.95), smoothstep(0.8, 1.0, x));
-	float lum = 0.55 + 0.45 * exp(-pow((x - 0.36) / 0.3, 2.0));
-	return c * lum;
-}
-
-void main() {
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	float aspect = uRes.x / uRes.y;
-	vec2 p = px / uRes.y;
-	float ph = 6.2831853 * uTime * uRate;
-	vec2 creep = uDrift * vec2(sin(ph + uSeed), 0.6 * cos(ph * 0.8 + uSeed));
-	vec2 c = uPatch + creep;
-	// into the light's frame: v runs along the fall (downward, tilted by the angle), u across it
-	float a = radians(uAngle);
-	vec2 d = p - c;
-	vec2 uv = vec2(cos(a) * d.x + sin(a) * d.y, -sin(a) * d.x + cos(a) * d.y);
-	vec2 hs = 0.5 * uSize * vec2(aspect, 1.0);
-	// the patch, skewed along the fall as a window thrown at a low sun
-	vec2 s = vec2(uv.x - uv.y * 0.35, uv.y);
-	float edgeSoft = 0.012 + uSoft * 0.05 * clamp(0.5 + 0.5 * s.y / max(hs.y, 0.01), 0.0, 1.0);
-	float patch = smoothstep(hs.x + edgeSoft, hs.x - edgeSoft, abs(s.x)) * smoothstep(hs.y + edgeSoft, hs.y - edgeSoft, abs(s.y));
-
-	vec3 light = vec3(0.0);
-	if (uMode < 0.5) {
-		// the bars: across the fall, their pitch from the slat count; penumbra growing with the thr (downward)
-		float pitch = (2.0 * hs.y) / uSlats;
-		float tilt = uOpen + 0.06 * sin(ph * 1.3 + uSeed * 2.0);
-		float k = fract((s.y + hs.y) / pitch);
-		float thr = clamp(0.5 + s.y / max(2.0 * hs.y, 0.01), 0.0, 1.0);
-		float pen = 0.015 + uSoft * 0.11 * thr;
-		float bar = smoothstep(0.0, pen, k) * smoothstep(tilt, tilt - pen, k);
-		light = uSun * bar * patch * 1.9;
-	} else {
-		// a patch of sun, and beside it in the shade the spectrum a glass edge throws: a short bowed streak, red to violet
-		// across its width, its colours blurred into each other, fading at both ends
-		light = uSun * patch * 0.9;
-		vec2 b = uv - vec2(hs.x * 1.25, 0.0);
-		float bow = uBow * (b.y * b.y) / max(hs.y, 0.01);
-		float across = (b.x - bow) / uBand + 0.5;
-		float ends = smoothstep(hs.y * 0.75, hs.y * 0.1, abs(b.y + hs.y * 0.1));
-		float inside = smoothstep(-0.25, 0.12, across) * smoothstep(1.25, 0.88, across);
-		vec3 spec = spectrum(clamp(across, 0.0, 1.0));
-		spec = mix(vec3(dot(spec, vec3(0.3, 0.55, 0.15))), spec, 1.25);
-		light += max(spec, 0.0) * inside * ends * 2.6;
-	}
-
-	// the wall: plaster grain, darker toward the floor and the corners, lit by the light it gets
-	float plaster = (gnoise(p * 60.0) - 0.5) * 0.5 + (gnoise(p * 190.0) - 0.5) * 0.35;
-	float fall = 1.0 - 0.28 * smoothstep(0.2, 1.1, p.y) - 0.18 * smoothstep(0.35, 0.9, length(vec2(p.x - 0.5 * aspect, p.y - 0.45)));
-	vec3 albedo = uWall * (1.0 + plaster * 0.06);
-	vec2 qc = vec2(p.x - 0.5 * aspect, 0.5 - p.y);
-	float open = mix(1.0 - uQuiet.w, 1.0, quietOpen(qc));
-	vec3 col = albedo * (uAmbient * fall + light * uExposure * open);
-	col = 1.0 - exp(-col * 1.35);
-	col += (hash33(vec3(px, floor(uTime * 24.0))).x - 0.5) * uGrain;
-	gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
-
 /**
  * The settings, filled with the defaults, with the mode's number.
  *
  * @param {SunWallConfig} config The settings.
  * @returns {typeof SUN_DEFAULTS & { modeIndex: number, speed: number }} The settings.
  */
-export function sunSettings(config) {
+function sunSettings(config) {
 	const o = { ...SUN_DEFAULTS, speed: 1, ...config };
 	return { ...o, modeIndex: Math.max(0, SUN_MODES.indexOf(o.mode)) };
 }
@@ -243,7 +151,7 @@ export function blindsAt(config, x, y, aspect, time = 0) {
 
 /**
  * A CSS `background` that stands in for the light before the shader starts and
- * without WebGL: the wall, with skewed bars (blinds) or a spectrum band (prism).
+ * without WebGPU: the wall, with skewed bars (blinds) or a spectrum band (prism).
  *
  * @param {SunWallConfig} config The settings.
  * @returns {string} The CSS background.
@@ -264,6 +172,102 @@ export function sunWallStill(config) {
 	return [band, `radial-gradient(ellipse at ${Math.round(o.patch[0] * 100)}% ${Math.round(o.patch[1] * 100)}%, ${lit} 0%, transparent 55%)`, wall].join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	mode: 'f32',
+	wall: 'vec3f',
+	sun: 'vec3f',
+	exposure: 'f32',
+	ambient: 'f32',
+	angle: 'f32',
+	slats: 'f32',
+	open: 'f32',
+	soft: 'f32',
+	patchAt: 'vec2f',
+	size: 'vec2f',
+	band: 'f32',
+	bow: 'f32',
+	drift: 'f32',
+	rate: 'f32',
+	grain: 'f32',
+	seed: 'f32',
+	quiet: 'vec4f',
+};
+
+/** The fragment shader, in WGSL. */
+const SHADER = `
+${WGSL_QUIET}
+${WGSL_HASH33}
+${WGSL_GRADIENT_NOISE}
+
+// red (0) to violet (1): the visible spectrum as a prism spreads it, brightest in the yellow-green
+fn spectrum(x: f32) -> vec3f {
+	var c = mix(vec3f(1.0, 0.08, 0.04), vec3f(1.0, 0.55, 0.05), smoothstep(0.0, 0.2, x));
+	c = mix(c, vec3f(1.0, 0.95, 0.2), smoothstep(0.15, 0.35, x));
+	c = mix(c, vec3f(0.35, 1.0, 0.25), smoothstep(0.32, 0.5, x));
+	c = mix(c, vec3f(0.1, 0.8, 1.0), smoothstep(0.48, 0.66, x));
+	c = mix(c, vec3f(0.2, 0.3, 1.0), smoothstep(0.62, 0.82, x));
+	c = mix(c, vec3f(0.55, 0.15, 0.95), smoothstep(0.8, 1.0, x));
+	let off = (x - 0.36) / 0.3;
+	let lum = 0.55 + 0.45 * exp(-off * off);
+	return c * lum;
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = pos.xy;
+	let aspect = u.res.x / u.res.y;
+	let p = px / u.res.y;
+	let ph = 6.2831853 * u.time * u.rate;
+	let creep = u.drift * vec2f(sin(ph + u.seed), 0.6 * cos(ph * 0.8 + u.seed));
+	let c = u.patchAt + creep;
+	// into the light's frame: v runs along the fall (downward, tilted by the angle), u across it
+	let a = radians(u.angle);
+	let d = p - c;
+	let uv = vec2f(cos(a) * d.x + sin(a) * d.y, -sin(a) * d.x + cos(a) * d.y);
+	let hs = 0.5 * u.size * vec2f(aspect, 1.0);
+	// the patch, skewed along the fall as a window thrown at a low sun
+	let s = vec2f(uv.x - uv.y * 0.35, uv.y);
+	let edgeSoft = 0.012 + u.soft * 0.05 * clamp(0.5 + 0.5 * s.y / max(hs.y, 0.01), 0.0, 1.0);
+	let lamp = (1.0 - smoothstep(hs.x - edgeSoft, hs.x + edgeSoft, abs(s.x))) * (1.0 - smoothstep(hs.y - edgeSoft, hs.y + edgeSoft, abs(s.y)));
+
+	var light = vec3f(0.0);
+	if (u.mode < 0.5) {
+		// the bars: across the fall, their pitch from the slat count; penumbra growing with the throw (downward)
+		let pitch = (2.0 * hs.y) / u.slats;
+		let tilt = u.open + 0.06 * sin(ph * 1.3 + u.seed * 2.0);
+		let k = fract((s.y + hs.y) / pitch);
+		let thr = clamp(0.5 + s.y / max(2.0 * hs.y, 0.01), 0.0, 1.0);
+		let pen = 0.015 + u.soft * 0.11 * thr;
+		let bar = smoothstep(0.0, pen, k) * (1.0 - smoothstep(tilt - pen, tilt, k));
+		light = u.sun * bar * lamp * 1.9;
+	} else {
+		// a patch of sun, and beside it in the shade the spectrum a glass edge throws: a short bowed streak, red to violet
+		// across its width, its colours blurred into each other, fading at both ends
+		light = u.sun * lamp * 0.9;
+		let b = uv - vec2f(hs.x * 1.25, 0.0);
+		let bow = u.bow * (b.y * b.y) / max(hs.y, 0.01);
+		let across = (b.x - bow) / u.band + 0.5;
+		let ends = 1.0 - smoothstep(hs.y * 0.1, hs.y * 0.75, abs(b.y + hs.y * 0.1));
+		let inside = smoothstep(-0.25, 0.12, across) * (1.0 - smoothstep(0.88, 1.25, across));
+		var spec = spectrum(clamp(across, 0.0, 1.0));
+		spec = mix(vec3f(dot(spec, vec3f(0.3, 0.55, 0.15))), spec, 1.25);
+		light += max(spec, vec3f(0.0)) * inside * ends * 2.6;
+	}
+
+	// the wall: plaster grain, darker toward the floor and the corners, lit by the light it gets
+	let plaster = (gnoise(p * 60.0) - 0.5) * 0.5 + (gnoise(p * 190.0) - 0.5) * 0.35;
+	let fall = 1.0 - 0.28 * smoothstep(0.2, 1.1, p.y) - 0.18 * smoothstep(0.35, 0.9, length(vec2f(p.x - 0.5 * aspect, p.y - 0.45)));
+	let albedo = u.wall * (1.0 + plaster * 0.06);
+	let qc = vec2f(p.x - 0.5 * aspect, 0.5 - p.y);
+	let open = mix(1.0 - u.quiet.w, 1.0, quietOpen(qc, u.quiet));
+	var col = albedo * (u.ambient * fall + light * u.exposure * open);
+	col = 1.0 - exp(-col * 1.35);
+	col += (hash33(vec3f(px, floor(u.time * 24.0))).x - 0.5) * u.grain;
+	return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
+
 /**
  * Starts the light on an element: a canvas inside it (its first).
  *
@@ -275,36 +279,38 @@ export function sunWall(el, config) {
 	const o = sunSettings(config);
 	const start = frameNow();
 	const { stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
 		still: o.speed <= 0,
 		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uMode'), o.modeIndex);
-			gl.uniform3fv(uniform('uWall'), parseColor(o.wall));
-			gl.uniform3fv(uniform('uSun'), parseColor(o.sun));
-			gl.uniform1f(uniform('uExposure'), o.exposure);
-			gl.uniform1f(uniform('uAmbient'), o.ambient);
-			gl.uniform1f(uniform('uAngle'), o.angle);
-			gl.uniform1f(uniform('uSlats'), Math.max(2, o.slats));
-			gl.uniform1f(uniform('uOpen'), o.open);
-			gl.uniform1f(uniform('uSoft'), o.soft);
-			gl.uniform2f(uniform('uSize'), o.size[0], o.size[1]);
-			gl.uniform1f(uniform('uBand'), o.band);
-			gl.uniform1f(uniform('uBow'), o.bow);
-			gl.uniform1f(uniform('uDrift'), o.drift);
-			gl.uniform1f(uniform('uRate'), o.rate);
-			gl.uniform1f(uniform('uGrain'), o.grain);
-			gl.uniform1f(uniform('uSeed'), o.seed);
+		setup({ set }) {
+			set({
+				mode: o.modeIndex,
+				wall: parseColor(o.wall),
+				sun: parseColor(o.sun),
+				exposure: o.exposure,
+				ambient: o.ambient,
+				angle: o.angle,
+				slats: Math.max(2, o.slats),
+				open: o.open,
+				soft: o.soft,
+				size: o.size,
+				band: o.band,
+				bow: o.bow,
+				drift: o.drift,
+				rate: o.rate,
+				grain: o.grain,
+				seed: o.seed,
+			});
 		},
-		resize({ gl, uniform }) {
+		resize({ set }) {
 			const w = Math.max(1, el.clientWidth);
 			const h = Math.max(1, el.clientHeight);
-			gl.uniform2f(uniform('uPatch'), o.patch[0] * (w / h), o.patch[1]);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
+			set({ patchAt: [o.patch[0] * (w / h), o.patch[1]], quiet: quietUniform(config.quiet, w / h) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, o.speed));
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, o.speed) });
 		},
 	});
 	return stop;

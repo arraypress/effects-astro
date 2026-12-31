@@ -32,7 +32,7 @@ export interface TruchetFieldConfig {
 }
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const TRUCHET_DEFAULTS: {
+export const TRUCHET_DEFAULTS: {
 	tile: number;
 	width: number;
 	thin: number;
@@ -45,16 +45,16 @@ export declare const TRUCHET_DEFAULTS: {
 };
 
 /** A tile's way (which corners its arcs hug) and how far through a quarter turn to it, 0 when still. */
-export declare function truchetTile(config: TruchetFieldConfig, col: number, row: number, time?: number): { way: 0 | 1; turning: number };
+export function truchetTile(config: TruchetFieldConfig, col: number, row: number, time?: number): { way: 0 | 1; turning: number };
 
 /** How bright a tile's lines are, 0–1, before the quiet area (its centre in widths from the top left). */
-export declare function truchetTone(config: TruchetFieldConfig, x: number, y: number, time?: number): number;
+export function truchetTone(config: TruchetFieldConfig, x: number, y: number, time?: number): number;
 
 /** The two colours as the shader takes them: the dim one and the bright one. */
-export declare function truchetColors(config: TruchetFieldConfig): [string, string];
+export function truchetColors(config: TruchetFieldConfig): [string, string];
 
-/** A CSS `background` that stands in for the field before the shader starts and without WebGL. */
-export declare function truchetStill(config: TruchetFieldConfig): string;
+/** A CSS `background` that stands in for the field before the shader starts and without WebGPU. */
+export function truchetStill(config: TruchetFieldConfig): string;
 
 /** Starts the field on an element (its first canvas). Returns a function that stops it. */
-export declare function truchetField(el: HTMLElement, config: TruchetFieldConfig): () => void;
+export function truchetField(el: HTMLElement, config: TruchetFieldConfig): () => void;

@@ -2,130 +2,83 @@
  * @module @arraypress/effects-astro/feedback
  *
  * A picture that fades a little every frame while new things are drawn
- * into it, so whatever moves leaves a trail: particles streak, the path a
- * pointer took lingers and dies away. Two textures take turns: each frame
- * the last is copied into the other, dimmed, and the effect draws on top.
+ * into it, so whatever moves leaves a trail: the WebGPU twin of
+ * ./feedback.js. Two textures take turns: each frame the last is laid into the
+ * other, dimmed, and the effect draws on top, in one render pass. With a fade
+ * of 0 it is simply two textures to draw through in turn (a blur, a field
+ * worked on in steps).
  *
- * Kept in half floats where the GPU can draw into them (`precise`), so long
- * fades stay smooth; otherwise in bytes, where a small floor is taken off
- * as well, or the dimming would stall on the last faint level and leave a
- * stain. Uses texture unit 0 while it draws; effects keep their own
- * textures on other units.
+ * Always in half floats, which every WebGPU device can draw into, blend
+ * and read smoothly; `rg16float` for a field of two numbers is half the
+ * memory. A very small floor is taken off with each fade, so a trail ends
+ * rather than lingering for ever.
  */
 
-import { createProgram, bindTriangle, VERTEX } from './gl.js';
+import { createPass, onto } from './pass.js';
 
 /** The fade: the last frame, dimmed and floored. */
 const FADE = `
-precision highp float;
-uniform sampler2D uLast;
-uniform float uFade;
-uniform float uFloor;
-varying vec2 vUv;
-void main() {
-	gl_FragColor = max(texture2D(uLast, vUv) * uFade - uFloor, 0.0);
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	return max(textureLoad(last, vec2i(pos.xy), 0) * u.fade - u.floor, vec4f(0.0));
 }
 `;
 
 /**
  * @typedef {object} Feedback
- * @property {(width: number, height: number) => void} resize Sizes it for a
- *   canvas of that many pixels (at its `scale`), cleared.
- * @property {(fade: number, add: () => void) => void} draw One frame: the
- *   last, times `fade` (0 clears, 1 keeps everything), then `add` draws on
- *   top with the target bound and its viewport set. Leaves the canvas bound.
- * @property {() => WebGLTexture} texture The latest frame.
+ * @property {(width: number, height: number) => void} resize Sizes it for a canvas of that many pixels (at its `scale`), cleared.
+ * @property {(encoder: GPUCommandEncoder, fade: number, add: (render: GPURenderPassEncoder) => void) => void} draw One
+ *   frame: the last, times `fade` (0 clears, 1 keeps everything), then `add` draws on top.
+ * @property {() => GPUTextureView} view The latest frame.
  * @property {() => { width: number, height: number }} size Its size in pixels.
- * @property {() => void} dispose Frees its textures, framebuffers and program.
+ * @property {() => void} destroy Frees its textures and buffers.
  */
 
 /**
- * Makes a feedback buffer.
+ * Makes a feedback buffer. Call its `resize` before drawing.
  *
- * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
+ * @param {import('./gpu.js').Gpu} gpu The device.
  * @param {object} [options]
  * @param {number} [options.scale=1] Its size as a share of the canvas's.
- * @param {boolean} [options.precise=false] Half floats where they can be drawn into.
- * @returns {Feedback | null} The buffer, or null when its program does not compile.
+ * @param {GPUTextureFormat} [options.format='rgba16float'] What it is kept in (passes drawn into it take the same).
+ * @param {number} [options.floor=0.0004] What each fade takes off as well.
+ * @returns {Promise<Feedback>} The buffer.
  */
-export function createFeedback(gl, { scale = 1, precise = false } = {}) {
-	const fade = createProgram(gl, VERTEX, FADE);
-	if (!fade) return null;
-	const triangle = bindTriangle(gl);
-	const gl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? gl : null;
-	let half = !!(precise && gl2 && (gl2.getExtension('EXT_color_buffer_float') || gl2.getExtension('EXT_color_buffer_half_float')));
-	const targets = [0, 1].map(() => ({
-		texture: /** @type {WebGLTexture} */ (gl.createTexture()),
-		fbo: /** @type {WebGLFramebuffer} */ (gl.createFramebuffer()),
-	}));
+export async function createFeedback(gpu, { scale = 1, format = 'rgba16float', floor = 0.0004 } = {}) {
+	const fading = await createPass(gpu, { code: FADE, uniforms: { fade: 'f32', floor: 'f32' }, textures: { last: 'linear' }, format });
+	fading.set({ floor });
+	/** @type {GPUTexture[]} */
+	let textures = [];
+	/** @type {GPUTextureView[]} */
+	let views = [];
 	let width = 1;
 	let height = 1;
 	let current = 0;
-
-	/**
-	 * Allocates both textures at the current size, in half floats or bytes,
-	 * and clears them.
-	 *
-	 * @returns {boolean} Whether the GPU can draw into them.
-	 */
-	const allocate = () => {
-		for (const { texture, fbo } of targets) {
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, texture);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-			if (half && gl2) gl2.texImage2D(gl.TEXTURE_2D, 0, gl2.RGBA16F, width, height, 0, gl.RGBA, gl2.HALF_FLOAT, null);
-			else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-			gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-			gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-			if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
-			gl.viewport(0, 0, width, height);
-			gl.clearColor(0, 0, 0, 0);
-			gl.clear(gl.COLOR_BUFFER_BIT);
-		}
-		return true;
-	};
-
 	return {
 		resize(canvasWidth, canvasHeight) {
+			for (const texture of textures) texture.destroy();
 			width = Math.max(1, Math.round(canvasWidth * scale));
 			height = Math.max(1, Math.round(canvasHeight * scale));
-			// Half floats that cannot be drawn into after all: bytes instead.
-			if (!allocate() && half) {
-				half = false;
-				allocate();
-			}
-			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+			// a new texture reads as zeros: nothing to clear
+			textures = [0, 1].map(() => gpu.device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }));
+			views = textures.map((texture) => texture.createView());
 		},
-		draw(amount, add) {
-			const last = targets[current];
-			const next = targets[1 - current];
-			gl.bindFramebuffer(gl.FRAMEBUFFER, next.fbo);
-			gl.viewport(0, 0, width, height);
-			gl.disable(gl.BLEND);
-			gl.useProgram(fade.program);
-			bindTriangle(gl, triangle);
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, last.texture);
-			gl.uniform1i(fade.uniform('uLast'), 0);
-			gl.uniform1f(fade.uniform('uFade'), amount);
-			gl.uniform1f(fade.uniform('uFloor'), half ? 0.0004 : 1.5 / 255);
-			gl.drawArrays(gl.TRIANGLES, 0, 3);
-			add();
+		draw(encoder, fade, add) {
+			const render = onto(encoder, views[1 - current]);
+			if (fade > 0) {
+				fading.set({ fade });
+				fading.bind({ last: views[current] });
+				fading.draw(render);
+			}
+			add(render);
+			render.end();
 			current = 1 - current;
-			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		},
-		texture: () => targets[current].texture,
+		view: () => views[current],
 		size: () => ({ width, height }),
-		dispose() {
-			for (const { texture, fbo } of targets) {
-				gl.deleteTexture(texture);
-				gl.deleteFramebuffer(fbo);
-			}
-			gl.deleteBuffer(triangle);
-			gl.deleteProgram(fade.program);
+		destroy() {
+			for (const texture of textures) texture.destroy();
+			textures = [];
+			fading.destroy();
 		},
 	};
 }

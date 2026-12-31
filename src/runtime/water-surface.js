@@ -35,16 +35,15 @@
  *   A little haze with distance, a soft vignette, fine grain.
  *
  * Everything is a function of the time (seconds); nothing is kept between frames (`waterHeight` is the surface in
- * plain JavaScript). Opaque: it paints the whole element. Without WebGL the CSS still (`waterStill`) shows; with
+ * plain JavaScript). Opaque: it paints the whole element. Without WebGPU the CSS still (`waterStill`) shows; with
  * prefers-reduced-motion it is one frame.
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
 import { frameNow } from './loop.js';
+import { pixelRatio, isMobileGpu } from './device.js';
+import { WGSL_HASH33, WGSL_QUIET, quietUniform } from './wgsl.js';
 import { parseColor, mixOklab, toHex } from './color.js';
-import { isMobileGpu, pixelRatio } from './device.js';
-import { GLSL_HASH33 } from './hash-noise.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
 import { seededRandom } from './random.js';
 
 /**
@@ -116,13 +115,13 @@ export const MAX_WAVES = 24;
 /** How many of the longest waves also lift the surface. */
 export const GEOMETRY_WAVES = 6;
 /** The camera's height above the water, metres. */
-export const WATER_EYE = 0.62;
+const WATER_EYE = 0.62;
 /** The camera's vertical field of view, degrees: a moderate lens on a patch of water, the horizon just out of frame. */
-export const WATER_FOV = 26;
+const WATER_FOV = 26;
 /** Gravity, for the dispersion relation. */
 const G = 9.81;
 /** How far a ripple is dragged along the slope of the waves under it, metres a unit of slope. */
-export const WATER_DRAG = 0.045;
+const WATER_DRAG = 0.045;
 
 /**
  * The settings filled with the defaults, and the look with its overrides.
@@ -222,392 +221,6 @@ export function waterHeight(config, x, z, t) {
 	return h;
 }
 
-const FRAG = (n, DISC_LAYERS = 6, MARCH = 9) => `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uLoop;
-uniform vec4 uWave[${MAX_WAVES}];   // dir.xy, k, amp
-uniform vec2 uWaveT[${MAX_WAVES}];  // phase this frame (worked out once a frame), peaked
-uniform float uCount;
-uniform vec2 uPitch;                       // the camera's pitch: its cosine and sine
-uniform float uTanH;
-uniform float uEye;
-uniform float uFocusD;
-uniform float uAperture;
-uniform float uSparkle;
-uniform float uGrain;
-uniform vec3 uSunDir;
-uniform vec3 uDeep;
-uniform vec3 uScatter;
-uniform vec3 uHorizonC;
-uniform vec3 uZenithC;
-uniform vec3 uSunC;
-uniform float uPower;
-uniform float uExposure;
-uniform vec4 uRing;
-uniform float uOmega[${GEOMETRY_WAVES}];  // the long waves' angular frequencies: where each was a moment ago
-uniform float uAmpSum;                     // the long waves' amplitudes summed
-uniform float uFoam;
-uniform float uRough;                      // the slope variance of the waves finer than the long ones
-uniform vec3 uGlint;                       // the glints' cell (a share of the height), their lives in a loop, the sparkle's
-uniform vec2 uSkyAt;                       // where in the cloud the sky starts
-#define uPx (1.0 / uRes.y)                 // a pixel, as a share of the height
-${GLSL_QUIET}
-${GLSL_HASH33}
-
-// one wave's height and slope at a point on the water: a smooth sine (a rounded swell) blended into a peaked crest over
-// a broad trough (a ripple) by wt.z; both have the same mean
-vec3 wave(vec4 w, vec2 wt, vec2 xz) {
-	float ph = w.z * dot(w.xy, xz) + wt.x;
-	float sn = sin(ph), cs = cos(ph);
-	float e = exp(sn - 1.0);
-	float prof = mix(0.4658 + 0.43 * sn, e, wt.y);
-	float dprof = mix(0.43 * cs, e * cs, wt.y);
-	return vec3(w.w * (prof - 0.4658), w.w * w.z * dprof * w.xy);
-}
-
-// the same wave's height alone (the lift needs no slope)
-float waveHeight(vec4 w, vec2 wt, vec2 xz) {
-	float sn = sin(w.z * dot(w.xy, xz) + wt.x);
-	return w.w * (mix(0.4658 + 0.43 * sn, exp(sn - 1.0), wt.y) - 0.4658);
-}
-
-float liftAt(vec2 xz) {
-	float h = 0.0;
-	for (int i = 0; i < ${GEOMETRY_WAVES}; i++) h += waveHeight(uWave[i], uWaveT[i], xz);
-	return h;
-}
-
-// how near breaking the long waves are at a point, lag seconds ago: their height as a share of the most they can reach
-// together, pushed onto the crests' forward faces (where the water falls away ahead of a wave), so foam starts as a
-// crescent along a crest's front and not as a cap on a mound
-float breakAt(vec2 xz, float lag) {
-	float h = 0.0, s = 0.0;
-	for (int i = 0; i < ${GEOMETRY_WAVES}; i++) {
-		vec4 w = uWave[i];
-		float ph = w.z * dot(w.xy, xz) + uWaveT[i].x + uOmega[i] * lag;
-		float sn = sin(ph), cs = cos(ph), e = exp(sn - 1.0), k = uWaveT[i].y;
-		h += w.w * (mix(0.4658 + 0.43 * sn, e, k) - 0.4658);
-		s += w.w * mix(0.43 * cs, e * cs, k);
-	}
-	return (h - 0.9 * s) / uAmpSum;
-}
-
-float vnoise(vec2 p) {
-	vec2 i = floor(p), f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash33(vec3(i, 1.7)).x, b = hash33(vec3(i + vec2(1.0, 0.0), 1.7)).x;
-	float c = hash33(vec3(i + vec2(0.0, 1.0), 1.7)).x, d = hash33(vec3(i + vec2(1.0, 1.0), 1.7)).x;
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-// Foam's holes: a scatter of burst bubbles, each a round hole of its own size (grow scales them all, wide is how soft
-// their edges are, both in cells). 1 inside a hole, 0 on the foam left between them: round-edged islands and threads,
-// never a net of straight walls.
-float holes(vec2 q, float grow, float wide) {
-	vec2 i = floor(q), f = fract(q);
-	float open = 0.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			vec2 g = vec2(float(x), float(y));
-			vec3 h = hash33(vec3(i + g, 5.3));
-			float rad = grow * (0.25 + 0.75 * h.z);
-			open = max(open, 1.0 - smoothstep(rad - wide, rad + wide, length(g + h.xy - f)));
-		}
-	}
-	return open;
-}
-
-// the camera's ray through a point of the frame (heights from the centre, y up), pitched down past the horizon
-vec3 rayOf(vec2 p) {
-	vec3 dc = normalize(vec3(p * 2.0 * uTanH, 1.0));
-	return vec3(dc.x, dc.y * uPitch.x - dc.z * uPitch.y, dc.y * uPitch.y + dc.z * uPitch.x);
-}
-
-// the long waves' slope alone at a point on the water
-vec2 swellSlopeAt(vec2 xz) {
-	vec2 s = vec2(0.0);
-	for (int i = 0; i < ${GEOMETRY_WAVES}; i++) {
-		vec4 w = uWave[i];
-		float ph = w.z * dot(w.xy, xz) + uWaveT[i].x;
-		float sn = sin(ph), cs = cos(ph);
-		s += w.w * w.z * mix(0.43 * cs, exp(sn - 1.0) * cs, uWaveT[i].y) * w.xy;
-	}
-	return s;
-}
-
-// The sky a patch of water mirrors: the bright horizon low down, a darker dome above with broad soft cloud in it (so
-// the light lying on the water is uneven, as a real sky's is) and the sun's glow. The patch is not one mirror but many
-// (the ripples too fine to draw, and whatever the lens blurred together), tilted every way about the slope drawn, so
-// it shows the sky smeared over an angle (spread, the tilts' standard deviation as a slope): no hard line where the
-// horizon's reflection ends, and no thin bright contour round a mound that a lens out of focus could never draw.
-vec3 skyAt(vec3 rf, float spread) {
-	float w = 2.0 * spread;
-	float up = clamp(0.5 * (rf.y + sqrt(rf.y * rf.y + w * w * 0.5)), 0.0, 1.0);
-	vec3 sky = mix(uHorizonC, uZenithC, pow(up, 0.6));
-	sky += uHorizonC * 0.28 * smoothstep(0.15, 0.9, up);
-	vec2 dome = rf.xz / (up + 0.3) + uSkyAt;
-	float cl = vnoise(dome * 0.8) * 0.6 + vnoise(dome * 2.1 + 9.2) * 0.4;
-	sky *= 1.0 + (smoothstep(0.3, 0.8, cl) - 0.45) * 0.7 / (1.0 + 3.0 * spread);
-	float sunAlign = max(dot(rf, uSunDir), 0.0);
-	// the sky is far brighter round a low sun than away from it: a warm sheen lies on the water on the sun's side
-	sky += uSunC * uPower * (pow(sunAlign, 22.0) * 0.2 + pow(sunAlign, 5.0) * 0.05) / (1.0 + 2.0 * spread);
-	// rays turned back into the water by a steep face show the water's own light
-	return mix(uHorizonC * 0.5, sky, smoothstep(-0.12 - w, 0.03 + w, rf.y));
-}
-
-// The sparkle in focus: the water cut into tiny facets (q is the water in facets), each tilted its own way and turning
-// over on its own beat; one flashes as a point of light while it happens to mirror the sun.
-float sparkle(vec2 q, float tick, vec3 n, vec3 hv) {
-	vec2 cell = floor(q);
-	vec3 hc = hash33(vec3(cell, 3.7));
-	float ph = tick + hc.z;
-	vec3 hz = hash33(vec3(cell, mod(floor(ph), uGlint.z)));
-	vec3 nm = normalize(n + vec3(hz.x - 0.5, 0.0, hz.y - 0.5) * 0.5);
-	vec2 inCell = fract(q) - (0.25 + 0.5 * hc.xy);
-	float f = fract(ph);
-	return pow(max(dot(nm, hv), 0.0), 380.0) * exp(-dot(inCell, inCell) * 60.0) * smoothstep(0.0, 0.25, f) * smoothstep(1.0, 0.6, f);
-}
-
-// How wide the lens draws a point of light at a distance: the radius of its disc, a share of the height.
-float discOf(float d) {
-	return 0.054 * uAperture * abs(1.0 - uFocusD / d);
-}
-
-// One layer of the sun's glints as the lens draws them. A glint is a point of light on the water, and a lens out of
-// focus draws a point as a disc the shape of its aperture: so the frame is cut into cells (each layer's turned and
-// sized a little differently, so the layers never line up), and each cell holds at most one glint for a short life,
-// then another somewhere else in it. Whether it is lit is asked once, at its own centre (does the swell there face
-// the sun, given how rough the ripples on it are), so the whole disc is one brightness, as a real one is. Wide discs
-// are dimmer (the same light over more of the frame); in focus they shrink to hard points.
-float glintDisc(vec2 p, float k, float t) {
-	float a = 0.6 + k * 1.3;
-	vec2 ca = vec2(cos(a), sin(a));
-	float c = uGlint.x * (0.82 + 0.2 * k);
-	vec2 g = vec2(ca.x * p.x - ca.y * p.y, ca.y * p.x + ca.x * p.y) / c + k * 3.7;
-	vec2 id = floor(g);
-	vec3 h = hash33(vec3(id, k * 13.0 + 2.0));
-	float phase = t * uGlint.y / uLoop + h.z;
-	float epoch = mod(floor(phase), uGlint.y);       // whole lives in a loop, so the loop's end meets its start
-	float u = fract(phase);
-	vec3 h2 = hash33(vec3(id + epoch * 3.1, k * 7.0 + epoch));
-	// the cell's own distance sets how wide its disc is; the glint sits anywhere in the cell the disc still fits
-	vec2 q0 = (id + 0.5 - k * 3.7) * c;
-	vec2 p0 = vec2(ca.x * q0.x + ca.y * q0.y, -ca.y * q0.x + ca.x * q0.y);
-	float R = clamp(discOf(uEye / max(-rayOf(p0).y, 0.02)), uPx * 1.2, 0.4 * c);
-	vec2 j = (h2.xy - 0.5) * 2.0 * (0.49 * c - R);
-	vec2 pc = p0 + vec2(ca.x * j.x + ca.y * j.y, -ca.y * j.x + ca.x * j.y);
-	float dist = length(p - pc);
-	if (dist >= R) return 0.0;
-	// is it lit: the swell's slope at its centre against the sun, as rough as the ripples riding it make it
-	vec3 rc = rayOf(pc);
-	vec2 xzc = rc.xz * (uEye / max(-rc.y, 0.02));
-	vec2 sl = swellSlopeAt(xzc);
-	vec3 nc = normalize(vec3(-sl.x, 1.0, -sl.y));
-	float nh = max(dot(nc, normalize(uSunDir - rc)), 0.0);
-	float c2 = nh * nh;
-	float lit = exp(-(1.0 - c2) / max(c2, 1e-4) / uRough);
-	float on = smoothstep(0.0, 0.14, lit * 1.5 - h2.z);
-	float life = smoothstep(0.0, 0.3, u) * smoothstep(1.0, 0.55, u);
-	float edge = smoothstep(R, R - max(uPx * 1.5, R * 0.12), dist);
-	float rim = 0.86 + 0.3 * smoothstep(0.5 * R, R, dist);   // a lens's disc is a touch brighter at its rim
-	float hush = mix(0.2, 1.0, quietOpen(pc));
-	return on * mix(0.2, 1.0, lit) * life * edge * rim * hush * (0.25 + 1.5 * h.x * h.x) / (1.0 + R * R / 1.2e-4);
-}
-
-void main() {
-	vec2 frag = vec2(gl_FragCoord.x, gl_FragCoord.y);
-	vec2 p = (frag - 0.5 * uRes) / uRes.y;           // y up, heights from the centre
-	float t = mod(uTime, uLoop);
-
-	// the camera's ray, pitched down past the horizon
-	vec3 dir = rayOf(p);
-	float down = max(-dir.y, 0.02);
-
-	// Where it meets the water. The long waves lift the surface, and seen this low a crest hides what is behind it: so
-	// the ray starts above the tallest crest there can be and is walked down to the first place it touches the surface,
-	// each step no longer than the water's steepest slope lets it be sure of (a height field's sphere tracing), then
-	// that place is refined (a secant step). Stepping straight to the flat water and correcting from there does not
-	// settle this low to the water: it sees through crests onto their backs, as dimples.
-	float hz = length(dir.xz);
-	float rate = 1.0 / (down + 0.42 * hz);
-	float d = (uEye - 0.48 * uAmpSum) / down;
-	vec2 xz = dir.xz * d;
-	float above = 0.0, dWas = d, aboveWas = 0.0;
-	for (int j = 0; j < ${MARCH}; j++) {
-		above = uEye - d * down - liftAt(xz);
-		if (abs(above) < 3e-4) break;
-		dWas = d;
-		aboveWas = above;
-		d += clamp(above * rate, -0.04, 0.16);
-		xz = dir.xz * d;
-	}
-	above = uEye - d * down - liftAt(xz);
-	if (abs(above - aboveWas) > 1e-6) d = clamp(d - above * (d - dWas) / (above - aboveWas), min(d, dWas) - 0.03, max(d, dWas) + 0.03);
-	xz = dir.xz * d;
-
-	// the footprint each wave is filtered at: the pixel's, and the lens's circle of confusion there
-	float pix = d * 2.0 * uTanH / uRes.y;
-	float coc = uAperture * 0.034 * abs(1.0 - uFocusD / d) * d * 2.0 * uTanH;
-	float r = sqrt(pix * pix + coc * coc);
-	vec2 along = normalize(dir.xz);
-	float stretch = inversesqrt(max(down, 0.12));
-
-	vec2 slope = vec2(0.0);
-	float lost = 0.0;                                 // slope variance the filter took out: goes into roughness
-	float crest = 0.0;
-	vec2 swellSlope = vec2(0.0);                      // the long waves' slope: the ripples ride it
-	vec2 wind = uWave[0].xy;
-	vec2 pull = vec2(0.0);                            // every wave's slope so far: the ripples are dragged along it
-	// The wind never ruffles water evenly: it comes in patches (cat's-paws), rippled water beside glassy water. The
-	// rippled patches mirror less sky and sparkle more, so the surface is mottled at a scale the lens still sees out of
-	// focus.
-	vec2 drift = 0.05 * vec2(cos(6.28318 * t / uLoop), sin(6.28318 * t / uLoop));
-	float gust = vnoise(xz * 0.8 + 3.0 * drift + 11.3) * 0.62 + vnoise(xz * 2.3 - 2.0 * drift + 4.1) * 0.38;
-	float ruffle = mix(0.7, 1.4, smoothstep(0.3, 0.7, gust));
-	for (int i = 0; i < ${n}; i++) {
-		if (float(i) >= uCount) break;
-		vec4 w = uWave[i];
-		float ri = r * mix(1.0, stretch, abs(dot(w.xy, along)));
-		float kr = w.z * ri;
-		// fine ripples gather on the swell's forward faces and thin on its backs, so they read as riding it
-		float ride = i < ${GEOMETRY_WAVES} ? 1.0 : clamp(0.85 + 5.0 * dot(swellSlope, wind), 0.4, 1.7) * ruffle;
-		// a wave far finer than the footprint is filtered right out (under a twenty-thousandth of it left): all of its
-		// slope goes into the roughness, and its shape is not worked out (most ripples, out of focus and far off)
-		if (kr > 4.5) {
-			float gone = w.w * w.z * ride;
-			lost += 0.5 * gone * gone;
-			continue;
-		}
-		float f = exp(-0.5 * kr * kr);
-		// a ripple sits where the waves under it have pushed it (a little way along their slope), which bends its crest
-		// and bunches ripples on the faces: without it they are ruled lines
-		vec3 hs = wave(w, uWaveT[i], i < ${GEOMETRY_WAVES} ? xz : xz + ${WATER_DRAG.toFixed(4)} * pull);
-		pull += hs.yz * f;
-		if (i < ${GEOMETRY_WAVES}) swellSlope += hs.yz * f;
-		slope += hs.yz * f * ride;
-		crest += hs.x * f * ride;
-		float ak = w.w * w.z * ride;
-		lost += 0.5 * ak * ak * (1.0 - f * f);
-	}
-	// a slow ring of ripples spreading from a point out on the water, as a drop or a fish leaves (curved crests among
-	// the straight ones)
-	vec2 rc = xz - uRing.xy;
-	float rr = length(rc);
-	float rk = 26.0;
-	float rph = rk * rr - uRing.z * t;
-	float re = exp(sin(rph) - 1.0);
-	float ramp = uRing.w * exp(-rr * 1.4) / (1.0 + rr * 2.0);
-	float rf0 = exp(-0.5 * pow(rk * r, 2.0));
-	slope += ramp * rk * re * cos(rph) * (rc / max(rr, 1e-3)) * rf0;
-	crest += ramp * (re - 0.4658) * rf0;
-	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
-	vec3 v = -dir;
-	float nv = max(dot(n, v), 0.001);
-
-	// What is not drawn of the surface here: the ripples too fine to draw at all, and whatever the lens took out. As a
-	// slope variance (sig2), and as a share from 0 (sharp) towards 1 (all of it blurred away).
-	float sig2 = 0.012 + lost * 0.4;
-	float soft = 1.0 - exp(-lost * 14.0);
-	// glints never flare behind the words: the quiet area behind the lockup takes most of their light
-	float hush = mix(0.25, 1.0, quietOpen(vec2(p.x, p.y)));
-
-	// the sky reflected, and the water's own colour: deep in the troughs, lit where light scatters through a thin crest
-	vec3 rf = reflect(dir, n);
-	vec3 sky = skyAt(rf, sqrt(sig2));
-	float thin = clamp(crest * 13.0 + 0.3, 0.0, 1.0);
-	float through = pow(max(dot(-v, uSunDir), 0.0), 3.0) * 0.6 + 0.4;
-	float lit = thin * thin * through;
-	vec3 body = mix(uDeep, uScatter, 0.09 + 0.42 * lit * lit);
-
-	// How much sky the water mirrors (Schlick's Fresnel), over water that is never smooth: those unseen tilts turn some
-	// of every patch towards the eye, so even edge-on a wave's back mirrors a share of the sky and not all of it. (Flat
-	// water's Fresnel there goes to a full mirror: chrome, not water.)
-	float nvE = min(sqrt(nv * nv + sig2), 1.0);
-	float fres = 0.02 + 0.98 * pow(1.0 - nvE, 5.0);
-	vec3 col = mix(body, sky, fres);
-
-	// The sun on the water. Water is never glass-smooth: ripples too fine to draw scatter the sun's mirror image into a
-	// lobe a few degrees wide (m2, wider still where the lens took detail out), so what is seen is a soft-edged glow
-	// with a grain of glints in it, not a hard white shape. Three parts: the glow (a Beckmann lobe with a wide, dim skirt,
-	// the lens's halation), the sparkle in focus, and the discs the lens makes of the glints out of focus.
-	vec3 hv = normalize(uSunDir + v);
-	float nh = max(dot(n, hv), 0.0);
-	float m2 = 0.011 + lost * 2.0 + 0.0011 * d * (1.0 + uAperture) + 90.0 * pix * pix;
-	float c2 = nh * nh;
-	float tan2 = (1.0 - c2) / max(c2, 1e-4);
-	float D = exp(-tan2 / m2) / (3.14159 * m2 * c2 * c2);
-	float mw = m2 * 5.0 + 0.01;
-	float Dw = exp(-tan2 / mw) / (3.14159 * mw * c2 * c2);
-	float nl = max(dot(n, uSunDir), 0.0);
-	vec3 sunL = uSunC * uPower;
-	float sheen = fres * nl / (4.0 * nvE) * hush;
-	// in focus the glow is grainy (the facets below); out of focus most of the sun's light is in the discs
-	col += sunL * sheen * (D * mix(0.3, 0.02, soft) + Dw * 0.03);
-
-	// the sparkle: two sizes of facet, only where the water is in focus
-	float sharp = exp(-pow(r * 110.0, 2.0));
-	if (sharp > 0.01) {
-		float tick = t * uGlint.z / uLoop;
-		float facing = 0.6 + 0.8 * clamp(crest * 20.0 + 0.5, 0.0, 1.0);   // crests catch it more than troughs
-		float sp = sparkle(xz * 48.0, tick, n, hv) + 0.7 * sparkle(xz * 104.0 + 17.0, tick + 0.5, n, hv);
-		col += sunL * sp * sharp * facing * uSparkle * 4.0 * hush;
-	}
-
-	// the glints through the lens: discs out of focus, points in it
-	float discs = 0.0;
-	for (int k = 0; k < ${DISC_LAYERS}; k++) discs += glintDisc(p, float(k), t);
-	col += sunL * discs * uSparkle * 1.7;
-
-	// foam: where the long waves pile highest a crest breaks, and what it leaves stays on the water as the wave runs on.
-	// The surface is asked where its crests were at five moments back (each spot of water a little off its neighbours'
-	// beat, so the trail has a ragged edge, not steps), newest densest.
-	if (uFoam > 0.0) {
-		float patchy = vnoise(xz * 1.7 + 3.0 * drift) + 0.5 * vnoise(xz * 4.3 - 2.0 * drift);
-		float thr = 0.44 - 0.09 * uFoam + 0.10 * (patchy - 0.75);
-		float jit = vnoise(xz * 23.0) * 0.7 + vnoise(xz * 61.0) * 0.3;
-		float dens = 0.0;
-		vec2 rag = xz + 0.07 * (vec2(vnoise(xz * 5.0 + 31.0), vnoise(xz * 5.0 + 57.0)) - 0.5) + 0.02 * (vec2(vnoise(xz * 19.0 + 3.0), vnoise(xz * 19.0 + 11.0)) - 0.5);
-		for (int j = 0; j < 5; j++) {
-			float lag = (float(j) + jit) * 0.24;
-			dens = max(dens, smoothstep(thr - 0.02, thr + 0.10, breakAt(rag, lag)) * exp(-lag * 1.5));
-		}
-		if (dens > 0.004) {
-			// Foam is bubbles packed together: seen whole it is white; as it thins the bubbles burst, round holes open in
-			// it at two sizes and grow, and what is left is islands and threads between them. Stretched along the crest and
-			// bent by a slow warp, so no two patches are alike. What the lens cannot resolve here softens every edge, and
-			// far out of focus the lace is a pale veil.
-			vec2 across = vec2(-wind.y, wind.x);
-			vec2 q = vec2(dot(xz, across) * 15.0, dot(xz, wind) * 30.0);
-			q += 1.7 * vec2(vnoise(xz * 4.2 + drift * 5.0), vnoise(xz * 4.2 + 17.0 - drift * 5.0));
-			float aa = 0.04 + r * 22.0;
-			float grow = 1.3 - 0.8 * dens;
-			float left = (1.0 - holes(q, grow * 0.78, aa)) * (1.0 - 0.85 * holes(q * 2.7 + 4.7, grow * 0.62, aa * 2.7));
-			float veil = smoothstep(0.1, 0.9, dens) * 0.36;
-			float a = mix(left, veil, smoothstep(0.12, 0.45, aa)) * smoothstep(0.02, 0.2, dens);
-			// lit as a rough white thing under the sky and the sun, never brighter than white paper would be there; thin
-			// foam lets the water show through
-			vec3 foamC = 0.85 * (uHorizonC * 0.62 + uZenithC * 0.3 + sunL * 0.07 * (0.4 + nl));
-			col = mix(col, foamC, a * (0.5 + 0.3 * dens) * mix(0.3, 1.0, quietOpen(vec2(p.x, p.y))));
-		}
-	}
-
-	// a little haze with distance, a soft vignette
-	col = mix(col, mix(uHorizonC, uZenithC, 0.5) * 0.9, 1.0 - exp(-d * 0.012));
-	vec2 qc = vec2(p.x, p.y);
-	col *= mix(1.0 - uQuiet.w, 1.0, quietOpen(qc));
-	float vig = 1.0 - 0.32 * dot(p, p);
-	col *= vig;
-
-	// the film: a soft shoulder on the light (worked in linear light to here), then the screen's curve
-	col = 1.0 - exp(-col * uExposure);
-	col = pow(col, vec3(1.0 / 2.2));
-	col += (hash33(vec3(frag, floor(uTime * 24.0))).x - 0.5) * uGrain;
-	gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
-
 /**
  * The ring of ripples: where it starts on the water (metres across and out), how fast it spreads (whole turns of the
  * loop) and how high. Seeded.
@@ -684,7 +297,7 @@ export function sunDirection(o) {
 }
 
 /**
- * A CSS `background` that stands for the water before the shader starts and without WebGL: the sky's light lying on
+ * A CSS `background` that stands for the water before the shader starts and without WebGPU: the sky's light lying on
  * the far water, the deep colour nearer (`waterStillSvg` lays the ripples over it).
  *
  * @param {WaterSurfaceConfig} config The settings.
@@ -738,7 +351,7 @@ export function waterStillSvg(config = {}, id = 'water') {
  * @returns {{ waves: number, discs: number, march: number, ratio: number }} How many waves, layers of glints out of
  *   focus and steps down to the surface, and the most pixels per CSS pixel drawn.
  */
-export function waterQuality() {
+function waterQuality() {
 	return isMobileGpu() ? { waves: 16, discs: 3, march: 6, ratio: 1 } : { waves: MAX_WAVES, discs: 6, march: 9, ratio: 1.5 };
 }
 
@@ -748,7 +361,7 @@ export function waterQuality() {
  * @param {ReturnType<typeof waterSettings>} o The settings.
  * @returns {number} Seconds.
  */
-export function waterOffset(o) {
+function waterOffset(o) {
 	return (o.seed * 7.31) % o.loop;
 }
 
@@ -758,82 +371,8 @@ export function waterOffset(o) {
  * @param {string} color A CSS hex colour.
  * @returns {number[]} Its light, 0–1 a channel.
  */
-export function waterLight(color) {
+function waterLight(color) {
 	return parseColor(color).map((v) => Math.pow(v, 2.2));
-}
-
-/**
- * Starts the water on an element (its first canvas is drawn into).
- *
- * @param {HTMLElement} el The element.
- * @param {WaterSurfaceConfig} config The settings.
- * @returns {() => void} Stops it.
- */
-export function waterSurface(el, config = {}) {
-	const o = waterSettings(config);
-	const quality = waterQuality();
-	const waves = waterWaves(config, MAX_WAVES);
-	const phases = new Float32Array(MAX_WAVES * 2);
-	const start = frameNow();
-	const offset = waterOffset(o);
-	const glint = glintGrid(o);
-
-	const { stage, stop } = createStage(el, {
-		fragment: FRAG(quality.waves, quality.discs, quality.march),
-		alpha: false,
-		scale: Math.min(1, quality.ratio / pixelRatio()),
-		still: o.speed <= 0,
-		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
-		setup({ gl, uniform: u }) {
-			const a = new Float32Array(MAX_WAVES * 4);
-			waves.forEach((w, i) => {
-				a.set([w.dir[0], w.dir[1], w.k, w.amp], i * 4);
-				phases[i * 2 + 1] = w.peaked;
-			});
-			gl.uniform4fv(u('uWave[0]'), a);
-			gl.uniform1f(u('uCount'), quality.waves);
-			gl.uniform1f(u('uLoop'), o.loop);
-			gl.uniform2f(u('uPitch'), Math.cos((o.pitch * Math.PI) / 180), Math.sin((o.pitch * Math.PI) / 180));
-			gl.uniform1f(u('uTanH'), Math.tan(((WATER_FOV / 2) * Math.PI) / 180));
-			gl.uniform1f(u('uEye'), WATER_EYE);
-			gl.uniform1f(u('uFocusD'), focusDistance(o));
-			gl.uniform1f(u('uAperture'), Math.max(0, o.aperture));
-			gl.uniform1f(u('uSparkle'), Math.max(0, o.sparkle));
-			gl.uniform1f(u('uGrain'), o.grain);
-			gl.uniform3fv(u('uSunDir'), sunDirection(o));
-			const l = o.lookColors;
-			gl.uniform3fv(u('uDeep'), waterLight(l.deep));
-			gl.uniform3fv(u('uScatter'), waterLight(l.scatter));
-			gl.uniform3fv(u('uHorizonC'), waterLight(l.horizon));
-			gl.uniform3fv(u('uZenithC'), waterLight(l.zenith));
-			gl.uniform3fv(u('uSunC'), waterLight(l.sun));
-			gl.uniform1f(u('uPower'), l.power);
-			gl.uniform1f(u('uExposure'), l.exposure * 1.3);
-			gl.uniform1f(u('uRough'), glint.rough);
-			gl.uniform3f(u('uGlint'), glint.cell, glint.lives, glint.ticks);
-			gl.uniform2f(u('uSkyAt'), (o.seed * 1.37) % 7, (o.seed * 2.11) % 5);
-			const ring = ringOf(o);
-			gl.uniform4f(u('uRing'), ring.x, ring.z, ring.omega, ring.amp);
-			const long = waves.slice(0, GEOMETRY_WAVES);
-			gl.uniform1fv(u('uOmega[0]'), new Float32Array(long.map((w) => w.omega)));
-			gl.uniform1f(u('uAmpSum'), long.reduce((n, w) => n + w.amp, 0));
-			gl.uniform1f(u('uFoam'), o.foam);
-		},
-		resize({ gl, uniform: u }) {
-			const w = Math.max(1, el.clientWidth),
-				h = Math.max(1, el.clientHeight);
-			gl.uniform4f(u('uQuiet'), ...quietUniform(config.quiet, w / h));
-		},
-		uniforms({ gl, uniform: u }, now) {
-			const time = waterTime(o, now - start) + offset;
-			gl.uniform1f(u('uTime'), time);
-			// each wave's phase at this moment in the loop, wrapped to a turn (kept exact here, not at every pixel)
-			wavePhases(waves, time, o.loop, phases);
-			gl.uniform2fv(u('uWaveT[0]'), phases);
-		},
-	});
-	if (!stage) return stop;
-	return stop;
 }
 
 /**
@@ -863,4 +402,483 @@ export function wavePhases(waves, time, loop, out = new Float32Array(waves.lengt
  */
 export function waterTime(config, elapsedMs) {
 	return (elapsedMs / 1000) * Math.max(0, config.speed ?? 1);
+}
+
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	period: 'f32', // the loop, seconds
+	wave: `array<vec4f, ${MAX_WAVES}>`, // dir.xy, k, amp
+	waveT: `array<vec4f, ${MAX_WAVES}>`, // phase this frame (worked out once a frame), peaked, angular frequency
+	pitch: 'vec2f', // the camera's pitch: its cosine and sine
+	tanH: 'f32',
+	eye: 'f32',
+	focusD: 'f32',
+	aperture: 'f32',
+	sparkle: 'f32',
+	grain: 'f32',
+	sunDir: 'vec3f',
+	deep: 'vec3f',
+	scatter: 'vec3f',
+	horizon: 'vec3f',
+	zenith: 'vec3f',
+	sun: 'vec3f',
+	power: 'f32',
+	exposure: 'f32',
+	ring: 'vec4f',
+	ampSum: 'f32', // the long waves' amplitudes summed
+	foam: 'f32',
+	rough: 'f32', // the slope variance of the waves finer than the long ones
+	glint: 'vec3f', // the glints' cell (a share of the height), their lives in a loop, the sparkle's
+	skyAt: 'vec2f', // where in the cloud the sky starts
+	quiet: 'vec4f',
+};
+
+/**
+ * The fragment shader for a budget: the loops are fixed at compile time.
+ *
+ * @param {ReturnType<typeof waterQuality>} quality The budget.
+ * @returns {string} The shader.
+ */
+const waterShader = ({ waves, discs, march }) => `
+// The waves, the long ones the surface is lifted by, the layers of glints, and the steps to the surface.
+const WAVES = ${waves};
+const LONG = ${GEOMETRY_WAVES};
+const DISC_LAYERS = ${discs};
+const MARCH = ${march};
+// How far a ripple is dragged along the slope of the waves under it (WATER_DRAG in ./water-surface.js).
+const DRAG = ${WATER_DRAG};
+${WGSL_QUIET}
+${WGSL_HASH33}
+
+// a pixel, as a share of the height
+fn pixel() -> f32 { return 1.0 / u.res.y; }
+
+// one wave's height and slope at a point on the water: a smooth sine (a rounded swell) blended into a peaked crest over
+// a broad trough (a ripple) by wt.y; both have the same mean
+fn wave(w: vec4f, wt: vec4f, xz: vec2f) -> vec3f {
+	let ph = w.z * dot(w.xy, xz) + wt.x;
+	let sn = sin(ph);
+	let cs = cos(ph);
+	let e = exp(sn - 1.0);
+	let prof = mix(0.4658 + 0.43 * sn, e, wt.y);
+	let dprof = mix(0.43 * cs, e * cs, wt.y);
+	return vec3f(w.w * (prof - 0.4658), w.w * w.z * dprof * w.xy);
+}
+
+// the same wave's height alone (the lift needs no slope)
+fn waveHeight(w: vec4f, wt: vec4f, xz: vec2f) -> f32 {
+	let sn = sin(w.z * dot(w.xy, xz) + wt.x);
+	return w.w * (mix(0.4658 + 0.43 * sn, exp(sn - 1.0), wt.y) - 0.4658);
+}
+
+// the water's height at a point: the long waves together
+fn liftAt(xz: vec2f) -> f32 {
+	var h = 0.0;
+	for (var i = 0; i < LONG; i++) { h += waveHeight(u.wave[i], u.waveT[i], xz); }
+	return h;
+}
+
+// how near breaking the long waves are at a point, lag seconds ago: their height as a share of the most they can reach
+// together, pushed onto the crests' forward faces (where the water falls away ahead of a wave), so foam starts as a
+// crescent along a crest's front and not as a cap on a mound
+fn breakAt(xz: vec2f, lag: f32) -> f32 {
+	var h = 0.0;
+	var s = 0.0;
+	for (var i = 0; i < LONG; i++) {
+		let w = u.wave[i];
+		let wt = u.waveT[i];
+		let ph = w.z * dot(w.xy, xz) + wt.x + wt.z * lag;
+		let sn = sin(ph);
+		let cs = cos(ph);
+		let e = exp(sn - 1.0);
+		h += w.w * (mix(0.4658 + 0.43 * sn, e, wt.y) - 0.4658);
+		s += w.w * mix(0.43 * cs, e * cs, wt.y);
+	}
+	return (h - 0.9 * s) / u.ampSum;
+}
+
+// smooth value noise, 0-1
+fn vnoise(p: vec2f) -> f32 {
+	let i = floor(p);
+	var f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	let a = hash33(vec3f(i, 1.7)).x;
+	let b = hash33(vec3f(i + vec2f(1.0, 0.0), 1.7)).x;
+	let c = hash33(vec3f(i + vec2f(0.0, 1.0), 1.7)).x;
+	let d = hash33(vec3f(i + vec2f(1.0, 1.0), 1.7)).x;
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Foam's holes: a scatter of burst bubbles, each a round hole of its own size (grow scales them all, wide is how soft
+// their edges are, both in cells). 1 inside a hole, 0 on the foam left between them: round-edged islands and threads,
+// never a net of straight walls.
+fn holes(q: vec2f, grow: f32, wide: f32) -> f32 {
+	let i = floor(q);
+	let f = fract(q);
+	var open = 0.0;
+	for (var y = -1; y <= 1; y++) {
+		for (var x = -1; x <= 1; x++) {
+			let g = vec2f(f32(x), f32(y));
+			let h = hash33(vec3f(i + g, 5.3));
+			let rad = grow * (0.25 + 0.75 * h.z);
+			open = max(open, 1.0 - smoothstep(rad - wide, rad + wide, length(g + h.xy - f)));
+		}
+	}
+	return open;
+}
+
+// the camera's ray through a point of the frame (heights from the centre, y up), pitched down past the horizon
+fn rayOf(p: vec2f) -> vec3f {
+	let dc = normalize(vec3f(p * 2.0 * u.tanH, 1.0));
+	return vec3f(dc.x, dc.y * u.pitch.x - dc.z * u.pitch.y, dc.y * u.pitch.y + dc.z * u.pitch.x);
+}
+
+// the long waves' slope alone at a point on the water
+fn swellSlopeAt(xz: vec2f) -> vec2f {
+	var s = vec2f(0.0);
+	for (var i = 0; i < LONG; i++) {
+		let w = u.wave[i];
+		let ph = w.z * dot(w.xy, xz) + u.waveT[i].x;
+		let sn = sin(ph);
+		let cs = cos(ph);
+		s += w.w * w.z * mix(0.43 * cs, exp(sn - 1.0) * cs, u.waveT[i].y) * w.xy;
+	}
+	return s;
+}
+
+// The sky a patch of water mirrors: the bright horizon low down, a darker dome above with broad soft cloud in it (so
+// the light lying on the water is uneven, as a real sky's is) and the sun's glow. The patch is not one mirror but many
+// (the ripples too fine to draw, and whatever the lens blurred together), tilted every way about the slope drawn, so
+// it shows the sky smeared over an angle (spread, the tilts' standard deviation as a slope): no hard line where the
+// horizon's reflection ends, and no thin bright contour round a mound that a lens out of focus could never draw.
+fn skyAt(rf: vec3f, spread: f32) -> vec3f {
+	let w = 2.0 * spread;
+	let up = clamp(0.5 * (rf.y + sqrt(rf.y * rf.y + w * w * 0.5)), 0.0, 1.0);
+	var sky = mix(u.horizon, u.zenith, pow(up, 0.6));
+	sky += u.horizon * 0.28 * smoothstep(0.15, 0.9, up);
+	let dome = rf.xz / (up + 0.3) + u.skyAt;
+	let cl = vnoise(dome * 0.8) * 0.6 + vnoise(dome * 2.1 + 9.2) * 0.4;
+	sky *= 1.0 + (smoothstep(0.3, 0.8, cl) - 0.45) * 0.7 / (1.0 + 3.0 * spread);
+	let sunAlign = max(dot(rf, u.sunDir), 0.0);
+	// the sky is far brighter round a low sun than away from it: a warm sheen lies on the water on the sun's side
+	sky += u.sun * u.power * (pow(sunAlign, 22.0) * 0.2 + pow(sunAlign, 5.0) * 0.05) / (1.0 + 2.0 * spread);
+	// rays turned back into the water by a steep face show the water's own light
+	return mix(u.horizon * 0.5, sky, smoothstep(-0.12 - w, 0.03 + w, rf.y));
+}
+
+// The sparkle in focus: the water cut into tiny facets (q is the water in facets), each tilted its own way and turning
+// over on its own beat; one flashes as a point of light while it happens to mirror the sun.
+fn sparkle(q: vec2f, tick: f32, n: vec3f, hv: vec3f) -> f32 {
+	let cell = floor(q);
+	let hc = hash33(vec3f(cell, 3.7));
+	let ph = tick + hc.z;
+	let hz = hash33(vec3f(cell, floor(ph) % u.glint.z));
+	let nm = normalize(n + vec3f(hz.x - 0.5, 0.0, hz.y - 0.5) * 0.5);
+	let inCell = fract(q) - (0.25 + 0.5 * hc.xy);
+	let f = fract(ph);
+	return pow(max(dot(nm, hv), 0.0), 380.0) * exp(-dot(inCell, inCell) * 60.0) * smoothstep(0.0, 0.25, f) * (1.0 - smoothstep(0.6, 1.0, f));
+}
+
+// How wide the lens draws a point of light at a distance: the radius of its disc, a share of the height.
+fn discOf(d: f32) -> f32 {
+	return 0.054 * u.aperture * abs(1.0 - u.focusD / d);
+}
+
+// One layer of the sun's glints as the lens draws them. A glint is a point of light on the water, and a lens out of
+// focus draws a point as a disc the shape of its aperture: so the frame is cut into cells (each layer's turned and
+// sized a little differently, so the layers never line up), and each cell holds at most one glint for a short life,
+// then another somewhere else in it. Whether it is lit is asked once, at its own centre (does the swell there face
+// the sun, given how rough the ripples on it are), so the whole disc is one brightness, as a real one is. Wide discs
+// are dimmer (the same light over more of the frame); in focus they shrink to hard points.
+fn glintDisc(p: vec2f, k: f32, t: f32) -> f32 {
+	let a = 0.6 + k * 1.3;
+	let ca = vec2f(cos(a), sin(a));
+	let c = u.glint.x * (0.82 + 0.2 * k);
+	let g = vec2f(ca.x * p.x - ca.y * p.y, ca.y * p.x + ca.x * p.y) / c + k * 3.7;
+	let id = floor(g);
+	let h = hash33(vec3f(id, k * 13.0 + 2.0));
+	let phase = t * u.glint.y / u.period + h.z;
+	let epoch = floor(phase) % u.glint.y;       // whole lives in a loop, so the loop's end meets its start
+	let lived = fract(phase);
+	let h2 = hash33(vec3f(id + epoch * 3.1, k * 7.0 + epoch));
+	// the cell's own distance sets how wide its disc is; the glint sits anywhere in the cell the disc still fits
+	let q0 = (id + 0.5 - k * 3.7) * c;
+	let p0 = vec2f(ca.x * q0.x + ca.y * q0.y, -ca.y * q0.x + ca.x * q0.y);
+	let R = clamp(discOf(u.eye / max(-rayOf(p0).y, 0.02)), pixel() * 1.2, 0.4 * c);
+	let j = (h2.xy - 0.5) * 2.0 * (0.49 * c - R);
+	let pc = p0 + vec2f(ca.x * j.x + ca.y * j.y, -ca.y * j.x + ca.x * j.y);
+	let dist = length(p - pc);
+	if (dist >= R) { return 0.0; }
+	// is it lit: the swell's slope at its centre against the sun, as rough as the ripples riding it make it
+	let rc = rayOf(pc);
+	let xzc = rc.xz * (u.eye / max(-rc.y, 0.02));
+	let sl = swellSlopeAt(xzc);
+	let nc = normalize(vec3f(-sl.x, 1.0, -sl.y));
+	let nh = max(dot(nc, normalize(u.sunDir - rc)), 0.0);
+	let c2 = nh * nh;
+	let lit = exp(-(1.0 - c2) / max(c2, 1e-4) / u.rough);
+	let on = smoothstep(0.0, 0.14, lit * 1.5 - h2.z);
+	let life = smoothstep(0.0, 0.3, lived) * (1.0 - smoothstep(0.55, 1.0, lived));
+	let edge = 1.0 - smoothstep(R - max(pixel() * 1.5, R * 0.12), R, dist);
+	let rim = 0.86 + 0.3 * smoothstep(0.5 * R, R, dist);   // a lens's disc is a touch brighter at its rim
+	let hush = mix(0.2, 1.0, quietOpen(pc, u.quiet));
+	return on * mix(0.2, 1.0, lit) * life * edge * rim * hush * (0.25 + 1.5 * h.x * h.x) / (1.0 + R * R / 1.2e-4);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let frag = vec2f(pos.x, u.res.y - pos.y);
+	let p = (frag - 0.5 * u.res) / u.res.y;           // y up, heights from the centre
+	let t = u.time % u.period;
+	// the camera's ray, pitched down past the horizon
+	let dir = rayOf(p);
+	let down = max(-dir.y, 0.02);
+
+	// Where it meets the water. The long waves lift the surface, and seen this low a crest hides what is behind it: so
+	// the ray starts above the tallest crest there can be and is walked down to the first place it touches the surface,
+	// each step no longer than the water's steepest slope lets it be sure of (a height field's sphere tracing), then
+	// that place is refined (a secant step). Stepping straight to the flat water and correcting from there does not
+	// settle this low to the water: it sees through crests onto their backs, as dimples.
+	let hz = length(dir.xz);
+	let rate = 1.0 / (down + 0.42 * hz);
+	var d = (u.eye - 0.48 * u.ampSum) / down;
+	var xz = dir.xz * d;
+	var above = 0.0;
+	var dWas = d;
+	var aboveWas = 0.0;
+	for (var j = 0; j < MARCH; j++) {
+		above = u.eye - d * down - liftAt(xz);
+		if (abs(above) < 3e-4) { break; }
+		dWas = d;
+		aboveWas = above;
+		d += clamp(above * rate, -0.04, 0.16);
+		xz = dir.xz * d;
+	}
+	above = u.eye - d * down - liftAt(xz);
+	if (abs(above - aboveWas) > 1e-6) { d = clamp(d - above * (d - dWas) / (above - aboveWas), min(d, dWas) - 0.03, max(d, dWas) + 0.03); }
+	xz = dir.xz * d;
+
+	// the footprint each wave is filtered at: the pixel's, and the lens's circle of confusion there
+	let pix = d * 2.0 * u.tanH / u.res.y;
+	let coc = u.aperture * 0.034 * abs(1.0 - u.focusD / d) * d * 2.0 * u.tanH;
+	let r = sqrt(pix * pix + coc * coc);
+	let along = normalize(dir.xz);
+	let stretch = inverseSqrt(max(down, 0.12));
+
+	var slope = vec2f(0.0);
+	var lost = 0.0;                                 // slope variance the filter took out: goes into roughness
+	var crest = 0.0;
+	var swellSlope = vec2f(0.0);                    // the long waves' slope: the ripples ride it
+	let wind = u.wave[0].xy;
+	var pull = vec2f(0.0);                          // every wave's slope so far: the ripples are dragged along it
+	// The wind never ruffles water evenly: it comes in patches (cat's-paws), rippled water beside glassy water. The
+	// rippled patches mirror less sky and sparkle more, so the surface is mottled at a scale the lens still sees out of
+	// focus.
+	let drift = 0.05 * vec2f(cos(6.28318 * t / u.period), sin(6.28318 * t / u.period));
+	let gust = vnoise(xz * 0.8 + 3.0 * drift + 11.3) * 0.62 + vnoise(xz * 2.3 - 2.0 * drift + 4.1) * 0.38;
+	let ruffle = mix(0.7, 1.4, smoothstep(0.3, 0.7, gust));
+	for (var i = 0; i < WAVES; i++) {
+		let w = u.wave[i];
+		let ri = r * mix(1.0, stretch, abs(dot(w.xy, along)));
+		let kr = w.z * ri;
+		// fine ripples gather on the swell's forward faces and thin on its backs, so they read as riding it
+		let ride = select(clamp(0.85 + 5.0 * dot(swellSlope, wind), 0.4, 1.7) * ruffle, 1.0, i < LONG);
+		// a wave far finer than the footprint is filtered right out (under a twenty-thousandth of it left): all of its
+		// slope goes into the roughness, and its shape is not worked out (most ripples, out of focus and far off)
+		if (kr > 4.5) {
+			let gone = w.w * w.z * ride;
+			lost += 0.5 * gone * gone;
+			continue;
+		}
+		let f = exp(-0.5 * kr * kr);
+		// a ripple sits where the waves under it have pushed it (a little way along their slope), which bends its crest
+		// and bunches ripples on the faces: without it they are ruled lines
+		let hs = wave(w, u.waveT[i], select(xz + DRAG * pull, xz, i < LONG));
+		pull += hs.yz * f;
+		if (i < LONG) { swellSlope += hs.yz * f; }
+		slope += hs.yz * f * ride;
+		crest += hs.x * f * ride;
+		let ak = w.w * w.z * ride;
+		lost += 0.5 * ak * ak * (1.0 - f * f);
+	}
+	// a slow ring of ripples spreading from a point out on the water, as a drop or a fish leaves (curved crests among
+	// the straight ones)
+	let rc = xz - u.ring.xy;
+	let rr = length(rc);
+	let rk = 26.0;
+	let rph = rk * rr - u.ring.z * t;
+	let re = exp(sin(rph) - 1.0);
+	let ramp = u.ring.w * exp(-rr * 1.4) / (1.0 + rr * 2.0);
+	let rf0 = exp(-0.5 * pow(rk * r, 2.0));
+	slope += ramp * rk * re * cos(rph) * (rc / max(rr, 1e-3)) * rf0;
+	crest += ramp * (re - 0.4658) * rf0;
+	let n = normalize(vec3f(-slope.x, 1.0, -slope.y));
+	let v = -dir;
+	let nv = max(dot(n, v), 0.001);
+
+	// What is not drawn of the surface here: the ripples too fine to draw at all, and whatever the lens took out. As a
+	// slope variance (sig2), and as a share from 0 (sharp) towards 1 (all of it blurred away).
+	let sig2 = 0.012 + lost * 0.4;
+	let soft = 1.0 - exp(-lost * 14.0);
+	// glints never flare behind the words: the quiet area behind the lockup takes most of their light
+	let open = quietOpen(p, u.quiet);
+	let hush = mix(0.25, 1.0, open);
+
+	// the sky reflected, and the water's own colour: deep in the troughs, lit where light scatters through a thin crest
+	let rf = reflect(dir, n);
+	let sky = skyAt(rf, sqrt(sig2));
+	let thin = clamp(crest * 13.0 + 0.3, 0.0, 1.0);
+	let through = pow(max(dot(-v, u.sunDir), 0.0), 3.0) * 0.6 + 0.4;
+	let lit = thin * thin * through;
+	let body = mix(u.deep, u.scatter, 0.09 + 0.42 * lit * lit);
+
+	// How much sky the water mirrors (Schlick's Fresnel), over water that is never smooth: those unseen tilts turn some
+	// of every patch towards the eye, so even edge-on a wave's back mirrors a share of the sky and not all of it. (Flat
+	// water's Fresnel there goes to a full mirror: chrome, not water.)
+	let nvE = min(sqrt(nv * nv + sig2), 1.0);
+	let fres = 0.02 + 0.98 * pow(1.0 - nvE, 5.0);
+	var col = mix(body, sky, fres);
+
+	// The sun on the water. Water is never glass-smooth: ripples too fine to draw scatter the sun's mirror image into a
+	// lobe a few degrees wide (m2, wider still where the lens took detail out), so what is seen is a soft-edged glow
+	// with a grain of glints in it, not a hard white shape. Three parts: the glow (a Beckmann lobe with a wide, dim skirt,
+	// the lens's halation), the sparkle in focus, and the discs the lens makes of the glints out of focus.
+	let hv = normalize(u.sunDir + v);
+	let nh = max(dot(n, hv), 0.0);
+	let m2 = 0.011 + lost * 2.0 + 0.0011 * d * (1.0 + u.aperture) + 90.0 * pix * pix;
+	let c2 = nh * nh;
+	let tan2 = (1.0 - c2) / max(c2, 1e-4);
+	let D = exp(-tan2 / m2) / (3.14159 * m2 * c2 * c2);
+	let mw = m2 * 5.0 + 0.01;
+	let Dw = exp(-tan2 / mw) / (3.14159 * mw * c2 * c2);
+	let nl = max(dot(n, u.sunDir), 0.0);
+	let sunL = u.sun * u.power;
+	let sheen = fres * nl / (4.0 * nvE) * hush;
+	// in focus the glow is grainy (the facets below); out of focus most of the sun's light is in the discs
+	col += sunL * sheen * (D * mix(0.3, 0.02, soft) + Dw * 0.03);
+
+	// the sparkle: two sizes of facet, only where the water is in focus
+	let sharp = exp(-pow(r * 110.0, 2.0));
+	if (sharp > 0.01) {
+		let tick = t * u.glint.z / u.period;
+		let facing = 0.6 + 0.8 * clamp(crest * 20.0 + 0.5, 0.0, 1.0);   // crests catch it more than troughs
+		let sp = sparkle(xz * 48.0, tick, n, hv) + 0.7 * sparkle(xz * 104.0 + 17.0, tick + 0.5, n, hv);
+		col += sunL * sp * sharp * facing * u.sparkle * 4.0 * hush;
+	}
+
+	// the glints through the lens: discs out of focus, points in it
+	var discs = 0.0;
+	for (var k = 0; k < DISC_LAYERS; k++) { discs += glintDisc(p, f32(k), t); }
+	col += sunL * discs * u.sparkle * 1.7;
+
+	// foam: where the long waves pile highest a crest breaks, and what it leaves stays on the water as the wave runs on.
+	// The surface is asked where its crests were at five moments back (each spot of water a little off its neighbours'
+	// beat, so the trail has a ragged edge, not steps), newest densest.
+	if (u.foam > 0.0) {
+		let patchy = vnoise(xz * 1.7 + 3.0 * drift) + 0.5 * vnoise(xz * 4.3 - 2.0 * drift);
+		let thr = 0.44 - 0.09 * u.foam + 0.10 * (patchy - 0.75);
+		let jit = vnoise(xz * 23.0) * 0.7 + vnoise(xz * 61.0) * 0.3;
+		var dens = 0.0;
+		let rag = xz + 0.07 * (vec2f(vnoise(xz * 5.0 + 31.0), vnoise(xz * 5.0 + 57.0)) - 0.5) + 0.02 * (vec2f(vnoise(xz * 19.0 + 3.0), vnoise(xz * 19.0 + 11.0)) - 0.5);
+		for (var j = 0; j < 5; j++) {
+			let lag = (f32(j) + jit) * 0.24;
+			dens = max(dens, smoothstep(thr - 0.02, thr + 0.10, breakAt(rag, lag)) * exp(-lag * 1.5));
+		}
+		if (dens > 0.004) {
+			// Foam is bubbles packed together: seen whole it is white; as it thins the bubbles burst, round holes open in
+			// it at two sizes and grow, and what is left is islands and threads between them. Stretched along the crest and
+			// bent by a slow warp, so no two patches are alike. What the lens cannot resolve here softens every edge, and
+			// far out of focus the lace is a pale veil.
+			let across = vec2f(-wind.y, wind.x);
+			var q = vec2f(dot(xz, across) * 15.0, dot(xz, wind) * 30.0);
+			q += 1.7 * vec2f(vnoise(xz * 4.2 + drift * 5.0), vnoise(xz * 4.2 + 17.0 - drift * 5.0));
+			let aa = 0.04 + r * 22.0;
+			let grow = 1.3 - 0.8 * dens;
+			let left = (1.0 - holes(q, grow * 0.78, aa)) * (1.0 - 0.85 * holes(q * 2.7 + 4.7, grow * 0.62, aa * 2.7));
+			let veil = smoothstep(0.1, 0.9, dens) * 0.36;
+			let a = mix(left, veil, smoothstep(0.12, 0.45, aa)) * smoothstep(0.02, 0.2, dens);
+			// lit as a rough white thing under the sky and the sun, never brighter than white paper would be there; thin
+			// foam lets the water show through
+			let foamC = 0.85 * (u.horizon * 0.62 + u.zenith * 0.3 + sunL * 0.07 * (0.4 + nl));
+			col = mix(col, foamC, a * (0.5 + 0.3 * dens) * mix(0.3, 1.0, open));
+		}
+	}
+
+	// a little haze with distance, a soft vignette
+	col = mix(col, mix(u.horizon, u.zenith, 0.5) * 0.9, 1.0 - exp(-d * 0.012));
+	col *= mix(1.0 - u.quiet.w, 1.0, open);
+	let vig = 1.0 - 0.32 * dot(p, p);
+	col *= vig;
+
+	// the film: a soft shoulder on the light (worked in linear light to here), then the screen's curve
+	col = 1.0 - exp(-col * u.exposure);
+	col = pow(col, vec3f(1.0 / 2.2));
+	col += (hash33(vec3f(frag, floor(u.time * 24.0))).x - 0.5) * u.grain;
+	return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
+
+/**
+ * Starts the water on an element (its first canvas is drawn into).
+ *
+ * @param {HTMLElement} el The element.
+ * @param {WaterSurfaceConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function waterSurface(el, config = {}) {
+	const o = waterSettings(config);
+	const quality = waterQuality();
+	const waves = waterWaves(config);
+	const start = frameNow();
+	const offset = waterOffset(o);
+
+	const { stop } = createStage(el, {
+		shader: waterShader(quality),
+		uniforms: UNIFORMS,
+		alpha: false,
+		scale: Math.min(1, quality.ratio / pixelRatio()),
+		still: o.speed <= 0,
+		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
+		setup({ set }) {
+			const look = o.lookColors;
+			const pitch = (o.pitch * Math.PI) / 180;
+			const glint = glintGrid(o);
+			const ring = ringOf(o);
+			set({
+				wave: waves.map((w) => [...w.dir, w.k, w.amp]),
+				period: o.loop,
+				pitch: [Math.cos(pitch), Math.sin(pitch)],
+				tanH: Math.tan(((WATER_FOV / 2) * Math.PI) / 180),
+				eye: WATER_EYE,
+				focusD: focusDistance(o),
+				aperture: Math.max(0, o.aperture),
+				sparkle: Math.max(0, o.sparkle),
+				grain: o.grain,
+				sunDir: sunDirection(o),
+				deep: waterLight(look.deep),
+				scatter: waterLight(look.scatter),
+				horizon: waterLight(look.horizon),
+				zenith: waterLight(look.zenith),
+				sun: waterLight(look.sun),
+				power: look.power,
+				exposure: look.exposure * 1.3,
+				rough: glint.rough,
+				glint: [glint.cell, glint.lives, glint.ticks],
+				skyAt: [(o.seed * 1.37) % 7, (o.seed * 2.11) % 5],
+				ring: [ring.x, ring.z, ring.omega, ring.amp],
+				ampSum: waves.slice(0, GEOMETRY_WAVES).reduce((n, w) => n + w.amp, 0),
+				foam: o.foam,
+			});
+		},
+		resize({ set }) {
+			set({ quiet: quietUniform(config.quiet, Math.max(1, el.clientWidth) / Math.max(1, el.clientHeight)) });
+		},
+		frame({ set }, now) {
+			const time = waterTime(o, now - start) + offset;
+			// each wave's phase at this moment in the loop, wrapped to a turn (kept exact here, not at every pixel)
+			const phases = wavePhases(waves, time, o.loop);
+			set({ time, waveT: waves.map((w, i) => [phases[i * 2], w.peaked, w.omega, 0]) });
+		},
+	});
+	return stop;
 }

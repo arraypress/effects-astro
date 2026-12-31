@@ -17,18 +17,19 @@
  * Nothing reaches further than `reach` from either edge, so the middle is
  * always clear for copy: it needs no `quiet` area and takes no pointer.
  *
- * Opaque: it paints its `background` everywhere. Without WebGL nothing is
+ * Opaque: it paints its `background` everywhere. Without WebGPU nothing is
  * drawn; with prefers-reduced-motion it is one still frame, the water
  * already on screen.
  */
 
 import { createStage } from './stage.js';
-import { createProgram, bindTriangle, VERTEX } from './gl.js';
+import { createPass } from './pass.js';
 import { createFeedback } from './feedback.js';
-import { gnoise } from './hash-noise.js';
-import { seededRandom } from './random.js';
+import { vertexBuffer } from './gpu.js';
 import { parseColor, toHex } from './color.js';
 import { watchColors } from './mount.js';
+import { gnoise } from './hash-noise.js';
+import { seededRandom } from './random.js';
 
 /**
  * @typedef {'both' | 'top' | 'bottom'} WaterEdges
@@ -162,7 +163,7 @@ const ease = (/** @type {number} */ dt, /** @type {number} */ rate) => 1 - Math.
  * @param {BlownWaterConfig} config The settings.
  * @returns {typeof WATER_DEFAULTS & { speed: number }} The settings.
  */
-export function waterSettings(config) {
+function waterSettings(config) {
 	const o = { ...WATER_DEFAULTS, speed: 1, ...config };
 	return { ...o, flow: clamp(o.flow, 0, 1), wind: clamp(o.wind, 0, 1), reach: clamp(o.reach, 0.08, 0.45), scale: clamp(o.scale, 0.25, 4) };
 }
@@ -443,11 +444,11 @@ const headOf = (/** @type {Drop} */ p) => 1 + STRETCH * Math.min(1, Math.hypot(p
 const FLOATS = 5;
 
 /**
- * What the shaders are told, whichever GPU API draws (./blown-water.gpu.js): the floats a corner of `waterMesh` carries,
+ * What the shaders are told, whichever GPU API draws (./blown-water.js): the floats a corner of `waterMesh` carries,
  * the field's share of the canvas and its value at the water's edge, the fillet where shapes meet, and the glint's width, its
  * depth inside the edge, the blur that depth is read from (lengths in the simulation's units) and how squarely an edge has to face the light.
  */
-export const WATER_DRAWING = { floats: FLOATS, fieldScale: FIELD_SCALE, threshold: THRESHOLD, fillet: FILLET, glintWidth: GLINT_WIDTH, glintInset: GLINT_INSET, glintSoft: GLINT_SOFT, glintSpread: GLINT_SPREAD };
+const WATER_DRAWING = { floats: FLOATS, fieldScale: FIELD_SCALE, threshold: THRESHOLD, fillet: FILLET, glintWidth: GLINT_WIDTH, glintInset: GLINT_INSET, glintSoft: GLINT_SOFT, glintSpread: GLINT_SPREAD };
 
 /**
  * Writes the water's geometry: triangles whose corners say where on the
@@ -540,102 +541,9 @@ export function waterMesh(water, room, fine = 1) {
 	return n / FLOATS;
 }
 
-/** The field's shaders: a corner's place on the sprite, and the sprite, (1 − s²)². */
-const FIELD_VERTEX = `
-precision highp float;
-attribute vec2 p;
-attribute vec3 k;
-uniform vec2 uFrame;
-uniform float uFlip;
-varying vec3 vK;
-void main() {
-	vK = k;
-	vec2 q = p / uFrame * 2.0 - 1.0;
-	gl_Position = vec4(q.x * uFlip, -q.y, 0.0, 1.0);
-}
-`;
-const FIELD_FRAGMENT = `
-precision highp float;
-varying vec3 vK;
-void main() {
-	float v = vK.y / max(vK.z, 0.0001);
-	float s = max(0.0, 1.0 - vK.x * vK.x - v * v);
-	gl_FragColor = vec4(s * s);
-}
-`;
-
-/** The field at a place, no more than full (bytes stop there by themselves, half floats don't). */
-const BLUR = `
-precision highp float;
-uniform sampler2D uField;
-uniform vec2 uTap;
-uniform float uSoft;
-varying vec2 vUv;
-// one direction of a small Gaussian blur, its sigma two taps: of the field (red), or of the shape (green), the field kept
-float at(vec2 o) { vec2 c = texture2D(uField, vUv + o).rg; return min(1.0, mix(c.r, c.g, uSoft)); }
-void main() {
-	float c = at(vec2(0.0)) * 0.2042;
-	c += (at(uTap) + at(-uTap)) * 0.1802;
-	c += (at(uTap * 2.0) + at(uTap * -2.0)) * 0.1238;
-	c += (at(uTap * 3.0) + at(uTap * -3.0)) * 0.0663;
-	c += (at(uTap * 4.0) + at(uTap * -4.0)) * 0.0276;
-	gl_FragColor = vec4(mix(c, texture2D(uField, vUv).r, uSoft), c, 0.0, 1.0);
-}
-`;
-
-/** How far a place is inside the water, px: the field over the threshold by its slope. */
-const GLSL_DEPTH = `
-uniform sampler2D uField;
-uniform vec2 uTexel;
-uniform float uThreshold;
-float field(vec2 uv) { return texture2D(uField, uv).r; }
-float depthAt(vec2 uv, vec2 size) {
-	vec2 g = vec2(field(uv + vec2(uTexel.x, 0.0)) - field(uv - vec2(uTexel.x, 0.0)), field(uv + vec2(0.0, uTexel.y)) - field(uv - vec2(0.0, uTexel.y)));
-	return (field(uv) - uThreshold) / max(length(g * 0.5 / (uTexel * size)), 0.0006);
-}
-`;
-
-/** The finished shape, beside its field, for the glint's own blur. */
-const SHAPE = `
-precision highp float;
-varying vec2 vUv;
-${GLSL_DEPTH}
-void main() { gl_FragColor = vec4(field(vUv), clamp(depthAt(vUv, 1.0 / uTexel) + 0.5, 0.0, 1.0), 0.0, 1.0); }
-`;
-
-/** The water, and the glint a set depth inside an edge that faces the light: the blurred shape says how deep, and which way the edge faces. */
-const FRAGMENT = `
-precision highp float;
-uniform vec2 uRes;
-uniform vec3 uColor;
-uniform vec3 uBg;
-uniform vec3 uGlint;
-uniform vec4 uSpec; // toward the light (x, y up), the glint's width and its depth, px
-uniform float uSpread;
-uniform float uSigma; // the shape's blur, px
-${GLSL_DEPTH}
-float soft(vec2 uv) { return texture2D(uField, uv).g; }
-void main() {
-	vec2 uv = gl_FragCoord.xy / uRes;
-	float cover = clamp(depthAt(uv, uRes) + 0.5, 0.0, 1.0);
-	vec3 water = uColor;
-	if (uSpec.z > 0.0 && cover > 0.0) {
-		vec2 g = vec2(soft(uv + vec2(uTexel.x, 0.0)) - soft(uv - vec2(uTexel.x, 0.0)), soft(uv + vec2(0.0, uTexel.y)) - soft(uv - vec2(0.0, uTexel.y))) / (uTexel * uRes);
-		float facing = dot(-g / max(length(g), 0.0001), uSpec.xy);
-		// thickest facing the light, running out to points
-		float w = uSpec.z * smoothstep(uSpread, 1.0, facing);
-		// the depth inside a straight edge that this much blur gives
-		float m = clamp(soft(uv), 0.01, 0.995);
-		float depth = uSigma * log(m / (1.0 - m)) / 1.7;
-		water = mix(uColor, uGlint, clamp(w * 0.5 - abs(depth - uSpec.w) + 0.5, 0.0, 1.0) * min(1.0, w));
-	}
-	gl_FragColor = vec4(mix(uBg, water, cover), 1.0);
-}
-`;
-
 /**
  * A CSS `background` that stands in before the shader starts and without
- * WebGL: the pools, as a flat band along each edge.
+ * WebGPU: the pools, as a flat band along each edge.
  *
  * @param {BlownWaterConfig} config The settings (`color`, `background`, `edges`, `scale`).
  * @returns {string} The CSS background.
@@ -717,6 +625,88 @@ export function blownStillSvg(config, aspect, most = 22) {
 	return `<svg viewBox="0 0 ${n(width)} ${n(height)}" preserveAspectRatio="none" width="100%" height="100%" aria-hidden="true"><path fill="${toHex(parseColor(o.color))}"${turn} d="${path}"/></svg>`;
 }
 
+/** What the field is kept in: two half floats. */
+const FIELD = 'rg16float';
+
+/** The bodies, added into the field: a corner's place on the sprite, and the sprite, (1 − s²)². */
+const SPRITES = `
+struct Corner { @builtin(position) pos: vec4f, @location(0) k: vec3f }
+@vertex fn vs(@location(0) p: vec2f, @location(1) k: vec3f) -> Corner {
+	let q = p / u.frame * 2.0 - 1.0;
+	return Corner(vec4f(q.x * u.flip, -q.y, 0.0, 1.0), k);
+}
+@fragment fn fs(corner: Corner) -> @location(0) vec4f {
+	let k = corner.k;
+	let v = k.y / max(k.z, 0.0001);
+	let s = max(0.0, 1.0 - k.x * k.x - v * v);
+	return vec4f(s * s);
+}
+`;
+
+/** One direction of a small Gaussian blur, its sigma two taps: of the field, or (soft 1) of the shape, the field kept. */
+const BLUR = `
+// the field at a place, no more than full
+fn at(uv: vec2f) -> f32 {
+	let c = textureSampleLevel(field, fieldSampler, uv, 0.0);
+	return min(1.0, mix(c.r, c.g, u.soft));
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let uv = pos.xy / vec2f(textureDimensions(field));
+	var c = at(uv) * 0.2042;
+	c += (at(uv + u.tap) + at(uv - u.tap)) * 0.1802;
+	c += (at(uv + u.tap * 2.0) + at(uv - u.tap * 2.0)) * 0.1238;
+	c += (at(uv + u.tap * 3.0) + at(uv - u.tap * 3.0)) * 0.0663;
+	c += (at(uv + u.tap * 4.0) + at(uv - u.tap * 4.0)) * 0.0276;
+	return vec4f(mix(c, textureLoad(field, vec2i(pos.xy), 0).r, u.soft), c, 0.0, 1.0);
+}
+`;
+
+/** How far a place is inside the water, px: the field over the threshold by its slope. `size` is what a px is measured in. */
+const WGSL_DEPTH = `
+fn both(uv: vec2f) -> vec2f { return textureSampleLevel(field, fieldSampler, uv, 0.0).rg; }
+fn depthAt(uv: vec2f, size: vec2f) -> f32 {
+	let texel = 1.0 / vec2f(textureDimensions(field));
+	let x = vec2f(texel.x, 0.0);
+	let y = vec2f(0.0, texel.y);
+	let g = vec2f(both(uv + x).x - both(uv - x).x, both(uv + y).x - both(uv - y).x);
+	return (both(uv).x - u.threshold) / max(length(g * 0.5 / (texel * size)), 0.0006);
+}
+`;
+
+/** The finished shape, beside its field, for the glint's own blur. */
+const SHAPE = `
+${WGSL_DEPTH}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let size = vec2f(textureDimensions(field));
+	let uv = pos.xy / size;
+	return vec4f(both(uv).x, clamp(depthAt(uv, size) + 0.5, 0.0, 1.0), 0.0, 1.0);
+}
+`;
+
+/** The water, and the glint a set depth inside an edge that faces the light: the blurred shape says how deep, and which way the edge faces. */
+const WATER = `
+${WGSL_DEPTH}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let uv = pos.xy / u.res;
+	let cover = clamp(depthAt(uv, u.res) + 0.5, 0.0, 1.0);
+	var water = u.color;
+	if (u.spec.z > 0.0 && cover > 0.0) {
+		let texel = 1.0 / vec2f(textureDimensions(field));
+		let x = vec2f(texel.x, 0.0);
+		let y = vec2f(0.0, texel.y);
+		let g = vec2f(both(uv + x).y - both(uv - x).y, both(uv + y).y - both(uv - y).y) / (texel * u.res);
+		let facing = dot(-g / max(length(g), 0.0001), u.spec.xy);
+		// thickest facing the light, running out to points
+		let w = u.spec.z * smoothstep(u.spread, 1.0, facing);
+		// the depth inside a straight edge that this much blur gives
+		let m = clamp(both(uv).y, 0.01, 0.995);
+		let depth = u.sigma * log(m / (1.0 - m)) / 1.7;
+		water = mix(u.color, u.glint, clamp(w * 0.5 - abs(depth - u.spec.w) + 0.5, 0.0, 1.0) * min(1.0, w));
+	}
+	return vec4f(mix(u.bg, water, cover), 1.0);
+}
+`;
+
 /**
  * Starts the water on an element: a canvas inside it (its first), at the
  * stage's capped pixel ratio.
@@ -727,10 +717,9 @@ export function blownStillSvg(config, aspect, most = 22) {
  */
 export function blownWater(el, config) {
 	const o = waterSettings(config);
+	const { floats, fieldScale, threshold, fillet, glintWidth, glintInset, glintSoft, glintSpread } = WATER_DRAWING;
 	const rgb = (/** @type {string} */ c) => parseColor(c).slice(0, 3);
 	let color = rgb(o.color);
-	const ground = rgb(o.background);
-	const glint = rgb(o.glint || '#ffffff');
 	const turn = (o.light * Math.PI) / 180;
 	/** @type {Water | null} */
 	let water = null;
@@ -742,113 +731,71 @@ export function blownWater(el, config) {
 		more.set(corners);
 		return (corners = more);
 	};
-	/** @type {ReturnType<typeof createFeedback>} */
-	let field = null;
-	/** @type {ReturnType<typeof createProgram>} */
-	let sprites = null;
-	/** @type {ReturnType<typeof createProgram>} */
-	let blur = null;
-	/** @type {ReturnType<typeof createProgram>} */
-	let shape = null;
-	/** @type {WebGLBuffer | null} */
-	let buffer = null;
-	/** @type {WebGLBuffer | undefined} */
-	let triangle;
+	/** What draws the field, made for each device. */
+	/** @type {{ field: import('./feedback.js').Feedback, mesh: import('./gpu.js').RoomyBuffer, sprites: import('./pass.js').Pass, blur: import('./pass.js').Pass, shape: import('./pass.js').Pass }} */
+	let tools;
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAGMENT,
+		shader: WATER,
+		uniforms: { color: 'vec3f', threshold: 'f32', bg: 'vec3f', spread: 'f32', glint: 'vec3f', sigma: 'f32', spec: 'vec4f' /* toward the light (x, y down), the glint's width and its depth, px */ },
+		textures: { field: 'linear' },
 		alpha: false,
 		still: o.speed <= 0,
-		setup({ gl, uniform }) {
-			field = createFeedback(gl, { scale: FIELD_SCALE, precise: true });
-			sprites = createProgram(gl, FIELD_VERTEX, FIELD_FRAGMENT);
-			blur = createProgram(gl, VERTEX, BLUR);
-			shape = createProgram(gl, VERTEX, SHAPE);
-			buffer = gl.createBuffer();
-			if (!field || !sprites || !blur || !shape || !buffer) return false;
-			triangle = bindTriangle(gl);
-			return undefined;
+		async setup({ gpu, set, keep }) {
+			set({ bg: rgb(o.background), glint: rgb(o.glint || '#ffffff'), threshold, spread: glintSpread });
+			const [field, sprites, blur, shape] = await Promise.all([
+				createFeedback(gpu, { scale: fieldScale, format: FIELD }),
+				createPass(gpu, {
+					code: SPRITES,
+					uniforms: { frame: 'vec2f', flip: 'f32' },
+					buffers: [{ arrayStride: floats * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }, { shaderLocation: 1, offset: 8, format: 'float32x3' }] }],
+					format: FIELD,
+					blend: 'add',
+				}),
+				createPass(gpu, { code: BLUR, uniforms: { tap: 'vec2f', soft: 'f32' }, textures: { field: 'linear' }, format: FIELD }),
+				createPass(gpu, { code: SHAPE, uniforms: { threshold: 'f32' }, textures: { field: 'linear' }, format: FIELD }),
+			]);
+			shape.set({ threshold });
+			tools = { field: keep(field), sprites: keep(sprites), blur: keep(blur), shape: keep(shape), mesh: keep(vertexBuffer(gpu)) };
 		},
 		resize({ canvas }) {
-			field?.resize(canvas.width, canvas.height);
+			tools.field.resize(canvas.width, canvas.height);
 			const aspect = Math.max(1, el.clientWidth) / Math.max(1, el.clientHeight);
 			// the same water at another size; new water only for another shape
 			if (!water || Math.abs(water.width / water.height / aspect - 1) > 0.02) water = createWater(config, aspect);
 		},
-		update({ gl, canvas }, _now, dt) {
-			if (!water || !field || !sprites || !blur || !shape) return;
+		update({ canvas, encoder }, _now, dt) {
+			if (!water) return;
+			const { field, mesh, sprites, blur, shape } = tools;
 			if (dt > 0) water.step(dt * Math.max(0, o.speed));
 			const px = canvas.height / water.height;
 			const count = waterMesh(water, room, 1 / px);
-			const { width, height } = water;
-			const pass = sprites;
-			field.draw(0, () => {
-				gl.useProgram(pass.program);
-				gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-				gl.bufferData(gl.ARRAY_BUFFER, corners.subarray(0, count * FLOATS), gl.DYNAMIC_DRAW);
-				const k = gl.getAttribLocation(pass.program, 'k');
-				gl.enableVertexAttribArray(0);
-				gl.vertexAttribPointer(0, 2, gl.FLOAT, false, FLOATS * 4, 0);
-				gl.enableVertexAttribArray(k);
-				gl.vertexAttribPointer(k, 3, gl.FLOAT, false, FLOATS * 4, 8);
-				gl.uniform2f(pass.uniform('uFrame'), width, height);
-				gl.uniform1f(pass.uniform('uFlip'), o.flip ? -1 : 1);
-				gl.enable(gl.BLEND);
-				gl.blendEquation(gl.FUNC_ADD);
-				gl.blendFunc(gl.ONE, gl.ONE);
-				gl.drawArrays(gl.TRIANGLES, 0, count);
-				gl.disable(gl.BLEND);
-				gl.disableVertexAttribArray(k);
-			});
-			const target = field;
-			const { width: across, height: down } = target.size();
+			mesh.write(corners.subarray(0, count * floats));
+			sprites.set({ frame: [water.width, water.height], flip: o.flip ? -1 : 1 });
+			field.draw(encoder, 0, (render) => sprites.draw(render, { vertices: count, buffers: [mesh.buffer()] }));
 			/** Draws a pass over the last one, reading it. */
-			const over = (/** @type {NonNullable<ReturnType<typeof createProgram>>} */ program, /** @type {() => void} */ set) => {
-				const from = target.texture();
-				target.draw(0, () => {
-					gl.useProgram(program.program);
-					bindTriangle(gl, triangle);
-					gl.activeTexture(gl.TEXTURE0);
-					gl.bindTexture(gl.TEXTURE_2D, from);
-					gl.uniform1i(program.uniform('uField'), 0);
-					set();
-					gl.drawArrays(gl.TRIANGLES, 0, 3);
-				});
+			const over = (/** @type {import('./pass.js').Pass} */ pass) => {
+				pass.bind({ field: field.view() });
+				field.draw(encoder, 0, (render) => pass.draw(render));
 			};
 			/** Blurs the field or the shape both ways, its sigma in the simulation's units (two taps). */
 			const soften = (/** @type {number} */ sigma, /** @type {number} */ soft) => {
 				const tap = (sigma / 2) * px;
-				for (const [x, y] of [[tap / canvas.width, 0], [0, tap / canvas.height]]) {
-					over(tools.blur, () => {
-						gl.uniform2f(tools.blur.uniform('uTap'), x, y);
-						gl.uniform1f(tools.blur.uniform('uSoft'), soft);
-					});
+				for (const along of [[tap / canvas.width, 0], [0, tap / canvas.height]]) {
+					blur.set({ tap: along, soft });
+					over(blur);
 				}
 			};
-			const tools = { blur, shape };
-			soften(FILLET, 0); // fillets where shapes meet
+			soften(fillet, 0); // fillets where shapes meet
 			if (!o.glint) return;
-			over(tools.shape, () => {
-				gl.uniform2f(tools.shape.uniform('uTexel'), 1 / across, 1 / down);
-				gl.uniform1f(tools.shape.uniform('uThreshold'), THRESHOLD);
-			});
-			soften(GLINT_SOFT, 1);
+			over(shape);
+			soften(glintSoft, 1);
 		},
-		uniforms({ gl, uniform, canvas }) {
-			if (!water || !field) return;
+		frame({ set, bind, canvas }) {
+			if (!water) return;
 			const px = canvas.height / water.height;
-			const size = field.size();
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, field.texture());
-			gl.uniform1i(uniform('uField'), 0);
-			gl.uniform2f(uniform('uTexel'), 1 / size.width, 1 / size.height);
-			gl.uniform1f(uniform('uThreshold'), THRESHOLD);
-			gl.uniform3f(uniform('uColor'), color[0], color[1], color[2]);
-			gl.uniform3f(uniform('uBg'), ground[0], ground[1], ground[2]);
-			gl.uniform3f(uniform('uGlint'), glint[0], glint[1], glint[2]);
-			gl.uniform4f(uniform('uSpec'), Math.cos(turn), Math.sin(turn), o.glint ? Math.max(1.2, GLINT_WIDTH * px) : 0, GLINT_INSET * px);
-			gl.uniform1f(uniform('uSigma'), GLINT_SOFT * px);
-			gl.uniform1f(uniform('uSpread'), GLINT_SPREAD);
+			bind({ field: tools.field.view() });
+			set({ color, sigma: glintSoft * px, spec: [Math.cos(turn), -Math.sin(turn), o.glint ? Math.max(1.2, glintWidth * px) : 0, glintInset * px] });
 		},
 	});
 	if (!stage) return stop;
@@ -859,7 +806,6 @@ export function blownWater(el, config) {
 	});
 	return () => {
 		stop();
-		field?.dispose?.();
 		unwatch();
 	};
 }

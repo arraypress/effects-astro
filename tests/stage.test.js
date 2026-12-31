@@ -1,56 +1,157 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { frameGate, SLOW_FPS } from '../src/runtime/stage.js';
+import { fakeBrowser, fakeElement, bindingsOf, uniformsOf, settle } from './fake-gpu.js';
+import { passCode } from '../src/runtime/pass.js';
+import { holdFrames } from '../src/runtime/loop.js';
+import { readdirSync } from 'node:fs';
+import { repaint } from '../src/runtime/repaint.js';
+import { getGpu } from '../src/runtime/gpu.js';
+import { gpuBytes, gpuImage } from '../src/runtime/texture.js';
 
-/** Runs a gate over `frames` frames of `hz`, and returns the drawn frames' times. */
-const run = (fps, hz, frames, jitter = 0) => {
-	const gate = frameGate(fps);
-	const drawn = [];
-	for (let i = 0; i < frames; i++) {
-		const dt = (1 + (i % 2 ? jitter : -jitter)) / hz;
-		const whole = gate(dt);
-		if (whole > 0) drawn.push(whole);
-	}
-	return drawn;
+/** The ported effects, each with settings that use all of it, `file` for one of several in a file, and `wake(seen)` for one that sleeps until something happens. A new port goes in one of the files in ./ported. */
+const PORTED = Object.assign({}, ...(await Promise.all(readdirSync(new URL('./ported', import.meta.url)).map((file) => import(`./ported/${file}`)))).map((m) => m.default));
+
+/** One page for the file, as its device is asked for once; each test looks only at what it drew itself. */
+const seen = fakeBrowser();
+/** Forgets what earlier tests drew (what is still alive stays: they should have freed it). */
+const afresh = () => {
+	for (const list of ['shaders', 'draws', 'writes', 'warnings']) seen[list].length = 0;
+	return seen;
 };
+const effectOf = async (name) => (await import(`../src/runtime/${PORTED[name].file ?? name}.gpu.js`))[PORTED[name].start];
 
-test('a slow effect asks for 30 frames a second', () => {
-	assert.equal(SLOW_FPS, 30);
+test('a pass declares what it takes: bindings in order, directives first, a vertex shader only when it has none', () => {
+	const code = passCode({ code: '// why\ndiagnostic(off, derivative_uniformity);\nfn a() {}\n@fragment fn fs() {}', uniforms: { time: 'f32' }, textures: { photo: 'linear', mask: 'repeat' } });
+	assert.deepEqual(bindingsOf(code), [[0, 'u'], [1, 'photo'], [2, 'photoSampler'], [3, 'mask'], [4, 'maskSampler']]);
+	assert.ok(code.indexOf('diagnostic') < code.indexOf('struct Uniforms'));
+	assert.match(code, /@vertex fn vs/);
+	const own = passCode({ code: '@vertex fn vs() {}\n@fragment fn fs() {}' });
+	assert.equal(own.match(/@vertex/g).length, 1);
+	assert.deepEqual(bindingsOf(passCode({ code: '@fragment fn fs() {}', textures: { last: 'linear' } })), [[0, 'last'], [1, 'lastSampler']]);
 });
 
-test('capped at 30: every other frame of a 60 Hz screen, one in four at 120 Hz, every frame of a slower screen', () => {
-	assert.equal(run(30, 60, 600).length, 300);
-	assert.equal(run(30, 120, 1200).length, 300);
-	assert.equal(run(30, 30, 300).length, 300);
-	assert.equal(run(30, 24, 240).length, 240);
+for (const [name, { config, wake }] of Object.entries(PORTED)) {
+	test(`${name}: every binding is filled, every setting is set and read, and stopping frees it all`, async () => {
+		const seen = afresh();
+		const el = fakeElement();
+		const hold = holdFrames(el, { ratio: 1 });
+		const stop = (await effectOf(name))(el, config);
+		if (wake) {
+			await settle();
+			wake(seen);
+		}
+		await hold.ready();
+		await settle();
+		hold.seek(0);
+		hold.seek(200);
+		assert.deepEqual(seen.warnings, []); // a setting never set warns; a binding never bound gives the effect up
+		assert.ok(el.canvas, 'still running');
+		assert.ok(seen.draws.some((d) => d.target.canvas), 'the canvas is drawn');
+		for (const code of seen.shaders) {
+			const { declared, read } = uniformsOf(code);
+			assert.deepEqual(read.filter((u) => !declared.includes(u)), [], 'read but not declared');
+			assert.deepEqual(declared.filter((u) => u !== 'res' && !read.includes(u)), [], 'declared but not read');
+			for (const [, binding] of bindingsOf(code)) assert.ok(new RegExp(`\\b${binding}\\b`).test(code.replace(/@group[^\n]*/g, '')) || /Sampler$/.test(binding), `${binding} is not read`);
+		}
+		assert.ok(seen.live.size > 0);
+		stop();
+		assert.equal(seen.live.size, 0);
+		hold.release();
+	});
+}
+
+test('a pass drawn twice in a frame keeps each draw\'s settings: they have a buffer each', async () => {
+	const seen = afresh();
+	const el = fakeElement();
+	const hold = holdFrames(el, { ratio: 1 });
+	const stop = (await effectOf('blown-water'))(el, { seed: 1 });
+	await settle();
+	hold.seek(0);
+	const blurs = seen.draws.filter((d) => /u\.tap/.test(d.code));
+	assert.equal(blurs.length, 4);
+	const buffers = blurs.map((d) => d.group.entries[0].resource.buffer);
+	assert.equal(new Set(buffers).size, 4);
+	// across and then down: one of the two is always 0
+	const taps = buffers.map((b) => new Float32Array(seen.writes.filter((w) => w.buffer === b).at(-1).bytes.buffer).slice(0, 2));
+	assert.deepEqual(taps.map((t) => t.map((v) => Math.sign(v)).join()), ['1,0', '0,1', '1,0', '0,1']);
+	// what has not changed is not written again
+	const before = seen.writes.filter((w) => buffers.includes(w.buffer)).length;
+	hold.seek(100);
+	assert.equal(seen.writes.filter((w) => buffers.includes(w.buffer)).length, before);
+	stop();
+	hold.release();
 });
 
-test('an uneven screen never drops a capped effect to every third frame', () => {
-	assert.equal(run(30, 60, 600, 0.08).length, 300);
-	assert.equal(run(30, 60, 600, 0.2).length, 300);
+test('held for an export: each frame asked for is drawn, at its resolution, and a canvas read later is painted again', async () => {
+	const seen = afresh();
+	const el = fakeElement(200, 100);
+	const hold = holdFrames(el, { ratio: 3 });
+	const stop = (await effectOf('ribbed-wave'))(el, {});
+	await hold.ready();
+	assert.deepEqual([el.canvas.width, el.canvas.height], [600, 300]);
+	const drawn = () => seen.draws.length;
+	hold.seek(0);
+	assert.equal(drawn(), 1);
+	hold.seek(100); // six steps of a 60th: its 30 a second cap does not hold here
+	assert.equal(drawn(), 7);
+	repaint(el.canvas);
+	assert.equal(drawn(), 7, 'still there in this task');
+	await settle();
+	repaint(el.canvas);
+	assert.equal(drawn(), 8, 'gone: drawn again');
+	stop();
+	repaint(el.canvas);
+	assert.equal(drawn(), 8, 'stopped');
+	hold.release();
 });
 
-test('no time is lost: the drawn frames cover the time of the ones passed over, so the effect keeps its speed', () => {
-	for (const hz of [60, 75, 90, 120, 144]) {
-		const drawn = run(30, hz, hz * 10);
-		const covered = drawn.reduce((a, b) => a + b, 0);
-		// all but, at most, the last passed-over frames
-		assert.ok(10 - covered < 2 / hz + 1e-9, `${hz} Hz covers ${covered}`);
-		assert.ok(drawn.length <= 10 * 30 * 1.34, `${hz} Hz draws ${drawn.length}`);
-	}
+test('stopped before its device is there, nothing is left and nothing is drawn', async () => {
+	const seen = afresh();
+	const el = fakeElement();
+	(await effectOf('blown-water'))(el, {})();
+	await settle();
+	assert.equal(seen.live.size, 0);
+	assert.equal(seen.draws.length, 0);
+	assert.ok(el.canvas, 'and the canvas is left for next time');
 });
 
-test('two capped effects take turns on a 60 Hz screen: one starts half a gap ahead, so each frame draws one of them', () => {
-	const a = frameGate(30),
-		b = frameGate(30, 0.5 / 30);
-	let both = 0,
-		drawn = 0;
-	for (let i = 0; i < 600; i++) {
-		const x = a(1 / 60) > 0,
-			y = b(1 / 60) > 0;
-		if (x && y) both++;
-		drawn += Number(x) + Number(y);
-	}
-	assert.equal(both, 0);
-	assert.equal(drawn, 600);
+test('a photo that cannot be loaded: the canvas goes, the still stays, everything is freed', async () => {
+	const seen = afresh();
+	const el = fakeElement();
+	(await effectOf('photo-glitch'))(el, { src: '/missing.webp' });
+	await settle();
+	assert.equal(el.canvas, null);
+	assert.equal(seen.live.size, 0);
+	assert.match(seen.warnings.join(), /missing\.webp/);
+});
+
+test('a picture from an image element is decoded first, and the copy let go of once the GPU has read it; a canvas is copied as it is', async () => {
+	const gpu = await getGpu();
+	const image = new Image();
+	const canvas = document.createElement('canvas');
+	Object.assign(canvas, { width: 40, height: 20 });
+	seen.copied.length = 0;
+	const [photo, drawn] = [await gpuImage(gpu, image), await gpuImage(gpu, canvas)];
+	assert.notEqual(seen.copied[0], image);
+	assert.equal(seen.copied[0].closed, true);
+	assert.equal(seen.copied[1], canvas);
+	assert.deepEqual([photo.width, photo.height, drawn.width, drawn.height], [1000, 800, 40, 20]);
+	photo.destroy();
+	drawn.destroy();
+});
+
+test('a picture of bytes: empty to begin with, made again only when its size changes', async () => {
+	const gpu = await getGpu();
+	const before = seen.live.size;
+	const field = gpuBytes(gpu, { channels: 1 });
+	const first = field.view;
+	assert.equal(field.write(new Uint8Array(6), 3, 2), true);
+	const second = field.view;
+	assert.notEqual(second, first);
+	assert.equal(field.write(new Uint8Array(6), 3, 2), false);
+	assert.equal(field.view, second);
+	assert.throws(() => field.write(new Uint8Array(5), 3, 2), /5 bytes/);
+	assert.equal(seen.live.size, before + 1);
+	field.destroy();
+	assert.equal(seen.live.size, before);
 });

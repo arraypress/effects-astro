@@ -25,21 +25,22 @@
  * sleeps once the metal has settled, and only the render runs. With
  * prefers-reduced-motion it draws one still frame; without float render
  * targets it is the still, turning chrome with nothing to push. Without
- * WebGL it removes its canvas.
+ * WebGPU it removes its canvas.
  */
 
 import { createStage } from './stage.js';
-import { isMobileGpu } from './device.js';
+import { gpuBytes } from './texture.js';
+import { frameNow, track } from './loop.js';
 import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
-import { RENDER } from './liquid-metal/shaders.js';
+import { createHeightField } from './height-field.js';
+import { RENDER, RENDER_UNIFORMS, STEP } from './liquid-metal/shaders.js';
+import { createField } from './liquid-metal/field.js';
 import { metalTouch, MAX_BEADS } from './liquid-metal/touch.js';
 import { metalLayout, metalShape, sameShape } from './liquid-metal/layout.js';
-import { createWave } from './liquid-metal/wave.js';
-import { createField } from './liquid-metal/field.js';
 import { fieldSampler, packBeads } from './liquid-metal/beads.js';
 import { metalColor, studioTints } from './liquid-metal/look.js';
-import { frameNow } from './loop.js';
+import { isMobileGpu } from './device.js';
 
 export { logoBox } from './liquid-metal/layout.js';
 
@@ -66,16 +67,16 @@ export { logoBox } from './liquid-metal/layout.js';
 const CELLS = 256;
 const CELLS_MOBILE = 160;
 /** How fast the studio turns, radians a second. */
-export const SPIN = 0.05;
+const SPIN = 0.05;
 /** The turn a still frame is taken at: a softbox lies across the face. */
-export const STILL_SPIN = 0.35;
+const STILL_SPIN = 0.35;
 
 /**
  * How fine the surface is simulated here.
  *
  * @returns {number} Cells along the box's longer side: fewer on phones.
  */
-export const metalCells = () => (isMobileGpu() ? CELLS_MOBILE : CELLS);
+const metalCells = () => (isMobileGpu() ? CELLS_MOBILE : CELLS);
 
 /**
  * How the surface moves for the settings.
@@ -83,7 +84,7 @@ export const metalCells = () => (isMobileGpu() ? CELLS_MOBILE : CELLS);
  * @param {LiquidMetalConfig} config The settings: its viscosity and tension.
  * @returns {import('./height-field.js').WaveMotion} The motion, per step.
  */
-export function metalMotion(config) {
+function metalMotion(config) {
 	const viscosity = config.viscosity ?? 1;
 	return {
 		speed: 0.3,
@@ -105,96 +106,84 @@ export function liquidMetal(el, config) {
 	const motion = metalMotion(config);
 	const touch = metalTouch(el, config.ripple ?? 1);
 	const start = frameNow();
-	/** @type {import('./liquid-metal/wave.js').Wave | null} */
-	let wave = null;
-	/** @type {import('./liquid-metal/field.js').Field | null} */
-	let field = null;
 	const packed = new Float32Array(MAX_BEADS * 4);
-	/** The layout the shape was last drawn for. */
+	/** @type {import('./liquid-metal/field.js').Field} */
+	let field;
+	/** The surface's waves; null for metal nobody can touch. */
+	/** @type {import('./height-field.js').HeightField | null} */
+	let wave = null;
+	/** The layout the shape was last drawn for; null for none yet on this device. */
 	/** @type {import('./liquid-metal/layout.js').MetalLayout | null} */
 	let drawn = null;
 
 	const { stage, stop } = createStage(el, {
-		fragment: RENDER,
+		shader: RENDER,
+		uniforms: RENDER_UNIFORMS,
+		textures: { sdf: 'linear', state: 'linear' },
 		alpha: true,
-		setup({ gl, uniform, still }) {
-			field = createField(gl);
-			// A flat surface, for when there is no simulation.
-			const flat = gl.createTexture();
-			gl.activeTexture(gl.TEXTURE2);
-			gl.bindTexture(gl.TEXTURE_2D, flat);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-
-			gl.uniform1i(uniform('uSdf'), 1);
-			gl.uniform1i(uniform('uState'), 2);
-			gl.uniform1f(uniform('uSpread'), 0.1);
-			gl.uniform3fv(uniform('uMetal'), metalColor(config.tint));
-			gl.uniform1f(uniform('uShadow'), config.shadow ?? 1);
-			gl.uniform1f(uniform('uWave'), 0.5);
-
-			const interactive = config.interactive !== false && !still;
-			if (interactive) {
-				wave = createWave(gl);
-			}
+		async setup({ gpu, set, bind, keep, still }) {
+			const touchable = config.interactive !== false && !still;
+			field = keep(await createField(gpu));
+			const edge = { spread: 'f32', bevel: 'f32', bulge: 'f32' };
+			wave = touchable ? keep(await createHeightField(gpu, { code: STEP, uniforms: edge, textures: { sdf: 'linear' } })) : null;
+			drawn = null;
+			set({ metal: metalColor(config.tint), shadow: config.shadow ?? 1 });
+			if (!wave) bind({ state: keep(gpuBytes(gpu)).view });
 			const deafen = wave && touch.listen();
 			return () => {
 				deafen?.();
-				wave?.dispose();
-				wave = null;
-				field?.dispose();
-				gl.deleteTexture(flat);
+				drawn = null;
 			};
 		},
-		resize({ gl, uniform, canvas, program }) {
+		resize({ set, bind, canvas, still }) {
 			const layout = metalLayout(config, canvas);
 			const { box, centre, lens, bevel, spread, bulge } = layout;
 			touch.place(box);
-			gl.uniform4f(uniform('uBox'), box.x, box.y, box.w, box.h);
-			gl.uniform1f(uniform('uAspect'), box.aspect);
-			gl.uniform1f(uniform('uPx'), 1 / box.px);
-			gl.uniform2f(uniform('uCentre'), centre[0], centre[1]);
-			gl.uniform1f(uniform('uLens'), lens);
+			set({ box: [box.x, box.y, box.w, box.h], aspect: box.aspect, px: 1 / box.px, centre, lens });
 			if (sameShape(drawn, layout)) return;
+			// until its first shape is there, the field is empty: nothing is drawn
+			if (!drawn) {
+				set({ spread, bevel, bulge });
+				bind({ sdf: field.view() });
+			}
 			drawn = layout;
 			wave?.resize(metalCells(), box.aspect);
 			touch.rest();
-			metalShape(config, layout)
-				.then((sdf) => {
-					// a slow shape drawn for an old layout is dropped
-					if (drawn !== layout) return;
-					const { width, height } = layout.field;
-					field?.upload(sdf, width, height);
-					touch.shape(fieldSampler(sdf, width, height, spread, box.aspect));
-					wave?.shape({ spread, bevel, bulge });
-					gl.useProgram(program);
-					gl.uniform2f(uniform('uSdfTexel'), 1 / width, 1 / height);
-					gl.uniform1f(uniform('uSpread'), spread);
-					gl.uniform1f(uniform('uBevel'), bevel);
-					gl.uniform1f(uniform('uBulge'), bulge);
-					if (stage?.still) stage.redraw();
-				})
-				.catch((error) => console.warn('[effects-astro]', error));
+			track(
+				metalShape(config, layout)
+					.then((sdf) => {
+						// a slow shape drawn for an old layout is dropped
+						if (drawn !== layout) return;
+						const { width, height } = layout.field;
+						field.upload(sdf, width, height);
+						touch.shape(fieldSampler(sdf, width, height, spread, box.aspect));
+						for (const pass of [{ set, bind }, wave]) {
+							pass?.set({ spread, bevel, bulge });
+							pass?.bind({ sdf: field.view() });
+						}
+						if (still) stage?.redraw();
+					})
+					.catch((error) => console.warn('[effects-astro]', error)),
+			);
 		},
-		update({ canvas }, now, dt) {
-			if (!wave) return;
-			const { steps, count, settled } = touch.frame(canvas, now, dt || 1 / 60);
-			if (settled) wave.clear();
-			for (let i = 0; i < steps; i++) wave.step(motion, touch.pushes, i === 0 ? count : 0);
+		update({ encoder, canvas }, now, dt) {
+			if (!wave || dt <= 0) return;
+			const { steps, count, settled } = touch.frame(canvas, now, dt);
+			if (settled) wave.clear(encoder);
+			for (let i = 0; i < steps; i++) wave.step(encoder, motion, touch.pushes, i === 0 ? count : 0);
 		},
-		uniforms({ gl, uniform, still }, now) {
-			const awake = touch.awake();
-			gl.activeTexture(gl.TEXTURE2);
-			if (wave && awake) gl.bindTexture(gl.TEXTURE_2D, wave.texture());
-			gl.uniform1f(uniform('uWaves'), wave && awake ? 1 : 0);
-			if (wave) gl.uniform2fv(uniform('uStateTexel'), wave.texel());
-			gl.uniform1f(uniform('uSpin'), still ? STILL_SPIN : ((now - start) / 1000) * SPIN);
-			gl.uniform3fv(uniform('uSky'), tints[0]);
-			gl.uniform3fv(uniform('uBand'), tints[1]);
-			gl.uniform3fv(uniform('uFloor'), tints[2]);
-			const count = packBeads(touch.beads(), packed);
-			gl.uniform1i(uniform('uBeadCount'), count);
-			if (count) gl.uniform4fv(uniform('uBeads'), packed);
+		frame({ set, bind, still }, now) {
+			if (wave) bind({ state: wave.view() });
+			const [sky, band, ground] = tints;
+			set({
+				waves: wave !== null && touch.awake(),
+				spin: still ? STILL_SPIN : ((now - start) / 1000) * SPIN,
+				sky,
+				band,
+				ground,
+				beadCount: packBeads(touch.beads(), packed),
+				beads: packed,
+			});
 		},
 	});
 	if (!stage) return stop;

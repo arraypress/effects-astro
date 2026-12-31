@@ -17,16 +17,16 @@
  *
  * Clear where there are no lines (or the `background` colour), so it lays
  * over any ground. A `quiet` area thins the lines away behind copy. Without
- * WebGL nothing is drawn; with prefers-reduced-motion it is one still frame.
+ * WebGPU nothing is drawn; with prefers-reduced-motion it is one still frame.
  */
 
 import { createStage } from './stage.js';
-import { GLSL_GRADIENT_NOISE, GLSL_HASH33, gnoise, hash33 } from './hash-noise.js';
-import { GLSL_OKLAB, parseColor, toOklab, toHex, mixOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_GRADIENT_NOISE, WGSL_HASH33, WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, toHex, mixOklab } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { gnoise, hash33 } from './hash-noise.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {object} TruchetFieldConfig
@@ -62,66 +62,6 @@ export const TRUCHET_DEFAULTS = {
 
 /** The default colours: a grey and white. */
 const GREYS = ['#5a5a5a', '#f4f3ef'];
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform vec2 uSize;
-uniform float uTile;
-uniform float uTime;
-uniform float uWidth;
-uniform float uThin;
-uniform float uTube;
-uniform float uPeriod;
-uniform float uTurn;
-uniform float uScale;
-uniform vec2 uDrift;
-uniform float uSeed;
-uniform vec3 uDim;
-uniform vec3 uBright;
-uniform vec4 uBg;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_HASH33}
-${GLSL_GRADIENT_NOISE}
-
-// A tile's way now (0 or 1) and how far through a quarter turn it is (0–1): its clock runs at its own rate and phase,
-// and each tick picks a way from the hash of the tile and the tick.
-vec2 tileState(vec2 cell, float t) {
-	vec3 h = hash33(vec3(cell, uSeed));
-	float clock = t / (uPeriod * (0.6 + 0.8 * h.x)) + h.y * 7.0;
-	float tick = floor(clock);
-	float now = step(0.5, hash33(vec3(cell + tick * 0.618, uSeed + 1.0)).x);
-	float before = step(0.5, hash33(vec3(cell + (tick - 1.0) * 0.618, uSeed + 1.0)).x);
-	float into = (clock - tick) * uPeriod * (0.6 + 0.8 * h.x) / max(uTurn, 0.001);
-	float turning = (1.0 - step(1.0, into)) * abs(now - before);
-	return vec2(mix(now, before, turning), turning * into);
-}
-
-void main() {
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 cell = floor(px / uTile);
-	vec2 l = px / uTile - cell - 0.5;
-	vec2 st = tileState(cell, uTime);
-	// Mid-turn, the old way turned by the eased share of a quarter.
-	float e = st.y * st.y * (3.0 - 2.0 * st.y) * 1.5707963;
-	l = mat2(cos(e), sin(e), -sin(e), cos(e)) * l;
-	vec2 k = st.x > 0.5 ? vec2(1.0, -1.0) : vec2(1.0, 1.0);
-	float d = min(abs(length(l - 0.5 * k) - 0.5), abs(length(l + 0.5 * k) - 0.5));
-
-	vec2 c = (cell + 0.5) * uTile / uRes.x;
-	float tone = smoothstep(0.32, 0.72, gnoise(c * uScale + vec2(uSeed * 3.1, uSeed * 1.7) + uDrift * uTime));
-	vec2 q = vec2(c.x - 0.5, 0.5 * uSize.y / uSize.x - c.y) * uSize.x / uSize.y;
-	float open = mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-	float half_ = 0.5 * uWidth * mix(uThin, 1.0, tone) * open;
-	float aa = 1.0 / uTile;
-	float lit = (1.0 - smoothstep(half_ - aa, half_ + aa, d)) * step(0.004, half_);
-	float across = clamp(d / max(half_, 0.001), 0.0, 1.0);
-	float shade = mix(1.0, 0.35 + 0.65 * sqrt(1.0 - across * across), uTube);
-	vec3 col = fromOklab(mix(uDim, uBright, tone * open)) * shade;
-	gl_FragColor = vec4(col * lit + uBg.rgb * uBg.a * (1.0 - lit), lit + uBg.a * (1.0 - lit));
-}
-`;
 
 /**
  * Hermite smoothing between two edges (GLSL's `smoothstep`).
@@ -188,7 +128,7 @@ export function truchetColors(config) {
 
 /**
  * A CSS `background` that stands in for the field before the shader starts
- * and without WebGL: every tile one way (the arcs then run as rows of
+ * and without WebGPU: every tile one way (the arcs then run as rows of
  * S-bends), in the colour halfway from dim to bright, and the quiet area
  * left to the ground.
  *
@@ -217,6 +157,85 @@ export function truchetStill(config) {
 		.join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	/** The element, CSS px. */
+	size: 'vec2f',
+	/** A tile's side, canvas px. */
+	tile: 'f32',
+	/** Seconds, at the effect's speed. */
+	time: 'f32',
+	/** The lines' width at their brightest, a share of the tile. */
+	width: 'f32',
+	/** How thin they get where the noise is low, a share of `width`. */
+	thin: 'f32',
+	/** 1 to shade each line like a rounded tube, 0 for flat. */
+	tube: 'f32',
+	/** Seconds between one tile's turns, on average. */
+	period: 'f32',
+	/** How long a turn takes, seconds. */
+	turn: 'f32',
+	/** The brightness noise's features across the width. */
+	scale: 'f32',
+	/** How fast the bright patches pan, features a second. */
+	drift: 'vec2f',
+	/** Which random tiling. */
+	seed: 'f32',
+	/** The lines' dim colour, Oklab. */
+	dim: 'vec3f',
+	/** Their bright one, Oklab. */
+	bright: 'vec3f',
+	/** The ground behind the lines, sRGB and its opacity; all 0 for none. */
+	bg: 'vec4f',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+};
+
+/** The shader: the tile under a pixel, its arcs turned mid-turn, and the nearest one's line. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_HASH33}
+${WGSL_GRADIENT_NOISE}
+
+// A tile's way now (0 or 1) and how far through a quarter turn it is (0–1): its clock runs at its own rate and phase,
+// and each tick picks a way from the hash of the tile and the tick.
+fn tileState(cell: vec2f, t: f32) -> vec2f {
+	let h = hash33(vec3f(cell, u.seed));
+	let clock = t / (u.period * (0.6 + 0.8 * h.x)) + h.y * 7.0;
+	let tick = floor(clock);
+	let now = step(0.5, hash33(vec3f(cell + tick * 0.618, u.seed + 1.0)).x);
+	let before = step(0.5, hash33(vec3f(cell + (tick - 1.0) * 0.618, u.seed + 1.0)).x);
+	let into = (clock - tick) * u.period * (0.6 + 0.8 * h.x) / max(u.turn, 0.001);
+	let turning = (1.0 - step(1.0, into)) * abs(now - before);
+	return vec2f(mix(now, before, turning), turning * into);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = pos.xy;
+	let cell = floor(px / u.tile);
+	var l = px / u.tile - cell - 0.5;
+	let st = tileState(cell, u.time);
+	// Mid-turn, the old way turned by the eased share of a quarter.
+	let e = st.y * st.y * (3.0 - 2.0 * st.y) * 1.5707963;
+	l = mat2x2f(cos(e), sin(e), -sin(e), cos(e)) * l;
+	let k = select(vec2f(1.0, 1.0), vec2f(1.0, -1.0), st.x > 0.5);
+	let d = min(abs(length(l - 0.5 * k) - 0.5), abs(length(l + 0.5 * k) - 0.5));
+
+	let c = (cell + 0.5) * u.tile / u.res.x;
+	let tone = smoothstep(0.32, 0.72, gnoise(c * u.scale + vec2f(u.seed * 3.1, u.seed * 1.7) + u.drift * u.time));
+	let q = vec2f(c.x - 0.5, 0.5 * u.size.y / u.size.x - c.y) * u.size.x / u.size.y;
+	let open = mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+	let half_ = 0.5 * u.width * mix(u.thin, 1.0, tone) * open;
+	let aa = 1.0 / u.tile;
+	let lit = (1.0 - smoothstep(half_ - aa, half_ + aa, d)) * step(0.004, half_);
+	let across = clamp(d / max(half_, 0.001), 0.0, 1.0);
+	let shade = mix(1.0, 0.35 + 0.65 * sqrt(1.0 - across * across), u.tube);
+	let col = fromOklab(mix(u.dim, u.bright, tone * open)) * shade;
+	return vec4f(col * lit + u.bg.rgb * u.bg.a * (1.0 - lit), lit + u.bg.a * (1.0 - lit));
+}
+`;
+
 /**
  * Starts the field on an element: a canvas inside it (its first), at the
  * stage's capped pixel ratio.
@@ -228,36 +247,35 @@ export function truchetStill(config) {
 export function truchetField(el, config) {
 	const o = { ...TRUCHET_DEFAULTS, ...config };
 	const speed = config.speed ?? 1;
+	/** A CSS colour in Oklab. */
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let [dim, bright] = truchetColors(config).map(lab);
-	const bg = config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0];
 	const start = frameNow();
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		still: speed <= 0,
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uWidth'), o.width);
-			gl.uniform1f(uniform('uThin'), o.thin);
-			gl.uniform1f(uniform('uTube'), o.tube ? 1 : 0);
-			gl.uniform1f(uniform('uPeriod'), Math.max(0.1, o.period));
-			gl.uniform1f(uniform('uTurn'), o.turn);
-			gl.uniform1f(uniform('uScale'), o.scale);
-			gl.uniform2f(uniform('uDrift'), o.drift[0], o.drift[1]);
-			gl.uniform1f(uniform('uSeed'), o.seed);
-			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
+		setup({ set }) {
+			set({
+				width: o.width,
+				thin: o.thin,
+				tube: o.tube,
+				period: Math.max(0.1, o.period),
+				turn: o.turn,
+				scale: o.scale,
+				drift: o.drift,
+				seed: o.seed,
+				bg: config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0],
+			});
 		},
-		resize({ gl, uniform, ratio }) {
+		resize({ set, ratio }) {
 			const w = Math.max(1, el.clientWidth);
 			const h = Math.max(1, el.clientHeight);
-			gl.uniform2f(uniform('uSize'), w, h);
-			gl.uniform1f(uniform('uTile'), Math.max(4, o.tile) * ratio);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
+			set({ size: [w, h], tile: Math.max(4, o.tile) * ratio, quiet: quietUniform(config.quiet, w / h) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, speed));
-			gl.uniform3f(uniform('uDim'), dim[0], dim[1], dim[2]);
-			gl.uniform3f(uniform('uBright'), bright[0], bright[1], bright[2]);
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, speed), dim, bright });
 		},
 	});
 	if (!stage) return stop;

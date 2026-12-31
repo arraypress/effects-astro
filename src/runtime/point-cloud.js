@@ -11,19 +11,19 @@
  * and a seed; tens of thousands of points cost one draw.
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background shows.
+ * WebGPU it removes its canvas and the element's background shows.
  */
 
 import { createStage } from './stage.js';
-import { createPoints, projectPoint, GLSL_PROJECT } from './points.js';
+import { createPoints, WGSL_PROJECT, projectPoint } from './points.js';
 import { canvasShape, gridPoints } from './shape.js';
-import { createTrackers } from './trackers.js';
 import { parseColor } from './color.js';
 import { canHover, isMobileGpu } from './device.js';
 import { pointerIn } from './pointer.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { createTrackers } from './trackers.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {object} PointCloudConfig
@@ -43,74 +43,6 @@ import { frameNow } from './loop.js';
  * @property {number} [tilt=1] How far the scene tilts towards the pointer.
  */
 
-/** The ground: near-black, a little lighter in the middle. */
-const GROUND = `
-precision highp float;
-uniform vec2 uRes;
-uniform vec3 uGround;
-uniform vec3 uGlow;
-void main() {
-	vec2 uv = gl_FragCoord.xy / uRes;
-	vec2 d = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
-	gl_FragColor = vec4(uGround + uGlow * exp(-dot(d, d) * 3.0) * 0.08, 1.0);
-}
-`;
-
-/** Each point: a dot of the word (kind < 0), or a point on sheet `kind`. */
-const VERTEX = `
-precision highp float;
-attribute vec4 p;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uRatio;
-uniform vec2 uShift;
-uniform vec2 uTurn;
-uniform vec3 uText;
-uniform vec3 uLow;
-uniform vec3 uHigh;
-uniform float uTextSize;
-uniform float uPointSize;
-varying vec3 vColour;
-varying float vAlpha;
-${GLSL_PROJECT}
-float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
-void main() {
-	float aspect = uRes.x / uRes.y;
-	vec3 v;
-	float size;
-	if (p.z < 0.0) {
-		// A dot of the word, trembling very slightly.
-		v = vec3((p.x * 2.0 - 1.0) * aspect, p.y * 2.0 - 1.0, 0.0);
-		v.xy += 0.002 * vec2(sin(uTime * 2.0 + p.w * 50.0), cos(uTime * 1.7 + p.w * 31.0));
-		vColour = uText;
-		vAlpha = 1.0;
-		size = uTextSize;
-	} else {
-		// A point on a sheet: the sheet's place, size and facing come from its index.
-		float k = p.z + 1.0;
-		vec3 centre = vec3((hash1(k * 1.3) - 0.5) * 2.2 * aspect, (hash1(k * 2.7) - 0.5) * 1.5, (hash1(k * 5.1) - 0.5) * 1.0);
-		centre.xy += vec2(sin(uTime * 0.05 + k), cos(uTime * 0.04 + k * 2.0)) * 0.12;
-		vec3 local = vec3((p.x - 0.5) * (1.4 + hash1(k * 7.7) * 1.4), (p.y - 0.5) * (0.6 + hash1(k * 9.1) * 0.8), 0.0);
-		float wave = sin(p.x * 6.0 + uTime * 0.35 + k) * cos(p.y * 5.0 - uTime * 0.27 + k * 2.0) * 0.22
-			+ sin((p.x + p.y) * 11.0 + k * 3.0 + uTime * 0.2) * 0.06;
-		local.z = wave;
-		local = rotateX(local, hash1(k * 3.3) * 2.4 - 1.2);
-		local = rotateY(local, hash1(k * 4.4) * 3.0 - 1.5);
-		v = centre + local;
-		vColour = mix(uLow, uHigh, clamp(wave * 2.2 + 0.5, 0.0, 1.0));
-		// Thinning out towards the sheet's edges, so it has no hard border.
-		vAlpha = 0.95 * smoothstep(0.0, 0.18, p.x) * smoothstep(1.0, 0.82, p.x) * smoothstep(0.0, 0.25, p.y) * smoothstep(1.0, 0.75, p.y);
-		size = uPointSize * (0.75 + hash1(p.w * 91.0) * 0.5);
-	}
-	v = rotateY(v, uTurn.x);
-	v = rotateX(v, uTurn.y);
-	vec4 pos = project(v, aspect);
-	gl_Position = pos + vec4(uShift * pos.w, 0.0, 0.0);
-	gl_PointSize = size * uRatio / pos.w;
-	vAlpha *= clamp(1.25 - pos.w * 0.35, 0.25, 1.0);
-}
-`;
-
 /** The defaults: white dots, deep and sky blue clouds. */
 const COLORS = ['#ffffff', '#2a2aff', '#7cc8ff'];
 /** Where the word sits by default: across the middle. */
@@ -126,7 +58,7 @@ const SHEET_MOBILE = [100, 40];
  * @returns {{ colors: string[], background: string, area: { x: number, y: number, width: number, height: number }, grid: number, dot: number, sheets: number, pointSize: number, trackers: number, tilt: number }}
  *   All of them but the word's own; `grid` is how many of the word's dots the whole canvas would take across.
  */
-export function cloudSettings(config) {
+function cloudSettings(config) {
 	const area = config.area ?? AREA;
 	return {
 		colors: pickColors(config, COLORS, (p) => ['#ffffff', p.colors[0], p.colors[1]]),
@@ -147,7 +79,7 @@ export function cloudSettings(config) {
  * @param {string[]} colors The word's dots, then the clouds' low and high.
  * @returns {{ word: import('./color.js').Rgb, low: import('./color.js').Rgb, high: import('./color.js').Rgb }} Their channels.
  */
-export function cloudColors(colors) {
+function cloudColors(colors) {
 	return { word: parseColor(colors[0]), low: parseColor(colors[1] ?? COLORS[1]), high: parseColor(colors[2] ?? COLORS[2]) };
 }
 
@@ -157,7 +89,7 @@ export function cloudColors(colors) {
  * @param {PointCloudConfig} config The settings.
  * @returns {import('./shape.js').ShapeSource} What to draw.
  */
-export const cloudShape = (config) => ({ text: config.text, font: config.font, src: config.src, area: config.area ?? AREA, padding: 0.02 });
+const cloudShape = (config) => ({ text: config.text, font: config.font, src: config.src, area: config.area ?? AREA, padding: 0.02 });
 
 /**
  * The sheets of point cloud as particle data: a grid of points per sheet (fewer on a phone),
@@ -166,7 +98,7 @@ export const cloudShape = (config) => ({ text: config.text, font: config.font, s
  * @param {number} sheets How many sheets.
  * @returns {number[]} Four numbers a point.
  */
-export function cloudSheets(sheets) {
+function cloudSheets(sheets) {
 	const [columns, rows] = isMobileGpu() ? SHEET_MOBILE : SHEET;
 	const out = [];
 	for (let k = 0; k < sheets; k++) {
@@ -184,7 +116,7 @@ export function cloudSheets(sheets) {
  * @param {Float32Array} dots The word's dots (x, y pairs, 0–1, y up).
  * @returns {Float32Array} Four numbers a point; a dot of the word has its place, −1 where a sheet has its index, and a seed.
  */
-export function cloudPoints(sheets, dots) {
+function cloudPoints(sheets, dots) {
 	const data = new Float32Array(sheets.length + (dots.length / 2) * 4);
 	data.set(sheets);
 	for (let i = 0; i < dots.length / 2; i++) data.set([dots[i * 2], dots[i * 2 + 1], -1, Math.random()], sheets.length + i * 4);
@@ -198,7 +130,7 @@ export function cloudPoints(sheets, dots) {
  * @returns {{ y: number, x: number, step: (t: number, p: { x: number, y: number, inside: boolean } | null) => void }} The turn about
  *   the vertical and the horizontal axis, radians, and `step`, which moves it on a frame: `t` seconds in, with the pointer over the element (or null).
  */
-export function cloudTurn(amount) {
+function cloudTurn(amount) {
 	/** @type {ReturnType<typeof cloudTurn>} */
 	const turn = {
 		y: 0,
@@ -227,7 +159,7 @@ export function cloudTurn(amount) {
  * @param {number} count How many boxes.
  * @returns {WordTrackers} They, watching nothing yet.
  */
-export function wordTrackers(el, count) {
+function wordTrackers(el, count) {
 	const trackers = createTrackers(el, count);
 	/** What each tracker is locked onto: a box of the word in 0–1 coordinates, its label, and when it moves on. */
 	const locks = Array.from({ length: count }, () => ({ box: [0, 0, 0, 0], label: '', until: 0 }));
@@ -307,7 +239,68 @@ export function wordTrackers(el, count) {
  * @param {number} width The canvas's width, CSS px.
  * @returns {number} CSS px, at least 2.
  */
-export const wordDotSize = (dot, grid, width) => Math.max(2, (width / grid) * dot);
+const wordDotSize = (dot, grid, width) => Math.max(2, (width / grid) * dot);
+
+/** The ground: near-black, a little lighter in the middle. */
+const GROUND = `
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let uv = vec2f(pos.x, u.res.y - pos.y) / u.res;
+	let d = (uv - 0.5) * vec2f(u.res.x / u.res.y, 1.0);
+	return vec4f(u.ground + u.glow * exp(-dot(d, d) * 3.0) * 0.08, 1.0);
+}
+`;
+
+/** Each point: a dot of the word (`p.z` < 0), or a point on sheet `p.z`. */
+const POINT = `
+${WGSL_PROJECT}
+fn hash1(n: f32) -> f32 { return fract(sin(n * 127.1) * 43758.5453); }
+fn particle(p: vec4f) -> Particle {
+	let aspect = u.res.x / u.res.y;
+	var v: vec3f;
+	var colour: vec3f;
+	var alpha: f32;
+	var size: f32;
+	if (p.z < 0.0) {
+		// A dot of the word, trembling very slightly.
+		v = vec3f((p.x * 2.0 - 1.0) * aspect, p.y * 2.0 - 1.0, 0.0);
+		v += vec3f(0.002 * vec2f(sin(u.time * 2.0 + p.w * 50.0), cos(u.time * 1.7 + p.w * 31.0)), 0.0);
+		colour = u.word;
+		alpha = 1.0;
+		size = u.wordSize;
+	} else {
+		// A point on a sheet: the sheet's place, size and facing come from its index.
+		let k = p.z + 1.0;
+		var centre = vec3f((hash1(k * 1.3) - 0.5) * 2.2 * aspect, (hash1(k * 2.7) - 0.5) * 1.5, (hash1(k * 5.1) - 0.5) * 1.0);
+		centre += vec3f(vec2f(sin(u.time * 0.05 + k), cos(u.time * 0.04 + k * 2.0)) * 0.12, 0.0);
+		let wave = sin(p.x * 6.0 + u.time * 0.35 + k) * cos(p.y * 5.0 - u.time * 0.27 + k * 2.0) * 0.22
+			+ sin((p.x + p.y) * 11.0 + k * 3.0 + u.time * 0.2) * 0.06;
+		var local = vec3f((p.x - 0.5) * (1.4 + hash1(k * 7.7) * 1.4), (p.y - 0.5) * (0.6 + hash1(k * 9.1) * 0.8), wave);
+		local = rotateX(local, hash1(k * 3.3) * 2.4 - 1.2);
+		local = rotateY(local, hash1(k * 4.4) * 3.0 - 1.5);
+		v = centre + local;
+		colour = mix(u.low, u.high, clamp(wave * 2.2 + 0.5, 0.0, 1.0));
+		// Thinning out towards the sheet's edges, so it has no hard border.
+		alpha = 0.95 * smoothstep(0.0, 0.18, p.x) * (1.0 - smoothstep(0.82, 1.0, p.x)) * smoothstep(0.0, 0.25, p.y) * (1.0 - smoothstep(0.75, 1.0, p.y));
+		size = u.pointSize * (0.75 + hash1(p.w * 91.0) * 0.5);
+	}
+	v = rotateY(v, u.turn.x);
+	v = rotateX(v, u.turn.y);
+	let pos = project(v, aspect);
+	return Particle(pos, size * u.ratio / pos.w, colour, alpha * clamp(1.25 - pos.w * 0.35, 0.25, 1.0));
+}
+`;
+
+/** What `POINT` reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	ratio: 'f32',
+	turn: 'vec2f',
+	word: 'vec3f',
+	low: 'vec3f',
+	high: 'vec3f',
+	wordSize: 'f32',
+	pointSize: 'f32',
+};
 
 /**
  * Starts a point cloud on an element: an opaque canvas inside it, filling it.
@@ -321,26 +314,30 @@ export function pointCloud(el, config) {
 	let colors = cloudColors(o.colors);
 	const start = frameNow();
 	const turn = cloudTurn(o.tilt);
-	/** @type {import('./points.js').Points | null} */
-	let points = null;
-	let generation = 0;
 	const sheets = cloudSheets(o.sheets);
 	const trackers = o.trackers ? wordTrackers(el, o.trackers) : null;
+	/** What draws the points, made for each device. */
+	/** @type {import('./points.js').Points} */
+	let points;
+	/** Bumped on each resize and when the device has gone, so a slow shape drawn for the last one is dropped. */
+	let generation = 0;
 
 	const { stage, stop } = createStage(el, {
-		fragment: GROUND,
+		shader: GROUND,
+		uniforms: { ground: 'vec3f', glow: 'vec3f' },
 		alpha: false,
-		setup({ gl, program }) {
-			points = createPoints(gl, VERTEX);
-			if (!points) return false;
-			gl.useProgram(program);
-			return () => trackers?.destroy();
+		async setup({ gpu, set, keep }) {
+			set({ ground: parseColor(o.background) });
+			points = keep(await createPoints(gpu, { code: POINT, uniforms: UNIFORMS }));
+			points.set({ pointSize: o.pointSize });
+			return () => void generation++;
 		},
-		resize({ canvas }) {
+		resize({ canvas, ratio }) {
+			points.set({ res: [canvas.width, canvas.height], ratio, wordSize: wordDotSize(o.dot, o.grid, canvas.width / ratio) });
 			const mine = ++generation;
 			canvasShape(cloudShape(config), canvas)
 				.then((mask) => {
-					if (mine !== generation || !points) return;
+					if (mine !== generation) return;
 					const dots = gridPoints(mask, Math.round(o.grid));
 					points.upload(cloudPoints(sheets, dots));
 					trackers?.watch(dots);
@@ -348,33 +345,20 @@ export function pointCloud(el, config) {
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
 		},
-		uniforms({ gl, uniform }) {
-			gl.uniform3fv(uniform('uGround'), parseColor(o.background));
-			gl.uniform3fv(uniform('uGlow'), colors.high);
+		frame({ set }) {
+			set({ glow: colors.high });
 		},
-		after({ gl, canvas, ratio, still }, now) {
-			if (!points?.count()) return;
-			const t = (now - start) / 1000;
-			turn.step(t, !still && canHover() ? pointerIn(el) : null);
-			const u = points.program.uniform;
-			points.passes(0, () => {
-				gl.uniform2f(u('uRes'), canvas.width, canvas.height);
-				gl.uniform1f(u('uTime'), t);
-				gl.uniform1f(u('uRatio'), ratio);
-				gl.uniform2f(u('uTurn'), turn.y, turn.x);
-				gl.uniform3fv(u('uText'), colors.word);
-				gl.uniform3fv(u('uLow'), colors.low);
-				gl.uniform3fv(u('uHigh'), colors.high);
-				gl.uniform1f(u('uTextSize'), wordDotSize(o.dot, o.grid, canvas.width / ratio));
-				gl.uniform1f(u('uPointSize'), o.pointSize);
-			});
-			trackers?.place(t, turn, canvas.width / canvas.height);
+		after({ canvas }, now, dt, render) {
+			if (!points.count()) return;
+			const time = (now - start) / 1000;
+			if (dt > 0) turn.step(time, canHover() ? pointerIn(el) : null);
+			points.set({ time, turn: [turn.y, turn.x], word: colors.word, low: colors.low, high: colors.high });
+			points.draw(render);
+			trackers?.place(time, turn, canvas.width / canvas.height);
 		},
+		giveUp: () => trackers?.destroy(),
 	});
-	if (!stage) {
-		trackers?.destroy();
-		return stop;
-	}
+	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
 		colors = cloudColors(next.colors);
@@ -383,5 +367,6 @@ export function pointCloud(el, config) {
 	return () => {
 		stop();
 		unwatch();
+		trackers?.destroy();
 	};
 }

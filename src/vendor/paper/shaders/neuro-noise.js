@@ -3,34 +3,49 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {} from "../shader-sizing.js";
-import { rotation2, colorBandingFix } from "../shader-utils.js";
-const neuroNoiseFragmentShader = `#version 300 es
-precision mediump float;
+/*
+ * A WGSL translation of Paper's neuro noise shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform float u_time;
+import { rotation2, premultiply, colorBandingFix } from '../wgsl.js';
+import { rotation2, colorBandingFix } from '../shader-utils.js';
 
-uniform vec4 u_colorFront;
-uniform vec4 u_colorMid;
-uniform vec4 u_colorBack;
-uniform float u_brightness;
-uniform float u_contrast;
-
-in vec2 v_patternUV;
-
-out vec4 fragColor;
-
+/**
+ * Neuro noise: a web of glowing lines, waves laid over waves that turn and shrink.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const neuroNoise = {
+	uniforms: {
+		/** Where a pixel is in the pattern (../sizing.js). */
+		patternUV: 'mat3x2f',
+		/** Seconds. */
+		time: 'f32',
+		/** The brightest lines, the web between them, and the ground. */
+		colorFront: 'vec4f',
+		colorMid: 'vec4f',
+		colorBack: 'vec4f',
+		/** How bright the lines are, 0–1. */
+		brightness: 'f32',
+		/** How sharply they stand out, 0–1. */
+		contrast: 'f32',
+	},
+	shader: `
 ${rotation2}
+${premultiply}
+${colorBandingFix}
 
-float neuroShape(vec2 uv, float t) {
-  vec2 sine_acc = vec2(0.);
-  vec2 res = vec2(0.);
-  float scale = 8.;
+fn neuroShape(point: vec2f, t: f32) -> f32 {
+  var uv = point;
+  var sine_acc = vec2f(0.);
+  var res = vec2f(0.);
+  var scale = 8.;
 
-  for (int j = 0; j < 15; j++) {
+  for (var j = 0; j < 15; j++) {
     uv = rotate(uv, 1.);
     sine_acc = rotate(sine_acc, 1.);
-    vec2 layer = uv * scale + float(j) + sine_acc - t;
+    let layer = uv * scale + f32(j) + sine_acc - t;
     sine_acc += sin(layer);
     res += (.5 + .5 * cos(layer)) / scale;
     scale *= (1.2);
@@ -38,39 +53,35 @@ float neuroShape(vec2 uv, float t) {
   return res.x + res.y;
 }
 
-void main() {
-  vec2 shape_uv = v_patternUV;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  var shape_uv = u.patternUV * vec3f(pos.xy, 1.);
   shape_uv *= .13;
 
-  float t = .5 * u_time;
+  let t = .5 * u.time;
 
-  float noise = neuroShape(shape_uv, t);
+  var noise = neuroShape(shape_uv, t);
 
-  noise = (1. + u_brightness) * noise * noise;
-  noise = pow(noise, .7 + 6. * u_contrast);
+  noise = (1. + u.brightness) * noise * noise;
+  noise = pow(noise, .7 + 6. * u.contrast);
   noise = min(1.4, noise);
 
-  float blend = smoothstep(0.7, 1.4, noise);
+  let blend = smoothstep(0.7, 1.4, noise);
 
-  vec4 frontC = u_colorFront;
-  frontC.rgb *= frontC.a;
-  vec4 midC = u_colorMid;
-  midC.rgb *= midC.a;
-  vec4 blendFront = mix(midC, frontC, blend);
+  let frontC = premultiply(u.colorFront);
+  let midC = premultiply(u.colorMid);
+  let blendFront = mix(midC, frontC, blend);
 
-  float safeNoise = max(noise, 0.0);
-  vec3 color = blendFront.rgb * safeNoise;
-  float opacity = clamp(blendFront.a * safeNoise, 0., 1.);
+  let safeNoise = max(noise, 0.0);
+  var color = blendFront.rgb * safeNoise;
+  var opacity = clamp(blendFront.a * safeNoise, 0., 1.);
 
-  vec3 bgColor = u_colorBack.rgb * u_colorBack.a;
+  let bgColor = u.colorBack.rgb * u.colorBack.a;
   color = color + bgColor * (1. - opacity);
-  opacity = opacity + u_colorBack.a * (1. - opacity);
+  opacity = opacity + u.colorBack.a * (1. - opacity);
 
-  ${colorBandingFix}
+  color += colorBandingFix(pos);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-export {
-  neuroNoiseFragmentShader
+`,
 };

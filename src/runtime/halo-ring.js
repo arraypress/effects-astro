@@ -22,16 +22,16 @@
  * pixel ratio. With prefers-reduced-motion, one still frame.
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background shows.
+ * WebGPU it removes its canvas and the element's background shows.
  */
 
 import { createStage } from './stage.js';
+import { WGSL_NOISE, WGSL_PALETTE, WGSL_QUIET, paletteList, paletteUniform, quietUniform } from './wgsl.js';
 import { parseColor } from './color.js';
-import { GLSL_NOISE, GLSL_PALETTE, GLSL_QUIET, paletteUniform, quietUniform } from './glsl.js';
-import { canHover } from './device.js';
-import { pointerIn } from './pointer.js';
 import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
+import { canHover } from './device.js';
+import { pointerIn } from './pointer.js';
 
 /**
  * @typedef {'morph' | 'hexagon' | 'rect' | 'circle'} HaloShape
@@ -55,13 +55,13 @@ import { pickColors } from './palettes.js';
  */
 
 /** The default colours: amber, coral and electric blue. */
-export const COLORS = ['#ffb020', '#ff5a6e', '#2f7bff'];
+const COLORS = ['#ffb020', '#ff5a6e', '#2f7bff'];
 /** The default ground: near black, a touch cool. */
-export const BACKGROUND = '#0d0c10';
+const BACKGROUND = '#0d0c10';
 /** The clock's start, and the still frame: the hexagon, with a bright stretch on each side. */
 const START = 0;
 /** Corners an outline has: a hexagon's six (a rectangle's four, with one more at the middle of each side). */
-export const CORNERS = 6;
+const CORNERS = 6;
 
 /**
  * The ring's sizes in pixels for a canvas: the hexagon's inradius, the
@@ -156,7 +156,7 @@ export function outline(size, blend) {
  * @returns {{ step: (dt: number) => void, pose: (size: ReturnType<typeof ringSize>, width: number, height: number) => RingPose }}
  *   `step` moves it on by some seconds; `pose` gives the ring as it stands, for its sizes and the canvas's.
  */
-export function ringMotion(el, config) {
+function ringMotion(el, config) {
 	const shape = config.shape ?? 'morph';
 	const speed = config.speed ?? 1;
 	const interactive = config.interactive !== false;
@@ -236,81 +236,111 @@ export function ringMotion(el, config) {
 	};
 }
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform vec3 uGround;
-uniform vec2 uCorners[${CORNERS}];
-uniform float uCircle;
-uniform float uCorner;
-uniform vec2 uCentre;
-uniform float uTurn;
-uniform float uWidth;
-uniform float uGlow;
-uniform vec3 uPtr;
-${GLSL_PALETTE}
-${GLSL_NOISE}
-${GLSL_QUIET}
+/** What the shader reads, as `u.name`. Places are canvas px from the bottom left. */
+const UNIFORMS = {
+	/** The ring's clock, seconds. */
+	time: 'f32',
+	/** The ground, sRGB. */
+	ground: 'vec3f',
+	/** The outline's corners from its centre, two to a vector. */
+	corners: `array<vec4f, ${CORNERS / 2}>`,
+	/** A circle's radius, or 0 for the outline through the corners. */
+	circle: 'f32',
+	/** How far the outline is rounded, px. */
+	corner: 'f32',
+	/** The ring's centre, from the canvas's. */
+	centre: 'vec2f',
+	/** How far it is turned, radians. */
+	turn: 'f32',
+	/** The core line's width, px. */
+	width: 'f32',
+	/** How far and how strongly the light spreads. */
+	glow: 'f32',
+	/** The pointer as the ring follows it, and how strongly (0–1). */
+	ptr: 'vec3f',
+	/** The colours looped around it, Oklab. */
+	pal: 'array<vec3f, 3>',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+};
 
-// Signed distance to the polygon through uCorners (negative inside), px.
-float polygon(vec2 p) {
-	float d = dot(p - uCorners[0], p - uCorners[0]);
-	float side = 1.0;
-	for (int i = 0; i < ${CORNERS}; i++) {
-		vec2 v = uCorners[i];
-		vec2 u = i == 0 ? uCorners[${CORNERS - 1}] : uCorners[i - 1];
-		vec2 e = u - v;
-		vec2 w = p - v;
-		vec2 off = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+/** The shader: the distance to the outline, and the light a pixel gets at that distance and place around it. */
+const SHADER = `
+${WGSL_PALETTE}
+${WGSL_NOISE}
+${WGSL_QUIET}
+
+// A corner of the outline: two are packed in each vector.
+fn cornerAt(i: i32) -> vec2f {
+	let pair = u.corners[i / 2];
+	return select(pair.xy, pair.zw, i % 2 == 1);
+}
+
+// Signed distance to the polygon through the corners (negative inside), px.
+fn polygon(p: vec2f) -> f32 {
+	var last = cornerAt(${CORNERS - 1});
+	var d = dot(p - cornerAt(0), p - cornerAt(0));
+	var side = 1.0;
+	for (var i = 0; i < ${CORNERS}; i++) {
+		let v = cornerAt(i);
+		let e = last - v;
+		let w = p - v;
+		let off = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
 		d = min(d, dot(off, off));
 		// Crossings of a ray to the right: odd is inside.
-		bool up = p.y >= v.y, down = p.y < u.y, left = e.x * w.y > e.y * w.x;
-		if ((up && down && left) || (!up && !down && !left)) side = -side;
+		let up = p.y >= v.y;
+		let down = p.y < last.y;
+		let left = e.x * w.y > e.y * w.x;
+		if ((up && down && left) || (!up && !down && !left)) { side = -side; }
+		last = v;
 	}
 	return side * sqrt(d);
 }
 
-void main() {
-	vec2 p = gl_FragCoord.xy - 0.5 * uRes - uCentre;
-	float s = sin(uTurn), co = cos(uTurn);
-	vec2 q = mat2(co, s, -s, co) * p;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// The ring's sums run counter-clockwise, so y counts up from the bottom.
+	let at = vec2f(pos.x, u.res.y - pos.y);
+	let p = at - 0.5 * u.res - u.centre;
+	let s = sin(u.turn);
+	let co = cos(u.turn);
+	let q = mat2x2f(co, s, -s, co) * p;
 
 	// Signed distance to the outline, px: negative inside.
-	float d = uCircle > 0.0 ? length(q) - uCircle : polygon(q) - uCorner;
+	var d = 0.0;
+	if (u.circle > 0.0) { d = length(q) - u.circle; } else { d = polygon(q) - u.corner; }
 
 	// Around the ring, 0–1: colour travels one way, brightness drifts the other.
-	float around = atan(p.y, p.x) / 6.2831853;
-	float a = around * 6.2831853;
-	float t = uTime;
-	float shorter = min(uRes.x, uRes.y);
-	vec3 tint = oklabToLinear(pal(around - t * 0.07 + d / shorter * 0.4));
-	float swell = 0.5 + 0.5 * sin(2.0 * a + t * 0.45 + 0.9 * sin(a - t * 0.27));
-	float bright = 0.05 + 1.2 * swell * swell * swell + 0.35 * pow(0.5 + 0.5 * sin(3.0 * a - t * 0.6), 3.0);
+	let around = atan2(p.y, p.x) / 6.2831853;
+	let a = around * 6.2831853;
+	let t = u.time;
+	let shorter = min(u.res.x, u.res.y);
+	let tint = oklabToLinear(pal(around - t * 0.07 + d / shorter * 0.4, u.pal));
+	let swell = 0.5 + 0.5 * sin(2.0 * a + t * 0.45 + 0.9 * sin(a - t * 0.27));
+	var bright = 0.05 + 1.2 * swell * swell * swell + 0.35 * pow(0.5 + 0.5 * sin(3.0 * a - t * 0.6), 3.0);
 
 	// Near the pointer, the ring burns hotter.
-	vec2 toPtr = gl_FragCoord.xy - uPtr.xy;
-	bright *= 1.0 + uPtr.z * 1.4 * exp(-dot(toPtr, toPtr) / (shorter * shorter * 0.1));
+	let toPtr = at - u.ptr.xy;
+	bright *= 1.0 + u.ptr.z * 1.4 * exp(-dot(toPtr, toPtr) / (shorter * shorter * 0.1));
 
 	// The light: a crisp core line with a short bleed inward, then a glow
 	// outward that hands over to a long, soft bloom.
-	float w = uWidth;
-	float g = uGlow * shorter;
-	float core = exp(-(d * d) / (w * w));
-	float inner = exp(min(d, 0.0) / (w * 1.6));
-	float outer = d > 0.0 ? exp(-d / max(g * 0.07, w)) : inner;
-	float bloom = d > 0.0 ? exp(-d / max(g * 0.1, w)) : exp(d / max(g * 0.045, w));
-	float light = bright * (core * 0.7 + outer * 1.2 + bloom * 0.38 * min(uGlow, 1.0)) * 3.0;
+	let w = u.width;
+	let g = u.glow * shorter;
+	let core = exp(-(d * d) / (w * w));
+	let inner = exp(min(d, 0.0) / (w * 1.6));
+	let outer = select(inner, exp(-d / max(g * 0.07, w)), d > 0.0);
+	let bloom = select(exp(d / max(g * 0.045, w)), exp(-d / max(g * 0.1, w)), d > 0.0);
+	var light = bright * (core * 0.7 + outer * 1.2 + bloom * 0.38 * min(u.glow, 1.0)) * 3.0;
 
 	// Kept dim behind copy.
-	vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
-	light *= mix(1.0 - uQuiet.w, 1.0, quietOpen(uv));
+	let uv = (at - 0.5 * u.res) / u.res.y;
+	light *= mix(1.0 - u.quiet.w, 1.0, quietOpen(uv, u.quiet));
 
-	vec3 lin = oklabToLinear(uGround) + (1.0 - exp(-tint * light));
-	vec3 col = oklabToSrgb(lin);
+	let lin = oklabToLinear(u.ground) + (1.0 - exp(-tint * light));
+	var col = oklabToSrgb(lin);
 	// A breath of dither, so the long glows do not band.
-	col += (hash(gl_FragCoord.xy + fract(t)) - 0.5) / 255.0;
-	gl_FragColor = vec4(col, 1.0);
+	col += (hash(at + fract(t)) - 0.5) / 255.0;
+	return vec4f(col, 1.0);
 }
 `;
 
@@ -323,41 +353,36 @@ void main() {
  */
 export function haloRing(el, config) {
 	const shape = config.shape ?? 'morph';
-	let palette = paletteUniform(pickColors(config, COLORS));
+	let pal = paletteList(paletteUniform(pickColors(config, COLORS)));
 	const motion = ringMotion(el, config);
-	/** The ring's sizes, from the last resize. @type {ReturnType<typeof ringSize> | null} */
-	let size = null;
+	/** The ring's sizes, from the last resize. */
+	let size = ringSize(1, 1, shape, 0, 0);
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
-		setup({ gl, uniform }) {
-			gl.uniform3fv(uniform('uGround'), parseColor(config.background ?? BACKGROUND));
+		setup({ set }) {
+			set({ ground: parseColor(config.background ?? BACKGROUND), glow: Math.max(0, config.glow ?? 1) });
 		},
-		resize({ gl, uniform, canvas, ratio }) {
+		resize({ set, canvas, ratio }) {
 			size = ringSize(canvas.width, canvas.height, shape, config.margin ?? 0.05, config.corner ?? 0.3);
-			gl.uniform1f(uniform('uCircle'), shape === 'circle' ? size.circle : 0);
-			gl.uniform1f(uniform('uCorner'), size.corner);
-			gl.uniform1f(uniform('uWidth'), Math.max(0.5, config.thickness ?? 10) * ratio);
+			set({
+				circle: shape === 'circle' ? size.circle : 0,
+				corner: size.corner,
+				width: Math.max(0.5, config.thickness ?? 10) * ratio,
+				quiet: quietUniform(config.quiet, canvas.width / canvas.height),
+			});
 		},
-		uniforms({ gl, uniform, canvas, still }, _now, dt) {
-			if (!still) motion.step(dt);
-			const { width: w, height: h } = canvas;
-			const { time, corners, centre, turn, ptr } = motion.pose(/** @type {ReturnType<typeof ringSize>} */ (size), w, h);
-			gl.uniform2fv(uniform('uCorners'), corners);
-			gl.uniform1f(uniform('uTime'), time);
-			gl.uniform2f(uniform('uCentre'), centre[0], centre[1]);
-			gl.uniform1f(uniform('uTurn'), turn);
-			gl.uniform1f(uniform('uGlow'), Math.max(0, config.glow ?? 1));
-			gl.uniform3f(uniform('uPtr'), ptr[0], ptr[1], ptr[2]);
-			gl.uniform3fv(uniform('uPal'), palette);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
+		frame({ set, canvas }, _now, dt) {
+			if (dt > 0) motion.step(dt);
+			set({ ...motion.pose(size, canvas.width, canvas.height), pal });
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		palette = paletteUniform(next.colors);
+		pal = paletteList(paletteUniform(next.colors));
 		if (stage.still) stage.redraw();
 	});
 	return () => {

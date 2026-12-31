@@ -12,18 +12,18 @@
  * draw (three with the colour split).
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background shows.
+ * WebGPU it removes its canvas and the element's background shows.
  */
 
 import { createStage } from './stage.js';
-import { createPoints, GLSL_PROJECT } from './points.js';
+import { createPoints, WGSL_PROJECT } from './points.js';
 import { canvasShape, samplePoints } from './shape.js';
 import { parseColor } from './color.js';
 import { canHover, isMobileGpu } from './device.js';
 import { pointerIn } from './pointer.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {object} ParticleLogoConfig
@@ -42,68 +42,6 @@ import { frameNow } from './loop.js';
  * @property {number} [aberration=1.5] How far red and blue part, CSS px; 0 for none.
  */
 
-/** The ground and its two blooms. */
-const GROUND = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform vec3 uGround;
-uniform vec3 uBloomA;
-uniform vec3 uBloomB;
-void main() {
-	vec2 uv = gl_FragCoord.xy / uRes;
-	vec2 aspect = vec2(uRes.x / uRes.y, 1.0);
-	vec2 a = (uv - vec2(0.08 + 0.04 * sin(uTime * 0.11), 0.7)) * aspect;
-	vec2 b = (uv - vec2(0.92, 0.25 + 0.05 * cos(uTime * 0.09))) * aspect;
-	vec3 col = uGround + uBloomA * exp(-dot(a, a) * 2.2) * 0.6 + uBloomB * exp(-dot(b, b) * 2.0) * 0.55;
-	gl_FragColor = vec4(col, 1.0);
-}
-`;
-
-/** Each particle: home (x, y), seed; breathing, the swarm, the tilt. */
-const VERTEX = `
-precision highp float;
-attribute vec4 p;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uRatio;
-uniform vec2 uShift;
-uniform vec2 uPtr;
-uniform float uActive;
-uniform vec2 uTilt;
-uniform float uSize;
-uniform float uSwarm;
-uniform vec3 uDotA;
-uniform vec3 uDotB;
-varying vec3 vColour;
-varying float vAlpha;
-${GLSL_PROJECT}
-void main() {
-	float aspect = uRes.x / uRes.y;
-	float s = p.z;
-	vec3 v = vec3((p.x * 2.0 - 1.0) * aspect, p.y * 2.0 - 1.0, (fract(s * 17.3) - 0.5) * 0.12);
-	// Breathing in place.
-	v.xy += 0.006 * vec2(sin(uTime * (0.6 + s) + s * 40.0), cos(uTime * (0.5 + s * 0.7) + s * 17.0));
-	// Round the pointer: out, and swirling, half one way and half the other.
-	vec2 ptr = vec2((uPtr.x * 2.0 - 1.0) * aspect, uPtr.y * 2.0 - 1.0);
-	vec2 d = v.xy - ptr;
-	float dist = length(d) + 1e-3;
-	float f = exp(-dist * dist / 0.07) * uActive * uSwarm;
-	vec2 out_ = d / dist;
-	v.xy += out_ * f * 0.22 + vec2(-out_.y, out_.x) * f * 0.2 * (s > 0.5 ? 1.0 : -1.0);
-	v.z += f * (s - 0.3) * 0.8;
-	// Towards the pointer, in perspective.
-	v = rotateY(v, uTilt.x * 0.35);
-	v = rotateX(v, -uTilt.y * 0.25);
-	vec4 pos = project(v, aspect);
-	gl_Position = pos + vec4(uShift * pos.w, 0.0, 0.0);
-	float twinkle = 0.55 + 0.45 * sin(uTime * (1.5 + s * 3.0) + s * 60.0);
-	gl_PointSize = uSize * uRatio * (0.6 + 0.9 * fract(s * 7.13)) * (0.8 + 0.4 * twinkle) / pos.w;
-	vColour = mix(uDotA, uDotB, fract(s * 3.7));
-	vAlpha = twinkle * 0.9;
-}
-`;
-
 /** The defaults: white and ice-blue dots, a deep teal and a midnight-blue bloom. */
 const COLORS = ['#ffffff', '#a5c8ff', '#0f4c5c', '#0b1f3a'];
 
@@ -114,7 +52,7 @@ const COLORS = ['#ffffff', '#a5c8ff', '#0f4c5c', '#0b1f3a'];
  * @returns {{ colors: string[], background: string, count: number, size: number, swarm: number, tilt: number, aberration: number }}
  *   All of them but the shape's own, `count` halved on phones.
  */
-export function particleSettings(config) {
+function particleSettings(config) {
 	return {
 		colors: pickColors(config, COLORS, (p) => ['#ffffff', ...p.colors]),
 		background: config.background ?? '#030305',
@@ -132,7 +70,7 @@ export function particleSettings(config) {
  * @param {string[]} colors The dots' two, then the blooms' two.
  * @returns {{ dotA: import('./color.js').Rgb, dotB: import('./color.js').Rgb, bloomA: import('./color.js').Rgb, bloomB: import('./color.js').Rgb }} Their channels.
  */
-export function particleColors(colors) {
+function particleColors(colors) {
 	return {
 		dotA: parseColor(colors[0]),
 		dotB: parseColor(colors[1] ?? colors[0]),
@@ -147,7 +85,7 @@ export function particleColors(colors) {
  * @param {ParticleLogoConfig} config The settings.
  * @returns {import('./shape.js').ShapeSource} What to draw.
  */
-export const particleShape = (config) => ({ text: config.text, font: config.font, src: config.src, area: config.area, padding: 0.12 });
+const particleShape = (config) => ({ text: config.text, font: config.font, src: config.src, area: config.area, padding: 0.12 });
 
 /**
  * Scatters the particles over the shape: each one's home, and a seed of its own.
@@ -156,7 +94,7 @@ export const particleShape = (config) => ({ text: config.text, font: config.font
  * @param {number} count How many.
  * @returns {Float32Array} Four numbers a particle: x and y (0–1, y up), the seed, and 0.
  */
-export function particleHomes(mask, count) {
+function particleHomes(mask, count) {
 	const homes = samplePoints(mask, count);
 	const data = new Float32Array(count * 4);
 	for (let i = 0; i < count; i++) data.set([homes[i * 2], homes[i * 2 + 1], Math.random(), 0], i * 4);
@@ -170,7 +108,7 @@ export function particleHomes(mask, count) {
  * @returns {{ ptr: [number, number], active: number, tilt: [number, number], step: (t: number, p: { x: number, y: number, inside: boolean } | null) => void }}
  *   Where the swarm is (0–1, y up), how strong it is (0–1), the lean, and `step`, which moves them on a frame: `t` seconds in, with the pointer over the element (or null).
  */
-export function particleMotion(amount) {
+function particleMotion(amount) {
 	/** @type {ReturnType<typeof particleMotion>} */
 	const motion = {
 		ptr: [0.5, 0.5],
@@ -192,6 +130,44 @@ export function particleMotion(amount) {
 	return motion;
 }
 
+/** The ground and its two blooms. */
+const GROUND = `
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let uv = vec2f(pos.x, u.res.y - pos.y) / u.res;
+	let aspect = vec2f(u.res.x / u.res.y, 1.0);
+	let a = (uv - vec2f(0.08 + 0.04 * sin(u.time * 0.11), 0.7)) * aspect;
+	let b = (uv - vec2f(0.92, 0.25 + 0.05 * cos(u.time * 0.09))) * aspect;
+	let col = u.ground + u.bloomA * exp(-dot(a, a) * 2.2) * 0.6 + u.bloomB * exp(-dot(b, b) * 2.0) * 0.55;
+	return vec4f(col, 1.0);
+}
+`;
+
+/** Each particle: home (x, y), seed; breathing, the swarm, the tilt. */
+const PARTICLE = `
+${WGSL_PROJECT}
+fn particle(p: vec4f) -> Particle {
+	let aspect = u.res.x / u.res.y;
+	let s = p.z;
+	var v = vec3f((p.x * 2.0 - 1.0) * aspect, p.y * 2.0 - 1.0, (fract(s * 17.3) - 0.5) * 0.12);
+	// Breathing in place.
+	v += vec3f(0.006 * vec2f(sin(u.time * (0.6 + s) + s * 40.0), cos(u.time * (0.5 + s * 0.7) + s * 17.0)), 0.0);
+	// Round the pointer: out, and swirling, half one way and half the other.
+	let ptr = vec2f((u.ptr.x * 2.0 - 1.0) * aspect, u.ptr.y * 2.0 - 1.0);
+	let d = v.xy - ptr;
+	let dist = length(d) + 1e-3;
+	let f = exp(-dist * dist / 0.07) * u.near * u.swarm;
+	let out = d / dist;
+	v += vec3f(out * f * 0.22 + vec2f(-out.y, out.x) * f * 0.2 * select(-1.0, 1.0, s > 0.5), f * (s - 0.3) * 0.8);
+	// Towards the pointer, in perspective.
+	v = rotateY(v, u.tilt.x * 0.35);
+	v = rotateX(v, -u.tilt.y * 0.25);
+	let pos = project(v, aspect);
+	let twinkle = 0.55 + 0.45 * sin(u.time * (1.5 + s * 3.0) + s * 60.0);
+	let size = u.size * u.ratio * (0.6 + 0.9 * fract(s * 7.13)) * (0.8 + 0.4 * twinkle) / pos.w;
+	return Particle(pos, size, mix(u.dotA, u.dotB, fract(s * 3.7)), twinkle * 0.9);
+}
+`;
+
 /**
  * Starts a particle logo on an element: an opaque canvas inside it, filling it.
  *
@@ -204,51 +180,46 @@ export function particleLogo(el, config) {
 	let colors = particleColors(o.colors);
 	const start = frameNow();
 	const motion = particleMotion(o.tilt);
-	/** @type {import('./points.js').Points | null} */
-	let points = null;
+	/** What draws the particles, made for each device. */
+	/** @type {import('./points.js').Points} */
+	let points;
+	/** Bumped on each resize and when the device has gone, so a slow shape drawn for the last one is dropped. */
 	let generation = 0;
 
 	const { stage, stop } = createStage(el, {
-		fragment: GROUND,
+		shader: GROUND,
+		uniforms: { time: 'f32', ground: 'vec3f', bloomA: 'vec3f', bloomB: 'vec3f' },
 		alpha: false,
-		setup({ gl, program }) {
-			points = createPoints(gl, VERTEX);
-			if (!points) return false;
-			gl.useProgram(program);
+		async setup({ gpu, set, keep }) {
+			set({ ground: parseColor(o.background) });
+			points = keep(
+				await createPoints(gpu, {
+					code: PARTICLE,
+					uniforms: { time: 'f32', ratio: 'f32', ptr: 'vec2f', tilt: 'vec2f', near: 'f32', size: 'f32', swarm: 'f32', dotA: 'vec3f', dotB: 'vec3f' },
+				}),
+			);
+			points.set({ size: o.size, swarm: o.swarm });
+			return () => void generation++;
 		},
-		resize({ canvas }) {
+		resize({ canvas, ratio }) {
+			points.set({ res: [canvas.width, canvas.height], ratio });
 			const mine = ++generation;
 			canvasShape(particleShape(config), canvas)
 				.then((mask) => {
-					if (mine !== generation || !points) return;
+					if (mine !== generation) return;
 					points.upload(particleHomes(mask, o.count));
 					if (stage?.still) stage.redraw();
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), (now - start) / 1000);
-			gl.uniform3fv(uniform('uGround'), parseColor(o.background));
-			gl.uniform3fv(uniform('uBloomA'), colors.bloomA);
-			gl.uniform3fv(uniform('uBloomB'), colors.bloomB);
+		frame({ set }, now) {
+			set({ time: (now - start) / 1000, bloomA: colors.bloomA, bloomB: colors.bloomB });
 		},
-		after({ gl, ratio, still }, now) {
-			if (!points?.count()) return;
-			const t = (now - start) / 1000;
-			motion.step(t, !still && canHover() ? pointerIn(el) : null);
-			const u = points.program.uniform;
-			points.passes(o.aberration * ratio, () => {
-				gl.uniform2f(u('uRes'), gl.drawingBufferWidth, gl.drawingBufferHeight);
-				gl.uniform1f(u('uTime'), t);
-				gl.uniform1f(u('uRatio'), ratio);
-				gl.uniform2f(u('uPtr'), motion.ptr[0], motion.ptr[1]);
-				gl.uniform1f(u('uActive'), motion.active);
-				gl.uniform2f(u('uTilt'), motion.tilt[0], motion.tilt[1]);
-				gl.uniform1f(u('uSize'), o.size);
-				gl.uniform1f(u('uSwarm'), o.swarm);
-				gl.uniform3fv(u('uDotA'), colors.dotA);
-				gl.uniform3fv(u('uDotB'), colors.dotB);
-			});
+		after({ ratio }, now, dt, render) {
+			const time = (now - start) / 1000;
+			if (dt > 0 && points.count()) motion.step(time, canHover() ? pointerIn(el) : null);
+			points.set({ time, ptr: motion.ptr, near: motion.active, tilt: motion.tilt, dotA: colors.dotA, dotB: colors.dotB });
+			points.draw(render, o.aberration * ratio);
 		},
 	});
 	if (!stage) return stop;

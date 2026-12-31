@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeBrowser, fakeElement, settle } from './fake-gpu.js';
 import { holdFrames } from '../src/runtime/loop.js';
-import { createGpuStage } from '../src/runtime/gpu-stage.js';
-import { createPass } from '../src/runtime/gpu-pass.js';
-import { createGpuPoints } from '../src/runtime/points.gpu.js';
-import { neonSwarm } from '../src/runtime/neon-swarm.gpu.js';
+import { createStage } from '../src/runtime/stage.js';
+import { createPass } from '../src/runtime/pass.js';
+import { createPoints } from '../src/runtime/points.js';
+import { neonSwarm } from '../src/runtime/neon-swarm.js';
 
 const seen = fakeBrowser();
 /** A pass that draws a triangle of its own. */
@@ -16,7 +16,7 @@ const PARTICLE = 'fn particle(p: vec4f) -> Particle { return Particle(p, u.wide,
 /**
  * Runs a stage for a frame, then stops it.
  *
- * @param {import('../src/runtime/gpu-stage.js').GpuStageOptions} options The stage.
+ * @param {import('../src/runtime/stage.js').StageOptions} options The stage.
  * @returns {Promise<{ el: any, draws: any[], warnings: string[] }>} What it drew and said, and the element.
  */
 async function run(options) {
@@ -24,7 +24,7 @@ async function run(options) {
 	seen.warnings.length = 0;
 	const el = fakeElement();
 	const hold = holdFrames(el, { ratio: 1 });
-	const { stop } = createGpuStage(el, options);
+	const { stop } = createStage(el, options);
 	await hold.ready();
 	await settle();
 	hold.seek(100);
@@ -68,13 +68,13 @@ test('an effect that cannot run or go on is told, once, after its canvas has gon
 	let el;
 	const giveUp = () => said.push(el?.canvas ?? null);
 	el = fakeElement();
-	createGpuStage(el, { setup: () => false, giveUp });
+	createStage(el, { setup: () => false, giveUp });
 	await settle();
 	assert.deepEqual(said, [null]);
 	const { navigator } = globalThis;
 	Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
 	el = fakeElement();
-	assert.equal(createGpuStage(el, { giveUp }).stage, null);
+	assert.equal(createStage(el, { giveUp }).stage, null);
 	assert.deepEqual(said, [null, null]);
 	Object.defineProperty(globalThis, 'navigator', { value: navigator, configurable: true, writable: true });
 	await run({ setup() {}, giveUp });
@@ -85,7 +85,7 @@ test('points are one draw of squares, or three with the colours apart', async ()
 	let points;
 	const options = (data, aberration) => ({
 		async setup({ gpu, keep }) {
-			points = keep(await createGpuPoints(gpu, { code: PARTICLE, uniforms: { wide: 'f32' } }));
+			points = keep(await createPoints(gpu, { code: PARTICLE, uniforms: { wide: 'f32' } }));
 			points.set({ res: [240, 300], wide: 3 });
 			points.upload(data);
 			assert.equal(points.count(), data.length / 4);

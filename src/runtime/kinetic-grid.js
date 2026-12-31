@@ -20,7 +20,7 @@
  *
  * Its unit is the width, so a card and a hero with the same `cols` look
  * alike. A `quiet` area calms the waves and dims the wires behind copy.
- * Without WebGL nothing is drawn (`gridStill` makes a CSS still of the
+ * Without WebGPU nothing is drawn (`gridStill` makes a CSS still of the
  * grid at rest); with prefers-reduced-motion, or `speed: 0`, one still
  * frame with ripples on it.
  *
@@ -33,12 +33,12 @@
  */
 
 import { createStage } from './stage.js';
-import { hash33 } from './hash-noise.js';
-import { GLSL_OKLAB, parseColor, toOklab, mixOklab, toHex } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, mixOklab, toHex } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { hash33 } from './hash-noise.js';
+import { pickColors } from './palettes.js';
 
 /** Hash without Sine (./hash-noise.js), the drops' and pulses' hash. */
 export { hash33 };
@@ -104,10 +104,10 @@ export const PULSE_TIMING = { period: 2.6, jitter: 1.1, life: 1.5 };
 export const WAVE = { speed: 0.1, wavelength: 0.14, sigma: 0.03, spread: 0.018, core: 0.02, amp: 0.006, reach: 0.17 };
 
 /** How much strain lights a wire fully. */
-export const FULL_STRAIN = 0.22;
+const FULL_STRAIN = 0.22;
 
 /** A pulse ring's half-width, in cells: the wire segments whose middles fall within it light up. */
-export const PULSE_BAND = 0.55;
+const PULSE_BAND = 0.55;
 
 /**
  * Where and when a slot's drop for a cycle lands.
@@ -208,7 +208,7 @@ export function pulsesAt(time, config = {}) {
  * @returns {{ drops: Float32Array, pulses: Float32Array }} Each drop: its place in widths, its age and its
  *   envelope. Each pulse: its centre and radius in cells, and its brightness.
  */
-export function gridRipples(time, o, aspect) {
+function gridRipples(time, o, aspect) {
 	const drops = new Float32Array(MAX_DROPS * 4);
 	dropsAt(time, o).forEach((d, i) => drops.set([d.x, d.y * aspect, d.age, d.amp], i * 4));
 	const pulses = new Float32Array(MAX_PULSES * 4);
@@ -285,7 +285,7 @@ export function gridColors(config) {
 
 /**
  * A CSS background of the grid at rest, for what shows before the shader
- * starts and without WebGL: the ground with the wires at their rest
+ * starts and without WebGPU: the ground with the wires at their rest
  * brightness, laid as the shader lays them (square cells, `cols` across,
  * centred down the height).
  *
@@ -306,173 +306,6 @@ export function gridStill(config = {}, aspect = 1.25) {
 	const across = `linear-gradient(90deg, ${wire} 0 ${w}, transparent ${w}) -${o.width / 2}px 0 / ${cell} 100%`;
 	const down = `linear-gradient(${wire} 0 ${w}, transparent ${w}) 0 ${y} / 100% calc(100% / ${rows.toFixed(3)})`;
 	return ground ? `${across}, ${down}, ${ground}` : `${across}, ${down}`;
-}
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uCols;
-uniform float uWidth;
-uniform float uRatio;
-uniform float uRest;
-uniform float uHeight;
-uniform vec4 uWave;
-uniform float uCore;
-uniform vec4 uDrops[${MAX_DROPS}];
-uniform vec4 uPulses[${MAX_PULSES}];
-uniform vec3 uLine;
-uniform vec3 uPulse;
-uniform vec4 uBg;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-
-// Coverage of a line (or dot) of width w device px at a distance d px from its middle, anti-aliased.
-float cover(float d, float w) {
-	return clamp(0.5 * max(w, 1.0) + 0.5 - d, 0.0, 1.0) * min(w, 1.0);
-}
-
-// A pulse ring's light on a wire segment whose middle is m (cells).
-float pulseOn(vec2 m) {
-	float p = 0.0;
-	for (int i = 0; i < ${MAX_PULSES}; i++) {
-		vec4 q = uPulses[i];
-		if (q.w <= 0.0) continue;
-		float b = max(0.0, 1.0 - abs(length(m - q.xy) - q.z) / ${PULSE_BAND.toFixed(3)});
-		p = max(p, b * q.w);
-	}
-	return p;
-}
-
-void main() {
-	// widths from the top left
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 q = px / uRes.x;
-	vec2 quv = vec2(px.x - 0.5 * uRes.x, 0.5 * uRes.y - px.y) / uRes.y;
-	float calm = mix(1.0 - uQuiet.w, 1.0, quietOpen(quv));
-
-	// every drop's ripple: the displacement D and its Jacobian J (xx, xy, yy; it is symmetric)
-	vec2 D = vec2(0.0);
-	vec3 J = vec3(0.0);
-	for (int i = 0; i < ${MAX_DROPS}; i++) {
-		vec4 d = uDrops[i];
-		if (d.w <= 0.0) continue;
-		vec2 v = q - d.xy;
-		float r = max(length(v), 1e-5);
-		float front = uWave.x * d.z;
-		float sig = uWave.z + uWave.w * d.z;
-		float s = r - front;
-		if (abs(s) > 3.2 * sig) continue;
-		float g = exp(-(s * s) / (sig * sig));
-		float e = exp(-(r * r) / (uCore * uCore));
-		float h = 1.0 - e;
-		float sn = sin(uWave.y * s);
-		float a = d.w * uHeight;
-		float f = a * sn * g * h;
-		float df = a * (g * h * (uWave.y * cos(uWave.y * s) - 2.0 * s / (sig * sig) * sn) + sn * g * 2.0 * r / (uCore * uCore) * e);
-		vec2 u = v / r;
-		float fr = f / r;
-		D += u * f;
-		J += vec3(df * u.x * u.x + fr * (1.0 - u.x * u.x), (df - fr) * u.x * u.y, df * u.y * u.y + fr * (1.0 - u.y * u.y));
-	}
-	D *= calm;
-	J *= calm;
-
-	// the grid's rest place under this pixel, in cells, the rows centred down the height
-	float rows = uRes.y / uRes.x * uCols;
-	vec2 X = (q - D) * uCols - vec2(0.0, 0.5 * fract(rows));
-	vec2 n = floor(X + 0.5);
-	vec2 f = X - n;
-	float cell = uRes.x / uCols;
-	// distance to the nearest vertical and horizontal wire, device px, through the stretch
-	float dV = abs(f.x) * cell / length(vec2(1.0 - J.x, J.y));
-	float dH = abs(f.y) * cell / length(vec2(J.y, 1.0 - J.z));
-	float cV = cover(dV, uWidth);
-	float cH = cover(dH, uWidth);
-	// a wire brightens where it is stretched or squeezed along its length
-	float tV = clamp((abs(J.z) + 0.5 * abs(J.y)) / ${FULL_STRAIN.toFixed(3)}, 0.0, 1.0);
-	float tH = clamp((abs(J.x) + 0.5 * abs(J.y)) / ${FULL_STRAIN.toFixed(3)}, 0.0, 1.0);
-	// and where it is carried off its place, so the ring reads all the way round
-	float moved = clamp(length(D) * uCols / 0.3, 0.0, 1.0);
-	tV = max(tV, 0.7 * moved);
-	tH = max(tH, 0.7 * moved);
-	float lV = cV * mix(uRest, 1.0, tV);
-	float lH = cH * mix(uRest, 1.0, tH);
-	float glowW = 3.0 * uRatio;
-	float glow = 0.28 * (exp(-dV * dV / (glowW * glowW)) * tV + exp(-dH * dH / (glowW * glowW)) * tH);
-	// the knots light while they move
-	float knot = cover(length(vec2(dV, dH)), 2.4 * uWidth) * moved;
-	float line = 1.0 - (1.0 - lV) * (1.0 - lH);
-	line = clamp(line + glow + 0.6 * knot, 0.0, 1.0) * calm;
-
-	// ring pulses light whole segments: each wire's segment is judged by its middle
-	float pV = pulseOn(vec2(n.x, floor(X.y) + 0.5));
-	float pH = pulseOn(vec2(floor(X.x) + 0.5, n.y));
-	float pulse = clamp(1.4 * (cV * pV + cH * pH) + knot * max(pV, pH), 0.0, 1.0) * calm;
-
-	vec3 lab = mix(uLine, uPulse, pulse);
-	float alpha = max(line, pulse);
-	if (uBg.a > 0.0) {
-		gl_FragColor = vec4(fromOklab(mix(uBg.rgb, lab, alpha)), 1.0);
-	} else {
-		gl_FragColor = vec4(fromOklab(lab) * alpha, alpha);
-	}
-}
-`;
-
-/**
- * Starts the grid on an element: a canvas inside it (its first), filling it.
- *
- * @param {HTMLElement} el The element.
- * @param {KineticGridConfig} config The settings.
- * @returns {() => void} Stops it.
- */
-export function kineticGrid(el, config) {
-	const o = { ...KINETIC_DEFAULTS, ...config };
-	const speed = Math.max(0, o.speed);
-	const size = Math.max(0.25, o.size);
-	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
-	let [line, pulse] = gridColors(config).map(lab);
-	const opaque = o.background && o.background !== 'transparent';
-	const bg = opaque ? [...lab(o.background), 1] : [0, 0, 0, 0];
-	const start = frameNow();
-	let aspect = 1;
-
-	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
-		still: speed <= 0,
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uRest'), o.rest);
-			gl.uniform1f(uniform('uHeight'), WAVE.amp * size * Math.min(1.6, Math.max(0, o.strength)));
-			gl.uniform4f(uniform('uWave'), WAVE.speed * size, (2 * Math.PI) / (WAVE.wavelength * size), WAVE.sigma * size, WAVE.spread * size);
-			gl.uniform1f(uniform('uCore'), WAVE.core * size);
-			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
-		},
-		resize({ gl, uniform, canvas, ratio }) {
-			aspect = canvas.height / canvas.width;
-			gl.uniform1f(uniform('uCols'), Math.max(1, o.cols));
-			gl.uniform1f(uniform('uWidth'), o.width * ratio);
-			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
-		},
-		uniforms({ gl, uniform }, now) {
-			const time = ((now - start) / 1000) * speed;
-			const { drops, pulses } = gridRipples(time, { ...o, size }, aspect);
-			gl.uniform4fv(uniform('uDrops[0]'), drops);
-			gl.uniform4fv(uniform('uPulses[0]'), pulses);
-			gl.uniform3f(uniform('uLine'), line[0], line[1], line[2]);
-			gl.uniform3f(uniform('uPulse'), pulse[0], pulse[1], pulse[2]);
-		},
-	});
-	if (!stage) return stop;
-
-	const unwatch = watchColors(el, (next) => {
-		[line, pulse] = gridColors({ colors: next.glint ? [next.colors[0], next.glint] : next.colors }).map(lab);
-		if (stage.still) stage.redraw();
-	});
-	return () => {
-		stop();
-		unwatch();
-	};
 }
 
 /**
@@ -498,4 +331,181 @@ function smooth(e0, e1, x) {
  */
 function clampInt(n, lo, hi) {
 	return Math.min(hi, Math.max(lo, Math.round(n)));
+}
+
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	/** Grid cells across. */
+	cols: 'f32',
+	/** A wire's width, canvas px. */
+	width: 'f32',
+	/** Canvas px a CSS px. */
+	ratio: 'f32',
+	/** How bright a wire at rest is. */
+	rest: 'f32',
+	/** How far a fresh drop pushes the wires, widths. */
+	height: 'f32',
+	/** The ripples' speed (widths a second), waves (radians a width), half-width at landing and how fast it widens. */
+	wave: 'vec4f',
+	/** The calm core at a drop's centre, widths. */
+	core: 'f32',
+	/** Each drop: its place in widths, its age and its envelope (0 for an empty slot). */
+	drops: `array<vec4f, ${MAX_DROPS}>`,
+	/** Each pulse: its centre and radius in cells, and its brightness (0 for an empty slot). */
+	pulses: `array<vec4f, ${MAX_PULSES}>`,
+	/** The wires' colour, Oklab. */
+	line: 'vec3f',
+	/** The pulses' colour, Oklab. */
+	pulse: 'vec3f',
+	/** The ground, Oklab and its opacity; all 0 for none. */
+	bg: 'vec4f',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+};
+
+/** The shader: every drop's push and stretch at a pixel, and the wires nearest the grid's rest place under it. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+
+// Coverage of a line (or dot) of width w device px at a distance d px from its middle, anti-aliased.
+fn cover(d: f32, w: f32) -> f32 {
+	return clamp(0.5 * max(w, 1.0) + 0.5 - d, 0.0, 1.0) * min(w, 1.0);
+}
+
+// A pulse ring's light on a wire segment whose middle is m (cells).
+fn pulseOn(m: vec2f) -> f32 {
+	var p = 0.0;
+	for (var i = 0; i < ${MAX_PULSES}; i++) {
+		let q = u.pulses[i];
+		if (q.w <= 0.0) { continue; }
+		let b = max(0.0, 1.0 - abs(length(m - q.xy) - q.z) / ${PULSE_BAND.toFixed(3)});
+		p = max(p, b * q.w);
+	}
+	return p;
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// widths from the top left
+	let px = pos.xy;
+	let q = px / u.res.x;
+	let quv = vec2f(px.x - 0.5 * u.res.x, 0.5 * u.res.y - px.y) / u.res.y;
+	let calm = mix(1.0 - u.quiet.w, 1.0, quietOpen(quv, u.quiet));
+
+	// every drop's ripple: the displacement D and its Jacobian J (xx, xy, yy; it is symmetric)
+	var D = vec2f(0.0);
+	var J = vec3f(0.0);
+	for (var i = 0; i < ${MAX_DROPS}; i++) {
+		let d = u.drops[i];
+		if (d.w <= 0.0) { continue; }
+		let v = q - d.xy;
+		let r = max(length(v), 1e-5);
+		let front = u.wave.x * d.z;
+		let sig = u.wave.z + u.wave.w * d.z;
+		let s = r - front;
+		if (abs(s) > 3.2 * sig) { continue; }
+		let g = exp(-(s * s) / (sig * sig));
+		let e = exp(-(r * r) / (u.core * u.core));
+		let h = 1.0 - e;
+		let sn = sin(u.wave.y * s);
+		let a = d.w * u.height;
+		let f = a * sn * g * h;
+		let df = a * (g * h * (u.wave.y * cos(u.wave.y * s) - 2.0 * s / (sig * sig) * sn) + sn * g * 2.0 * r / (u.core * u.core) * e);
+		let dir = v / r;
+		let fr = f / r;
+		D += dir * f;
+		J += vec3f(df * dir.x * dir.x + fr * (1.0 - dir.x * dir.x), (df - fr) * dir.x * dir.y, df * dir.y * dir.y + fr * (1.0 - dir.y * dir.y));
+	}
+	D *= calm;
+	J *= calm;
+
+	// the grid's rest place under this pixel, in cells, the rows centred down the height
+	let rows = u.res.y / u.res.x * u.cols;
+	let X = (q - D) * u.cols - vec2f(0.0, 0.5 * fract(rows));
+	let n = floor(X + 0.5);
+	let f = X - n;
+	let cell = u.res.x / u.cols;
+	// distance to the nearest vertical and horizontal wire, device px, through the stretch
+	let dV = abs(f.x) * cell / length(vec2f(1.0 - J.x, J.y));
+	let dH = abs(f.y) * cell / length(vec2f(J.y, 1.0 - J.z));
+	let cV = cover(dV, u.width);
+	let cH = cover(dH, u.width);
+	// a wire brightens where it is stretched or squeezed along its length
+	var tV = clamp((abs(J.z) + 0.5 * abs(J.y)) / ${FULL_STRAIN.toFixed(3)}, 0.0, 1.0);
+	var tH = clamp((abs(J.x) + 0.5 * abs(J.y)) / ${FULL_STRAIN.toFixed(3)}, 0.0, 1.0);
+	// and where it is carried off its place, so the ring reads all the way round
+	let moved = clamp(length(D) * u.cols / 0.3, 0.0, 1.0);
+	tV = max(tV, 0.7 * moved);
+	tH = max(tH, 0.7 * moved);
+	let lV = cV * mix(u.rest, 1.0, tV);
+	let lH = cH * mix(u.rest, 1.0, tH);
+	let glowW = 3.0 * u.ratio;
+	let glow = 0.28 * (exp(-dV * dV / (glowW * glowW)) * tV + exp(-dH * dH / (glowW * glowW)) * tH);
+	// the knots light while they move
+	let knot = cover(length(vec2f(dV, dH)), 2.4 * u.width) * moved;
+	var line = 1.0 - (1.0 - lV) * (1.0 - lH);
+	line = clamp(line + glow + 0.6 * knot, 0.0, 1.0) * calm;
+
+	// ring pulses light whole segments: each wire's segment is judged by its middle
+	let pV = pulseOn(vec2f(n.x, floor(X.y) + 0.5));
+	let pH = pulseOn(vec2f(floor(X.x) + 0.5, n.y));
+	let pulse = clamp(1.4 * (cV * pV + cH * pH) + knot * max(pV, pH), 0.0, 1.0) * calm;
+
+	let lab = mix(u.line, u.pulse, pulse);
+	let alpha = max(line, pulse);
+	if (u.bg.a > 0.0) { return vec4f(fromOklab(mix(u.bg.rgb, lab, alpha)), 1.0); }
+	return vec4f(fromOklab(lab) * alpha, alpha);
+}
+`;
+
+/**
+ * Starts the grid on an element: a canvas inside it (its first), filling it.
+ *
+ * @param {HTMLElement} el The element.
+ * @param {KineticGridConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function kineticGrid(el, config) {
+	const o = { ...KINETIC_DEFAULTS, ...config };
+	const speed = Math.max(0, o.speed);
+	const size = Math.max(0.25, o.size);
+	/** A CSS colour in Oklab. */
+	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
+	let [line, pulse] = gridColors(config).map(lab);
+	const start = frameNow();
+	/** The canvas's height over its width. */
+	let aspect = 1;
+
+	const { stage, stop } = createStage(el, {
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		still: speed <= 0,
+		setup({ set }) {
+			set({
+				cols: Math.max(1, o.cols),
+				rest: o.rest,
+				height: WAVE.amp * size * Math.min(1.6, Math.max(0, o.strength)),
+				wave: [WAVE.speed * size, (2 * Math.PI) / (WAVE.wavelength * size), WAVE.sigma * size, WAVE.spread * size],
+				core: WAVE.core * size,
+				bg: o.background && o.background !== 'transparent' ? [...lab(o.background), 1] : [0, 0, 0, 0],
+			});
+		},
+		resize({ set, canvas, ratio }) {
+			aspect = canvas.height / canvas.width;
+			set({ width: o.width * ratio, ratio, quiet: quietUniform(config.quiet, canvas.width / canvas.height) });
+		},
+		frame({ set }, now) {
+			set({ ...gridRipples(((now - start) / 1000) * speed, { ...o, size }, aspect), line, pulse });
+		},
+	});
+	if (!stage) return stop;
+
+	const unwatch = watchColors(el, (next) => {
+		[line, pulse] = gridColors({ colors: next.glint ? [next.colors[0], next.glint] : next.colors }).map(lab);
+		if (stage.still) stage.redraw();
+	});
+	return () => {
+		stop();
+		unwatch();
+	};
 }

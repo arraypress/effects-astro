@@ -9,15 +9,15 @@
  * The colours change by setting the element's `data-colors` attribute to
  * JSON `{ "colors": [hex, …] }` (see `setColors` in the package index).
  *
- * Needs WebGL 2; without it (and with prefers-reduced-motion) the canvas
+ * Needs WebGPU; without it (and with prefers-reduced-motion) the canvas
  * is removed and nothing is drawn.
  */
 
 import { createStage } from './stage.js';
-import { parseColor } from './color.js';
+import { createFluid, stir } from './fluid.js';
 import { prefersReducedMotion } from './device.js';
 import { watchColors } from './mount.js';
-import { createFluid, stir } from './fluid.js';
+import { parseColor } from './color.js';
 import { PALETTES, pickColors } from './palettes.js';
 
 /**
@@ -38,25 +38,6 @@ import { PALETTES, pickColors } from './palettes.js';
  * @property {string} [ignore] Clicks on these are theirs, not the ink's (default: links, buttons, form fields, `[data-effect-ignore]`).
  */
 
-/** Shows the ink: its colour at full strength, as opaque as there is ink. */
-const SHOW = `
-precision highp float;
-uniform vec2 uRes;
-uniform sampler2D uDye;
-uniform float uOpacity;
-uniform float uDark;
-void main() {
-	vec3 dye = texture2D(uDye, gl_FragCoord.xy / uRes).rgb;
-	float ink = max(dye.r, max(dye.g, dye.b));
-	float cover = (1.0 - exp(-ink * 2.5)) * uOpacity;
-	vec3 colour = dye / max(ink, 1e-4);
-	// dark ink: the dye was laid as the colour's opposite; turn it back
-	colour = mix(colour, 1.0 - colour, uDark);
-	// Premultiplied, as the canvas composites.
-	gl_FragColor = vec4(colour * cover, cover);
-}
-`;
-
 /** How long after it starts the first drop of its own falls, seconds. */
 const FIRST_DROP = 0.4;
 
@@ -68,7 +49,7 @@ const FIRST_DROP = 0.4;
  * @param {boolean} dark Whether the ink is dark.
  * @returns {import('./color.js').Rgb[]} The dyes.
  */
-export function inkDyes(colors, dark) {
+function inkDyes(colors, dark) {
 	return colors.map(parseColor).map((c) => (dark ? /** @type {import('./color.js').Rgb} */ (c.map((v) => 1 - v)) : c));
 }
 
@@ -81,7 +62,7 @@ export function inkDyes(colors, dark) {
  *   Whether it is dark ink, its strongest cover, the seconds between drops of its own (0 for none), and what
  *   `createFluid` and `stir` take.
  */
-export function inkSettings(config) {
+function inkSettings(config) {
 	const dark = config.dark === true;
 	return {
 		dark,
@@ -109,7 +90,7 @@ export function inkSettings(config) {
  * @param {(x: number, y: number) => void} drop Drops ink at a point, 0–1 across and up.
  * @returns {(dt: number) => void} Call it each frame with the seconds since the last.
  */
-export function idleDrops(idle, drop) {
+function idleDrops(idle, drop) {
 	let until = Math.min(idle, FIRST_DROP);
 	return (dt) => {
 		if (!(idle > 0 && dt > 0 && (until -= dt) <= 0)) return;
@@ -117,6 +98,21 @@ export function idleDrops(idle, drop) {
 		drop(0.15 + Math.random() * 0.7, 0.15 + Math.random() * 0.7);
 	};
 }
+
+/** Shows the ink: its colour at full strength, as opaque as there is ink. */
+const SHOW = `
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// the fluid's y runs up
+	let laid = textureSampleLevel(dye, dyeSampler, vec2f(pos.x, u.res.y - pos.y) / u.res, 0.0).rgb;
+	let ink = max(laid.r, max(laid.g, laid.b));
+	let cover = (1.0 - exp(-ink * 2.5)) * u.opacity;
+	var colour = laid / max(ink, 1e-4);
+	// dark ink: the dye was laid as the colour's opposite; turn it back
+	colour = mix(colour, 1.0 - colour, u.dark);
+	// Premultiplied, as the canvas composites.
+	return vec4f(colour * cover, cover);
+}
+`;
 
 /**
  * Starts ink on an element: a transparent canvas inside it, filling it.
@@ -131,41 +127,41 @@ export function ink(el, config) {
 		el.querySelector('canvas')?.remove();
 		return () => {};
 	}
-	/** @type {import('./fluid.js').Fluid | null} */
-	let fluid = null;
+	const o = inkSettings(config);
+	/** @type {import('./fluid.js').Fluid} */
+	let fluid;
 	/** @type {ReturnType<typeof stir> | null} */
 	let stirrer = null;
-	const o = inkSettings(config);
 	const drip = idleDrops(o.idle, (x, y) => stirrer?.bloom(x, y));
 
 	const { stage, stop } = createStage(el, {
-		fragment: SHOW,
+		shader: SHOW,
+		uniforms: { opacity: 'f32', dark: 'f32' },
+		textures: { dye: 'linear' },
 		scale: 0.5,
-		webgl1: false,
-		setup({ gl, uniform, program }) {
-			fluid = gl instanceof WebGL2RenderingContext ? createFluid(gl, o.fluid) : null;
-			if (!fluid) return false;
-			gl.useProgram(program);
-			gl.uniform1i(uniform('uDye'), 3);
-			gl.uniform1f(uniform('uOpacity'), o.opacity);
-			gl.uniform1f(uniform('uDark'), o.dark ? 1 : 0);
-			const s = stir(fluid, el, o.stir);
-			stirrer = s;
-			return () => s.destroy();
+		async setup({ gpu, set, keep }) {
+			set({ opacity: o.opacity, dark: o.dark });
+			fluid = keep(await createFluid(gpu, o.fluid));
+			const pointer = (stirrer = stir(fluid, el, o.stir));
+			return () => pointer.destroy();
 		},
 		resize({ canvas }) {
-			fluid?.resize(canvas.width / canvas.height);
+			fluid.resize(canvas.width / canvas.height);
 		},
-		update(_stage, _now, dt) {
-			stirrer?.update(dt);
+		update({ encoder, bind }, _now, dt) {
+			if (dt > 0) stirrer?.update(dt);
 			drip(dt);
-			if (dt > 0) fluid?.step(dt);
-			fluid?.bind(3, 4);
+			fluid.step(encoder, dt);
+			bind({ dye: fluid.dye() });
 		},
 	});
 	if (!stage) return stop;
 
-	const unwatch = watchColors(el, (next) => stirrer?.setColors(inkDyes(next.colors, o.dark)));
+	const unwatch = watchColors(el, (next) => {
+		// kept, for a fluid made again on a new device
+		o.stir.colors = inkDyes(next.colors, o.dark);
+		stirrer?.setColors(o.stir.colors);
+	});
 	return () => {
 		stop();
 		unwatch();

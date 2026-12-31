@@ -5,29 +5,31 @@
  * synthwave.
  */
 
-import { SHADER_BACKGROUND_GLSL } from './common.js';
+import { SHADER_BACKGROUND_WGSL } from './common.js';
 
-/** The grid shader background's fragment shader. */
-export const GRID = `${SHADER_BACKGROUND_GLSL}
-void main(){
-	vec2 uv=gl_FragCoord.xy/uRes;
-	float ar=uRes.x/uRes.y;
-	float horizon=.62;
-	vec3 col=vec3(0.);
-	if(uv.y<horizon){
-		float z=(horizon-uv.y)+.015;
-		float pz=1./z;
-		vec2 g=vec2((uv.x-.5)*ar*pz*.9,pz*.5+uTime*1.1);
-		float dx=abs(fract(g.x+.5)-.5);
-		float dy=abs(fract(g.y+.5)-.5);
-		float fog=smoothstep(.0,.45,z);
-		float line=(.022/(dx+.018)+.022/(dy+.018))*.5;
-		col+=uColor1*line*fog*.85;
+/** The grid shader background: its fragment shader (WGSL) and the settings it reads. */
+export const GRID = {
+	uniforms: { time: 'f32', colors: 'array<vec3f, 4>', intensity: 'f32' },
+	shader: `${SHADER_BACKGROUND_WGSL}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let uv = fromBottom(pos) / u.res;
+	let ar = u.res.x / u.res.y;
+	let horizon = 0.62;
+	var col = vec3f(0.0);
+	if (uv.y < horizon) {
+		let z = (horizon - uv.y) + 0.015;
+		let pz = 1.0 / z;
+		let g = vec2f((uv.x - 0.5) * ar * pz * 0.9, pz * 0.5 + u.time * 1.1);
+		let dx = abs(fract(g.x + 0.5) - 0.5);
+		let dy = abs(fract(g.y + 0.5) - 0.5);
+		let fog = smoothstep(0.0, 0.45, z);
+		let line = (0.022 / (dx + 0.018) + 0.022 / (dy + 0.018)) * 0.5;
+		col += u.colors[0] * line * fog * 0.85;
 	}
-	col+=uColor2*exp(-abs(uv.y-horizon)*22.)*.55;
-	col+=uColor3*exp(-abs(uv.y-horizon)*5.)*.10;
-	col*=uIntensity;
-	float a=clamp(max(max(col.r,col.g),col.b)*1.35,0.,1.);
-	gl_FragColor = premultiply(vec4(col,a));
+	col += u.colors[1] * exp(-abs(uv.y - horizon) * 22.0) * 0.55;
+	col += u.colors[2] * exp(-abs(uv.y - horizon) * 5.0) * 0.10;
+	col *= u.intensity;
+	return premultiply(col, max(max(col.r, col.g), col.b) * 1.35);
 }
-`;
+`,
+};

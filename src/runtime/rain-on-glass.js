@@ -9,19 +9,20 @@
  * into bokeh. The pointer wipes a clear patch that fogs back over.
  *
  * Transparent until the photo has loaded, then fading in over the `<img>`
- * under it (the component's), which is what shows without WebGL. With
+ * under it (the component's), which is what shows without WebGPU. With
  * reduced motion it is one still frame, drops and all.
  */
 
 import { createStage } from './stage.js';
+import { gpuBytes, gpuImage } from './texture.js';
+import { backdrop } from './rain-on-glass/backdrop.js';
+import { SHADER, TEXTURES, UNIFORMS } from './rain-on-glass/shader.js';
 import { parseColor } from './color.js';
-import { trail } from './pointer.js';
+import { coverScale, loadImage } from './image.js';
 import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
-import { loadImage, imageTexture, coverScale } from './image.js';
-import { backdrop } from './rain-on-glass/backdrop.js';
+import { trail } from './pointer.js';
 import { createWipe } from './rain-on-glass/wipe.js';
-import { FRAG } from './rain-on-glass/shader.js';
 import { frameNow } from './loop.js';
 
 /**
@@ -43,9 +44,9 @@ import { frameNow } from './loop.js';
  *
  * @type {Readonly<Required<Omit<RainOnGlassConfig, 'src' | 'colors' | 'palette'>>>}
  */
-export const RAIN_DEFAULTS = Object.freeze({ rain: 0.6, blur: 0.6, fog: 0.5, speed: 1, interactive: true, tint: '#a3b8cc', bokeh: 0.6 });
+const RAIN_DEFAULTS = Object.freeze({ rain: 0.6, blur: 0.6, fog: 0.5, speed: 1, interactive: true, tint: '#a3b8cc', bokeh: 0.6 });
 /** CSS pixels to a unit of glass, the scale the drops are sized in. */
-export const UNIT = 720;
+const UNIT = 720;
 /** Seconds into the rain the first frame is, so it opens mid-shower; and the moment the still frame shows. */
 const OPENING = 40;
 /** The wiping brush's radius, CSS pixels. */
@@ -63,7 +64,7 @@ const LARGEST = 2560;
  * @param {RainOnGlassConfig} config The settings given.
  * @returns {typeof RAIN_DEFAULTS & RainOnGlassConfig} The settings to draw with.
  */
-export function rainSettings(config) {
+function rainSettings(config) {
 	const d = RAIN_DEFAULTS;
 	return {
 		...config,
@@ -97,7 +98,7 @@ export function rainSettings(config) {
  * @param {ReturnType<typeof rainSettings>} settings The settings, filled in.
  * @returns {Pane} The glass.
  */
-export function rainPane(el, { interactive, speed }) {
+function rainPane(el, { interactive, speed }) {
 	const strokes = trail(el, { step: 0.01, max: 24 });
 	const start = frameNow();
 	let wipe = createWipe(1, 1);
@@ -123,132 +124,12 @@ export function rainPane(el, { interactive, speed }) {
 }
 
 /**
- * Starts rain on glass on an element: a canvas inside it, filling it.
- *
- * @param {HTMLElement} el The element (its first canvas is drawn into).
- * @param {RainOnGlassConfig} config The settings.
- * @returns {() => void} Stops it.
- */
-export function rainOnGlass(el, config) {
-	const c = rainSettings(config);
-	const pane = rainPane(el, c);
-	let colors = pickColors(config, []);
-	/** @type {HTMLImageElement | null} */
-	let photo = null;
-	/** @type {WebGLTexture | null} */
-	let softTexture = null;
-	/** @type {WebGLTexture | null} */
-	let photoTexture = null;
-	/** @type {WebGLTexture | null} */
-	let wipeTexture = null;
-	/** Where the glass is wiped. */
-	let wipe = createWipe(1, 1);
-	let stopped = false;
-
-	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
-		setup({ gl, uniform }) {
-			gl.uniform1i(uniform('uPhoto'), 0);
-			gl.uniform1i(uniform('uSoft'), 1);
-			gl.uniform1i(uniform('uWipe'), 2);
-			gl.uniform1f(uniform('uRain'), c.rain);
-			gl.uniform1f(uniform('uFog'), c.fog);
-			gl.uniform1f(uniform('uClearBias'), 0.5 + c.blur * 1.5);
-			gl.uniform3fv(uniform('uTint'), parseColor(c.tint));
-			gl.activeTexture(gl.TEXTURE2);
-			wipeTexture = gl.createTexture();
-			gl.bindTexture(gl.TEXTURE_2D, wipeTexture);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-			return () => [photoTexture, softTexture, wipeTexture].forEach((t) => gl.deleteTexture(t));
-		},
-		resize(s) {
-			s.gl.uniform1f(s.uniform('uUnit'), s.ratio * UNIT);
-			fit(s);
-			wipe = pane.refog(s.canvas);
-			upload(s.gl, true);
-		},
-		uniforms({ gl, uniform, still }, now, dt) {
-			const show = photo ? pane.fade(dt, still) : 0;
-			if (show === 1) el.dataset.drawn = '';
-			if (pane.step(dt, still)) upload(gl, false);
-			gl.uniform1f(uniform('uTime'), pane.time(now, still));
-			gl.uniform1f(uniform('uShow'), show);
-		},
-	});
-	if (!stage) return stop;
-	const { gl } = stage;
-
-	/**
-	 * Sets how the photo is cropped to cover the canvas, once it has loaded.
-	 *
-	 * @param {import('./stage.js').Stage} s The stage.
-	 */
-	function fit(s) {
-		if (!photo) return;
-		s.gl.useProgram(s.program);
-		s.gl.uniform2fv(s.uniform('uCover'), coverScale(photo.width / photo.height, s.canvas.width / s.canvas.height));
-	}
-
-	/**
-	 * Puts the wipe grid on the GPU.
-	 *
-	 * @param {import('./gl.js').GL} gl The context.
-	 * @param {boolean} fresh The grid is new (a new size): allocate the texture again.
-	 */
-	function upload(gl, fresh) {
-		gl.activeTexture(gl.TEXTURE2);
-		gl.bindTexture(gl.TEXTURE_2D, wipeTexture);
-		gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-		if (fresh) gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, wipe.width, wipe.height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, wipe.bytes);
-		else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, wipe.width, wipe.height, gl.LUMINANCE, gl.UNSIGNED_BYTE, wipe.bytes);
-	}
-
-	/** Makes the soft, bokeh'd copy of the photo in the current colours and puts it on the GPU. */
-	function soften() {
-		if (!photo) return;
-		gl.activeTexture(gl.TEXTURE1);
-		gl.deleteTexture(softTexture);
-		softTexture = imageTexture(gl, backdrop(photo, { ...c, colors }));
-	}
-
-	loadImage(config.src)
-		.then((img) => {
-			if (stopped) return;
-			photo = img;
-			gl.activeTexture(gl.TEXTURE0);
-			photoTexture = imageTexture(gl, photoCopy(img), { mipmap: true });
-			soften();
-			fit(stage);
-			if (stage.still) stage.redraw();
-		})
-		.catch((error) => {
-			console.warn('[effects-astro]', error);
-			stop();
-		});
-
-	const unwatch = watchColors(el, (next) => {
-		colors = next.colors;
-		soften();
-		if (stage.still) stage.redraw();
-	});
-	return () => {
-		stopped = true;
-		stop();
-		unwatch();
-		delete el.dataset.drawn;
-	};
-}
-
-/**
  * The photo as it is put on the GPU: itself, or a copy scaled down on a canvas when it is larger than any screen needs.
  *
  * @param {HTMLImageElement} photo The photo.
  * @returns {HTMLImageElement | HTMLCanvasElement} It, or its smaller copy.
  */
-export function photoCopy(photo) {
+function photoCopy(photo) {
 	const scale = LARGEST / Math.max(photo.width, photo.height);
 	if (scale >= 1) return photo;
 	const canvas = document.createElement('canvas');
@@ -266,4 +147,75 @@ export function photoCopy(photo) {
  */
 function clamp01(n) {
 	return Math.min(1, Math.max(0, n));
+}
+
+/** @typedef {import('./texture.js').Bytes} Bytes */
+
+/**
+ * Starts rain on glass on an element: a canvas inside it, filling it.
+ *
+ * @param {HTMLElement} el The element (its first canvas is drawn into).
+ * @param {RainOnGlassConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function rainOnGlass(el, config) {
+	const c = rainSettings(config);
+	const pane = rainPane(el, c);
+	let colors = pickColors(config, []);
+	/** The photo, loaded once whatever happens to the device. */
+	/** @type {Promise<HTMLImageElement> | null} */
+	let loading = null;
+	let photoAspect = 1;
+	/** Where the glass is wiped: the grid, and its picture on the device there is now. */
+	let wipe = /** @type {import('./rain-on-glass/wipe.js').Wipe | null} */ (null);
+	let wiped = /** @type {Bytes | null} */ (null);
+	/** Makes the photo's soft copy again, in the colours there are now; null while there is no device. */
+	let soften = /** @type {(() => void) | null} */ (null);
+
+	const { stage, stop } = createStage(el, {
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: TEXTURES,
+		async setup({ gpu, set, bind, keep }) {
+			set({ rain: c.rain, fog: c.fog, clearBias: 0.5 + c.blur * 1.5, tint: parseColor(c.tint) });
+			const photo = await (loading ??= loadImage(c.src));
+			photoAspect = photo.width / photo.height;
+			const sharp = keep(await gpuImage(gpu, photoCopy(photo), { mipmap: true }));
+			const soft = keep(gpuBytes(gpu));
+			soften = () => {
+				const { data, width, height } = backdrop(photo, { ...c, colors });
+				soft.write(data, width, height);
+			};
+			soften();
+			wiped = keep(gpuBytes(gpu, { channels: 1 }));
+			bind({ photo: sharp.view, softCopy: soft.view, wiped: wiped.view });
+			return () => {
+				soften = null;
+				// the canvas is clear again: the photo under it shows
+				delete el.dataset.drawn;
+			};
+		},
+		resize({ set, bind, canvas, ratio }) {
+			set({ unit: ratio * UNIT, cover: coverScale(photoAspect, canvas.width / canvas.height) });
+			wipe = pane.refog(canvas);
+			if (wiped?.write(wipe.bytes, wipe.width, wipe.height)) bind({ wiped: wiped.view });
+		},
+		frame({ set, still }, now, dt) {
+			const show = pane.fade(dt, still);
+			if (show === 1 && !('drawn' in el.dataset)) el.dataset.drawn = '';
+			if (pane.step(dt, still) && wipe) wiped?.write(wipe.bytes, wipe.width, wipe.height);
+			set({ time: pane.time(now, still), show });
+		},
+	});
+	if (!stage) return stop;
+
+	const unwatch = watchColors(el, (next) => {
+		colors = next.colors;
+		soften?.();
+		if (stage.still) stage.redraw();
+	});
+	return () => {
+		stop();
+		unwatch();
+	};
 }

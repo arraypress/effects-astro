@@ -16,7 +16,7 @@
  *
  * Clear where the cells are empty (or the `background` colour), so it lays
  * over any ground. A `quiet` area thins the type behind copy. Without
- * WebGL nothing is drawn; with prefers-reduced-motion it is one still frame.
+ * WebGPU nothing is drawn; with prefers-reduced-motion it is one still frame.
  *
  * After `ascii_noise_bg`, a Processing sketch shared with the owner
  * (2026-11-20): the noise, the warp, the tunings and the ramps are its;
@@ -27,13 +27,13 @@
  */
 
 import { createStage } from './stage.js';
-import { GLSL_GRADIENT_NOISE, GLSL_NOISE_FIELD, noiseField } from './hash-noise.js';
-import { GLSL_OKLAB, parseColor, toOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
-import { GLSL_GLYPHS, GLYPH_SETS, createGlyphs } from './glyphs.js';
+import { WGSL_GLYPHS, gpuGlyphs, GLYPH_SETS } from './glyphs.js';
+import { WGSL_GRADIENT_NOISE, WGSL_NOISE_FIELD, WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { noiseField } from './hash-noise.js';
+import { pickColors } from './palettes.js';
 
 /** The warped field (./hash-noise.js), as 0.10.0 exported it from here. */
 export { noiseField };
@@ -111,46 +111,6 @@ export function rampOf(glyphs = NOISE_DEFAULTS.glyphs) {
 	return chars.length > 1 ? chars : [...NOISE_RAMPS.ascii];
 }
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform vec2 uCell;
-uniform float uTime;
-uniform float uScale;
-uniform float uContrast;
-uniform float uBrightness;
-uniform vec2 uDrift;
-uniform float uEvolve;
-uniform vec2 uOffset;
-uniform vec3 uLo;
-uniform vec3 uHi;
-uniform vec4 uBg;
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_GLYPHS}
-${GLSL_GRADIENT_NOISE}
-${GLSL_NOISE_FIELD}
-
-void main() {
-	// Cells counted from the top left, as the text still lays them.
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 cell = floor(px / uCell);
-	vec2 centre = (cell + 0.5) * uCell;
-	// The field in widths, so its features keep their size whatever the shape.
-	vec2 p = (centre / uRes.x) * uScale + uOffset + uDrift * uTime;
-	float v = noiseField(p, uEvolve * uTime, uTime);
-	v = clamp((v - 0.5) * uContrast + 0.5 + uBrightness, 0.0, 1.0);
-	vec2 q = vec2(centre.x - 0.5 * uRes.x, 0.5 * uRes.y - centre.y) / uRes.y;
-	v *= mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-	float last = uGlyphCount - 1.0;
-	float index = min(floor(v * uGlyphCount), last);
-	float k = index / last;
-	float a = glyph(vec2(fract(px.x / uCell.x), 1.0 - fract(px.y / uCell.y)), k);
-	vec3 col = fromOklab(mix(uLo, uHi, k));
-	gl_FragColor = vec4(col * a + uBg.rgb * uBg.a * (1.0 - a), a + uBg.a * (1.0 - a));
-}
-`;
-
 /**
  * One frame as ramp indices: what the shader draws, cell for cell, on a
  * target exactly `cols` by `rows` cells.
@@ -198,6 +158,64 @@ export function noiseColors(config) {
 	return [colors[0], colors[colors.length - 1]];
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	/** A character cell, canvas px. */
+	cell: 'vec2f',
+	/** How many glyphs the ramp holds. */
+	count: 'f32',
+	/** Seconds, at the effect's speed. */
+	time: 'f32',
+	/** Noise features across the width. */
+	scale: 'f32',
+	/** How hard the edges are. */
+	contrast: 'f32',
+	/** Shifts the whole field. */
+	brightness: 'f32',
+	/** How fast the sample window pans, widths a second. */
+	drift: 'vec2f',
+	/** How fast the shapes morph. */
+	evolve: 'f32',
+	/** Where the sample window starts. */
+	offset: 'vec2f',
+	/** The quietest cells' colour, Oklab. */
+	lo: 'vec3f',
+	/** The loudest's, Oklab. */
+	hi: 'vec3f',
+	/** The ground behind the type, sRGB and its opacity; all 0 for none. */
+	bg: 'vec4f',
+	/** The quiet area, as `quietUniform` gives it. */
+	quiet: 'vec4f',
+};
+
+/** The shader: the field at the middle of a pixel's cell, and the character that stands for it. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_GLYPHS}
+${WGSL_GRADIENT_NOISE}
+${WGSL_NOISE_FIELD}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// Cells counted from the top left, as the text still lays them.
+	let px = pos.xy;
+	let cell = floor(px / u.cell);
+	let centre = (cell + 0.5) * u.cell;
+	// The field in widths, so its features keep their size whatever the shape.
+	let p = (centre / u.res.x) * u.scale + u.offset + u.drift * u.time;
+	var v = noiseField(p, u.evolve * u.time, u.time);
+	v = clamp((v - 0.5) * u.contrast + 0.5 + u.brightness, 0.0, 1.0);
+	let q = vec2f(centre.x - 0.5 * u.res.x, 0.5 * u.res.y - centre.y) / u.res.y;
+	v *= mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+	let last = u.count - 1.0;
+	let index = min(floor(v * u.count), last);
+	let k = index / last;
+	let a = glyph(fract(px / u.cell), k, u.count);
+	let col = fromOklab(mix(u.lo, u.hi, k));
+	return vec4f(col * a + u.bg.rgb * u.bg.a * (1.0 - a), a + u.bg.a * (1.0 - a));
+}
+`;
+
 /**
  * Starts the noise on an element: a canvas inside it (its first), filling
  * it. With a `font`, the font is loaded before the glyphs are drawn.
@@ -207,61 +225,38 @@ export function noiseColors(config) {
  * @returns {() => void} Stops it.
  */
 export function asciiNoise(el, config) {
-	let stop = () => {};
-	let stopped = false;
-	const ramp = rampOf(config.glyphs);
-	/** Starts the stage, unless it was stopped while the font loaded. */
-	const begin = () => {
-		if (!stopped) stop = run(el, config, ramp);
-	};
-	if (config.font && typeof document !== 'undefined' && document.fonts) document.fonts.load(`48px ${config.font}`, ramp.join('')).then(begin, begin);
-	else begin();
-	return () => {
-		stopped = true;
-		stop();
-	};
-}
-
-/**
- * The stage itself, once the font is ready.
- *
- * @param {HTMLElement} el The element.
- * @param {AsciiNoiseConfig} config The settings.
- * @param {string[]} ramp The characters.
- * @returns {() => void} Stops it.
- */
-function run(el, config, ramp) {
 	const o = { ...NOISE_DEFAULTS, ...config };
 	const speed = config.speed ?? 1;
+	/** A CSS colour in Oklab. */
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let [lo, hi] = noiseColors(config).map(lab);
-	const bg = config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0];
 	const start = frameNow();
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: { glyphs: 'linear' },
 		still: speed <= 0,
-		setup({ gl, uniform }) {
-			const { count } = createGlyphs(gl, ramp.join(''), { unit: 0, font: config.font, aspect: o.aspect });
-			gl.uniform1i(uniform('uGlyphs'), 0);
-			gl.uniform1f(uniform('uGlyphCount'), count);
-			gl.uniform1f(uniform('uScale'), o.scale);
-			gl.uniform1f(uniform('uContrast'), o.contrast);
-			gl.uniform1f(uniform('uBrightness'), o.brightness);
-			gl.uniform2f(uniform('uDrift'), o.drift[0], o.drift[1]);
-			gl.uniform1f(uniform('uEvolve'), o.evolve);
-			gl.uniform2f(uniform('uOffset'), ...(config.offset ?? [0, 0]));
-			gl.uniform4f(uniform('uBg'), bg[0], bg[1], bg[2], bg[3]);
+		async setup({ gpu, set, bind, keep }) {
+			const strip = keep(await gpuGlyphs(gpu, rampOf(config.glyphs).join(''), { font: config.font, aspect: o.aspect }));
+			bind({ glyphs: strip.view });
+			set({
+				count: strip.count,
+				scale: o.scale,
+				contrast: o.contrast,
+				brightness: o.brightness,
+				drift: o.drift,
+				evolve: o.evolve,
+				offset: config.offset ?? [0, 0],
+				bg: config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0],
+			});
 		},
-		resize({ gl, uniform, canvas, ratio }) {
+		resize({ set, canvas, ratio }) {
 			const w = config.cols ? canvas.width / config.cols : (config.cell ?? 14) * ratio * o.aspect;
-			gl.uniform2f(uniform('uCell'), w, w / o.aspect);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
+			set({ cell: [w, w / o.aspect], quiet: quietUniform(config.quiet, canvas.width / canvas.height) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, speed));
-			gl.uniform3f(uniform('uLo'), lo[0], lo[1], lo[2]);
-			gl.uniform3f(uniform('uHi'), hi[0], hi[1], hi[2]);
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, speed), lo, hi });
 		},
 	});
 	if (!stage) return stop;

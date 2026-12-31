@@ -33,31 +33,25 @@ export interface PhotoBokehConfig {
 }
 
 /** The settings' defaults, shared by the shader and the JS twin. */
-export declare const BOKEH_DEFAULTS: Required<Omit<PhotoBokehConfig, 'src' | 'speed' | 'quiet'>>;
+export const BOKEH_DEFAULTS: Required<Omit<PhotoBokehConfig, 'src' | 'speed' | 'quiet'>>;
 
 /** The most lights the shader draws. */
-export declare const MAX_DISCS: number;
+export const MAX_DISCS: number;
 
 /** Where the plane of focus is at a time: a depth from 0 (far) to 1 (near). */
-export declare function focusAt(config: Partial<PhotoBokehConfig>, t: number): number;
+export function focusAt(config: Partial<PhotoBokehConfig>, t: number): number;
 
 /** How soft a point at a depth is at a time: the blur's radius, a share of the height. */
-export declare function blurAt(config: Partial<PhotoBokehConfig>, depth: number, t: number): number;
+export function blurAt(config: Partial<PhotoBokehConfig>, depth: number, t: number): number;
 
 /** Where an out-of-focus light is at a time: its centre (0–1 of the frame) and radius (heights). */
-export declare function discAt(config: Partial<PhotoBokehConfig>, i: number, t: number): { x: number; y: number; r: number };
+export function discAt(config: Partial<PhotoBokehConfig>, i: number, t: number): { x: number; y: number; r: number };
 
 /** The photo's brightest, most coloured pixels (from RGBA 0–255), lightened, for the lights' tints. */
-export declare function highlightTints(rgba: ArrayLike<number>): [number, number, number][];
+export function highlightTints(rgba: ArrayLike<number>): [number, number, number][];
 
-/** The settings, filled with the defaults. */
-export declare function bokehSettings(config: Partial<PhotoBokehConfig>): typeof BOKEH_DEFAULTS & { speed: number } & Partial<PhotoBokehConfig>;
-
-/** The lights' tints for a loaded photo, from a small copy of it: four colours, 0–1. */
-export declare function photoTints(image: CanvasImageSource): [number, number, number][];
-
-/** A CSS `background` that stands in before the shader starts and without WebGL: the photo, covering. */
-export declare function photoBokehStill(config: Pick<PhotoBokehConfig, 'src'>): string;
+/** A CSS `background` that stands in before the shader starts and without WebGPU: the photo, covering. */
+export function photoBokehStill(config: Pick<PhotoBokehConfig, 'src'>): string;
 
 /** Starts the rack focus on an element (its first canvas). Returns a function that stops it. */
-export declare function photoBokeh(el: HTMLElement, config: PhotoBokehConfig): () => void;
+export function photoBokeh(el: HTMLElement, config: PhotoBokehConfig): () => void;

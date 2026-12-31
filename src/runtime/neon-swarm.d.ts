@@ -1,5 +1,5 @@
 import type { PaletteName } from './palettes.js';
-import type { Mask, ShapeSource } from './shape.js';
+import type { Mask } from './shape.js';
 
 export interface NeonSwarmConfig {
 	/** A word (or a character) to gather the swarm into. */
@@ -28,9 +28,6 @@ export interface NeonSwarmConfig {
 	scatter?: number;
 }
 
-/** How many times each particle is drawn along its path a frame. */
-export const STAMPS: number;
-
 /** The settings, filled with the defaults; `count` halved on phones. */
 export interface NeonSwarmSettings {
 	colors: string[];
@@ -43,15 +40,6 @@ export interface NeonSwarmSettings {
 	scatter: number;
 }
 
-/** Fills the settings with the defaults. */
-export function swarmSettings(config: NeonSwarmConfig): NeonSwarmSettings;
-
-/** The shape the swarm gathers into, for `drawShape`. */
-export function swarmShape(config: NeonSwarmConfig): ShapeSource;
-
-/** The faint wash behind the shape: its middle (0–1, y up) and its reach, in heights. */
-export function swarmWash(area: { x: number; y: number; width: number; height: number }, aspect: number): [number, number, number];
-
 /** The flock: its particles, their homes on the shape, and where they are now. */
 export interface NeonFlock {
 	/** Whether it has a shape to hold yet. */
@@ -63,9 +51,6 @@ export interface NeonFlock {
 	/** What to draw: each particle `STAMPS` times along the way it came in the last `dt` seconds. Four numbers each: where it is (in heights, y up), a seed and its speed. */
 	stamps(dt: number): Float32Array;
 }
-
-/** A flock with no shape yet. */
-export function neonFlock(settings: NeonSwarmSettings): NeonFlock;
 
 /** Starts a neon swarm in `el`'s canvas. Returns a function that stops it. */
 export function neonSwarm(el: HTMLElement, config: NeonSwarmConfig): () => void;

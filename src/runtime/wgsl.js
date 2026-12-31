@@ -1,12 +1,14 @@
 /**
  * @module @arraypress/effects-astro/wgsl
  *
- * The shader pieces more than one effect uses, in WGSL: the twins of the
- * `GLSL_*` pieces in ./color.js, ./hash-noise.js, ./glsl.js, ./bayer.js and
- * ./image.js, whose JavaScript halves are still where they were. Same names,
- * same arguments, but a piece that read a uniform of its own takes it as its
- * last argument instead.
+ * The shader pieces more than one effect uses, in WGSL, with the JavaScript
+ * that feeds them. Several are also functions here, for a still or a test:
+ * the colours in ./color.js, the noise in ./hash-noise.js, the dither in
+ * ./bayer.js and the crop in ./image.js. A piece that reads a setting takes
+ * it as its last argument.
  */
+
+import { parseColor, toOklab } from './color.js';
 
 /** WGSL: `toOklab`, `fromOklab` and `oklabMix(a, b, t)`, with sRGB colours in and out. */
 export const WGSL_OKLAB = `
@@ -139,3 +141,28 @@ fn bayer8(cell: vec2f) -> f32 {
 	return bayer2(a) + bayer2(floor(a * 0.5)) * 0.25 + bayer2(floor(a * 0.25)) * 0.0625;
 }
 `;
+
+/**
+ * Three colours as `pal` takes them: in Oklab, so the shader mixes there.
+ * Fewer than three repeat; more are cut to three.
+ *
+ * @param {string[]} colors CSS hex colours.
+ * @returns {Float32Array} Nine channels.
+ */
+export function paletteUniform(colors) {
+	return new Float32Array([0, 1, 2].flatMap((i) => toOklab(parseColor(colors[i % colors.length]))));
+}
+
+/**
+ * A quiet area as `quietOpen` takes it.
+ *
+ * @param {{ x?: number, y?: number, radius?: number, depth?: number } | null | undefined} quiet
+ *   Centre x/y (0–1 from the top left, default the middle), radius (a share
+ *   of the height, default 0.8) and depth (0–1, default 0.72); none for no area.
+ * @param {number} aspect The target's width over height.
+ * @returns {[number, number, number, number]} Centre (centred uv), radius, depth; all 0 for none.
+ */
+export function quietUniform(quiet, aspect) {
+	if (!quiet) return [0, 0, 0, 0];
+	return [((quiet.x ?? 0.5) - 0.5) * aspect, 0.5 - (quiet.y ?? 0.5), quiet.radius ?? 0.8, quiet.depth ?? 0.72];
+}

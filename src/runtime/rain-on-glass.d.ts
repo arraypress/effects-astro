@@ -24,17 +24,8 @@ export interface RainOnGlassConfig {
 	palette?: PaletteName | (string & {});
 }
 
-/** The settings when none are given. */
-export declare const RAIN_DEFAULTS: Readonly<Required<Omit<RainOnGlassConfig, 'src' | 'colors' | 'palette'>>>;
-
-/** CSS pixels to a unit of glass, the scale the drops are sized in. */
-export declare const UNIT: number;
-
 /** The settings with the defaults in, the shares held to 0–1. */
 export type RainSettings = typeof RAIN_DEFAULTS & RainOnGlassConfig;
-
-/** Fills the settings in. */
-export declare function rainSettings(config: RainOnGlassConfig): RainSettings;
 
 /** What moves on the glass, apart from the drops themselves. */
 export interface Pane {
@@ -47,12 +38,6 @@ export interface Pane {
 	/** The rain's clock at a frame's time (ms), seconds. */
 	time(now: number, still: boolean): number;
 }
-
-/** Watches the glass in an element. */
-export declare function rainPane(el: HTMLElement, settings: Pick<RainSettings, 'interactive' | 'speed'>): Pane;
-
-/** The photo as it is put on the GPU: itself, or a smaller copy when it is larger than any screen needs. */
-export declare function photoCopy(photo: HTMLImageElement): HTMLImageElement | HTMLCanvasElement;
 
 /** Starts rain on glass in `el`'s canvas. Returns a function that stops it. */
 export function rainOnGlass(el: HTMLElement, config: RainOnGlassConfig): () => void;

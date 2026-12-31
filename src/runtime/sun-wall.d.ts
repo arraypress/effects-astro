@@ -1,5 +1,3 @@
-type Quiet = { x?: number; y?: number; radius?: number; depth?: number } | null;
-
 /** Blinds or a prism's spectrum. */
 export type SunWallMode = 'blinds' | 'prism';
 
@@ -44,11 +42,14 @@ export interface SunWallConfig {
 	quiet?: Quiet;
 }
 
-export declare const SUN_MODES: readonly SunWallMode[];
-export declare const SUN_DEFAULTS: Required<Omit<SunWallConfig, 'speed' | 'quiet'>>;
-/** The settings, filled with the defaults, with the mode's number. */
-export declare function sunSettings(config: SunWallConfig): typeof SUN_DEFAULTS & { modeIndex: number; speed: number };
-export declare function spectrumRgb(x: number): [number, number, number];
-export declare function blindsAt(config: SunWallConfig, x: number, y: number, aspect: number, time?: number): number;
-export declare function sunWallStill(config: SunWallConfig): string;
-export declare function sunWall(el: HTMLElement, config: SunWallConfig): () => void;
+export const SUN_MODES: readonly SunWallMode[];
+
+export const SUN_DEFAULTS: Required<Omit<SunWallConfig, 'speed' | 'quiet'>>;
+
+export function spectrumRgb(x: number): [number, number, number];
+
+export function blindsAt(config: SunWallConfig, x: number, y: number, aspect: number, time?: number): number;
+
+export function sunWallStill(config: SunWallConfig): string;
+
+export function sunWall(el: HTMLElement, config: SunWallConfig): () => void;

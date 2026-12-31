@@ -1,5 +1,5 @@
 /**
- * @module @arraypress/effects-astro/gpu-texture
+ * @module @arraypress/effects-astro/texture
  *
  * Pictures on the GPU: an image, canvas or video as a texture, with smaller
  * copies of itself (mipmaps) when it is drawn much smaller than it is, or
@@ -10,7 +10,7 @@
  * runs down from the top left everywhere.
  */
 
-import { createPass, onto } from './gpu-pass.js';
+import { createPass, onto } from './pass.js';
 
 /** What pictures are kept as: the bytes they come in, read as they are (the effects work in sRGB, as CSS does). */
 const FORMAT = 'rgba8unorm';

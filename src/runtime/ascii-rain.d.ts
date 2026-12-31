@@ -49,9 +49,6 @@ export interface AsciiRainConfig {
 	font?: string;
 }
 
-/** The default palette: a cool readout, cyan and green, near white where it is brightest. */
-export const COOL: string[];
-
 /** What the shader reads of the settings. */
 export interface RainSettings {
 	/** 0 for the cloud, 1 for the waves. */
@@ -82,12 +79,6 @@ export interface RainSettings {
 	lighting: number;
 }
 
-/** The settings with their defaults, kept to what the shader can take. */
-export function rainSettings(config: AsciiRainConfig): RainSettings;
-
-/** The glyphs' settings with their defaults: the set or characters, and a cell's width over its height. */
-export function rainGlyphs(config: AsciiRainConfig): { glyphs: string; aspect: number };
-
 /** The pointer on the waves, in canvas px from the bottom left. */
 export interface RainPointer {
 	/** Where the ripples are, easing after the pointer. */
@@ -101,9 +92,6 @@ export interface RainPointer {
 	/** Drops a ring where the element is pressed. */
 	drop(press: PointerEvent, canvas: HTMLCanvasElement, time: number): void;
 }
-
-/** Follows the pointer over the waves in `el`. */
-export function rainPointer(el: HTMLElement): RainPointer;
 
 /** Starts ASCII rain in `el`'s canvas (transparent where there is none). Returns a function that stops it. */
 export function asciiRain(el: HTMLElement, config: AsciiRainConfig): () => void;

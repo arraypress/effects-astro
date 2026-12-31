@@ -33,10 +33,10 @@ export interface PixelHorizonConfig {
 }
 
 /** The sides, in the order the shader numbers them. */
-export declare const HORIZON_SIDES: readonly ['bottom', 'left', 'top', 'right'];
+export const HORIZON_SIDES: readonly ['bottom', 'left', 'top', 'right'];
 
 /** The settings' defaults, shared by the shader and `horizonBlocks`. */
-export declare const HORIZON_DEFAULTS: {
+export const HORIZON_DEFAULTS: {
 	side: HorizonSide;
 	block: number;
 	level: number;
@@ -47,17 +47,14 @@ export declare const HORIZON_DEFAULTS: {
 	seed: number;
 };
 
-/** The settings, filled with the defaults, with the side's number. */
-export declare function horizonSettings(config: PixelHorizonConfig): typeof HORIZON_DEFAULTS & { sideIndex: number };
-
 /** One frame block for block on a target exactly `cols` by `rows` blocks: each block's chance and whether it shows. */
-export declare function horizonBlocks(config: PixelHorizonConfig, cols: number, rows: number, time?: number): { chance: number; lit: boolean }[][];
+export function horizonBlocks(config: PixelHorizonConfig, cols: number, rows: number, time?: number): { chance: number; lit: boolean }[][];
 
 /** The two colours as the shader takes them: the fill and the edge's. */
-export declare function horizonColors(config: PixelHorizonConfig): [string, string];
+export function horizonColors(config: PixelHorizonConfig): [string, string];
 
-/** A CSS `background` that stands in for the horizon before the shader starts and without WebGL. */
-export declare function horizonStill(config: PixelHorizonConfig): string;
+/** A CSS `background` that stands in for the horizon before the shader starts and without WebGPU. */
+export function horizonStill(config: PixelHorizonConfig): string;
 
 /** Starts the horizon on an element (its first canvas, one pixel a block). Returns a function that stops it. */
-export declare function pixelHorizon(el: HTMLElement, config: PixelHorizonConfig): () => void;
+export function pixelHorizon(el: HTMLElement, config: PixelHorizonConfig): () => void;

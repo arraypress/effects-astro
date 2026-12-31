@@ -9,22 +9,18 @@
 
 import { MAX_COLORS } from './dot-surface.js';
 
+/** The gradient's type as a uniform, for what `gradientUniform` gives. */
+export const RAMP = `array<vec3f, ${MAX_COLORS}>`;
+
 /**
- * GLSL (ES 1.00): `uniform vec3 uRamp[MAX_COLORS]` (Oklab, from
- * `gradientUniform`), `uniform float uRamps` (how many are set) and
- * `vec3 ramp(float t)`, the gradient at t (0 the first colour, 1 the
- * last), in Oklab.
+ * WGSL: `ramp(t: f32, colours: array<vec3f, MAX_COLORS>, count: f32) ->
+ * vec3f`, the gradient at t (0 the first colour, 1 the last) of `count`
+ * colours, in Oklab.
  */
-export const GLSL_RAMP = `
-uniform vec3 uRamp[${MAX_COLORS}];
-uniform float uRamps;
-vec3 ramp(float t) {
-	float x = clamp(t, 0.0, 1.0) * (uRamps - 1.0);
-	float i = min(floor(x), max(uRamps - 2.0, 0.0));
-	vec3 a = uRamp[0], b = uRamp[0];
-	for (int n = 0; n < ${MAX_COLORS - 1}; n++) {
-		if (float(n) == i) { a = uRamp[n]; b = uRamp[n + 1]; }
-	}
-	return uRamps > 1.0 ? mix(a, b, x - i) : a;
+export const WGSL_RAMP = `
+fn ramp(t: f32, colours: ${RAMP}, count: f32) -> vec3f {
+	let x = clamp(t, 0.0, 1.0) * (count - 1.0);
+	let i = min(floor(x), max(count - 2.0, 0.0));
+	return mix(colours[u32(i)], colours[u32(min(i + 1.0, count - 1.0))], x - i);
 }
 `;

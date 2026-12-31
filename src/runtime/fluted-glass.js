@@ -15,17 +15,17 @@
  * stage light through glass.
  *
  * Opaque: the effect is the whole background of what it fills. Without
- * WebGL it removes its canvas and the element's background shows.
+ * WebGPU it removes its canvas and the element's background shows.
  */
 
 import { createStage } from './stage.js';
+import { WGSL_NOISE } from './wgsl.js';
 import { parseColor } from './color.js';
+import { watchColors } from './mount.js';
+import { frameNow } from './loop.js';
 import { canHover } from './device.js';
 import { pointerIn } from './pointer.js';
-import { watchColors } from './mount.js';
-import { GLSL_NOISE } from './glsl.js';
 import { pickColors } from './palettes.js';
-import { frameNow } from './loop.js';
 
 /**
  * @typedef {object} FlutedGlassConfig
@@ -41,65 +41,6 @@ import { frameNow } from './loop.js';
  * @property {number} [bloom=1] How strong the blooms are.
  */
 
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform vec2 uPtr;
-uniform vec3 uGround;
-uniform vec3 uBloom[3];
-uniform float uStrength;
-uniform vec2 uRibDir;
-uniform float uFrequency;
-uniform float uSoftness;
-uniform float uRefraction;
-uniform float uDispersion;
-uniform float uHighlight;
-${GLSL_NOISE}
-
-// What is behind the glass: the ground and three soft blooms.
-vec3 behind(vec2 uv) {
-	vec2 aspect = vec2(uRes.x / uRes.y, 1.0);
-	vec2 a = (uv - uPtr) * aspect;
-	vec2 b = (uv - vec2(0.3 + 0.2 * sin(uTime * 0.13), 0.65 + 0.15 * cos(uTime * 0.11))) * aspect;
-	vec2 c = (uv - vec2(0.8 + 0.12 * cos(uTime * 0.09), 0.2 + 0.12 * sin(uTime * 0.15))) * aspect;
-	float wa = exp(-dot(a, a) * 11.0) * 0.8;
-	float wb = exp(-dot(b, b) * 6.0) * 0.35;
-	float wc = exp(-dot(c, c) * 7.0) * 0.3;
-	vec3 col = uGround;
-	col = mix(col, uBloom[0], clamp(wa * uStrength, 0.0, 1.0));
-	col = mix(col, uBloom[1], clamp(wb * uStrength, 0.0, 1.0));
-	col = mix(col, uBloom[2], clamp(wc * uStrength, 0.0, 1.0));
-	// Soft shadows drifting through, so the white is never flat and the
-	// flutes have something to bend.
-	col *= 1.0 - 0.14 * smoothstep(0.35, 0.8, noise(uv * vec2(2.2, 1.6) + uTime * 0.03));
-	col *= 1.0 - 0.06 * smoothstep(0.5, 0.9, noise(uv * 5.0 - uTime * 0.05 + 3.0));
-	return col;
-}
-
-void main() {
-	vec2 uv = gl_FragCoord.xy / uRes;
-	float aspect = uRes.x / uRes.y;
-	// Across the flutes, in a square frame centred on the canvas.
-	vec2 centred = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);
-	float across = dot(centred, uRibDir);
-	float cell = (fract(across * uFrequency) - 0.5) * 2.0;
-	// The flute's slope: near flat across the middle, steep at the seams.
-	float slope = sign(cell) * pow(max(abs(cell), 1e-4), mix(8.0, 3.0, uSoftness));
-	float shift = -slope * uRefraction * 0.5 / uFrequency;
-	vec2 refracted = uv + vec2(shift * uRibDir.x / aspect, shift * uRibDir.y);
-	vec2 split = vec2(shift * uRibDir.x / aspect, shift * uRibDir.y) * uDispersion * 0.5;
-	vec3 col = vec3(behind(refracted + split).r, behind(refracted).g, behind(refracted - split).b);
-	// A glossy highlight: Blinn over the flute's slope, stronger where it turns away.
-	float nz = sqrt(1.0 - min(slope * slope, 1.0));
-	float nDotH = max(slope * sin(0.2618) + nz * cos(0.2618), 0.0);
-	float fresnel = 0.04 + 0.96 * pow(1.0 - nz, 5.0);
-	col += pow(nDotH, 24.0) * fresnel * uHighlight * 3.0 + pow(nDotH, 160.0) * uHighlight * 0.25;
-	col += (hash(gl_FragCoord.xy + fract(uTime)) - 0.5) * 0.012;
-	gl_FragColor = vec4(col, 1.0);
-}
-`;
-
 /** The default blooms: blue, cyan, amber. */
 const COLORS = ['#2563eb', '#06b6d4', '#f59e0b'];
 
@@ -110,7 +51,7 @@ const COLORS = ['#2563eb', '#06b6d4', '#f59e0b'];
  * @returns {{ ground: string, ribDir: [number, number], frequency: number, strength: number, refraction: number, dispersion: number, softness: number, highlight: number }}
  *   The settings; `ribDir` is the direction across the flutes (the flutes themselves run at `angle` from vertical).
  */
-export function flutedSettings(config) {
+function flutedSettings(config) {
 	const angle = ((config.angle ?? -35) * Math.PI) / 180;
 	return {
 		ground: config.background ?? '#f4f4f5',
@@ -130,7 +71,7 @@ export function flutedSettings(config) {
  * @param {FlutedGlassConfig} config The settings (`colors`, `palette`).
  * @returns {number[][]} Three colours, 0–1.
  */
-export function flutedBlooms(config) {
+function flutedBlooms(config) {
 	const colors = pickColors(config, COLORS);
 	return [0, 1, 2].map((i) => parseColor(colors[i % colors.length]));
 }
@@ -142,7 +83,7 @@ export function flutedBlooms(config) {
  * @returns {(t: number, still: boolean) => [number, number]} Eases it on a frame, at a time (seconds), and gives where
  *   it is: 0–1 from the bottom left.
  */
-export function flutedPointer(el) {
+function flutedPointer(el) {
 	const ptr = { x: 0.62, y: 0.55 };
 	return (t, still) => {
 		const p = !still && canHover() ? pointerIn(el) : null;
@@ -153,6 +94,71 @@ export function flutedPointer(el) {
 	};
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	ptr: 'vec2f', // the main bloom, 0–1 from the bottom left
+	ground: 'vec3f',
+	bloom: 'array<vec3f, 3>',
+	strength: 'f32',
+	ribDir: 'vec2f',
+	frequency: 'f32',
+	softness: 'f32',
+	refraction: 'f32',
+	dispersion: 'f32',
+	highlight: 'f32',
+};
+
+/** The fragment shader, in WGSL. */
+const SHADER = `
+${WGSL_NOISE}
+
+// What is behind the glass: the ground and three soft blooms.
+fn behind(uv: vec2f) -> vec3f {
+	let aspect = vec2f(u.res.x / u.res.y, 1.0);
+	let a = (uv - u.ptr) * aspect;
+	let b = (uv - vec2f(0.3 + 0.2 * sin(u.time * 0.13), 0.65 + 0.15 * cos(u.time * 0.11))) * aspect;
+	let c = (uv - vec2f(0.8 + 0.12 * cos(u.time * 0.09), 0.2 + 0.12 * sin(u.time * 0.15))) * aspect;
+	let wa = exp(-dot(a, a) * 11.0) * 0.8;
+	let wb = exp(-dot(b, b) * 6.0) * 0.35;
+	let wc = exp(-dot(c, c) * 7.0) * 0.3;
+	var col = u.ground;
+	col = mix(col, u.bloom[0], clamp(wa * u.strength, 0.0, 1.0));
+	col = mix(col, u.bloom[1], clamp(wb * u.strength, 0.0, 1.0));
+	col = mix(col, u.bloom[2], clamp(wc * u.strength, 0.0, 1.0));
+	// Soft shadows drifting through, so the white is never flat and the
+	// flutes have something to bend.
+	col *= 1.0 - 0.14 * smoothstep(0.35, 0.8, noise(uv * vec2f(2.2, 1.6) + u.time * 0.03));
+	col *= 1.0 - 0.06 * smoothstep(0.5, 0.9, noise(uv * 5.0 - u.time * 0.05 + 3.0));
+	return col;
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	// Heights from the bottom, as the blooms and the flutes' slant are measured.
+	let frag = vec2f(pos.x, u.res.y - pos.y);
+	let uv = frag / u.res;
+	let aspect = u.res.x / u.res.y;
+	// Across the flutes, in a square frame centred on the canvas.
+	let centred = vec2f((uv.x - 0.5) * aspect, uv.y - 0.5);
+	let across = dot(centred, u.ribDir);
+	let cell = (fract(across * u.frequency) - 0.5) * 2.0;
+	// The flute's slope: near flat across the middle, steep at the seams.
+	let slope = sign(cell) * pow(max(abs(cell), 1e-4), mix(8.0, 3.0, u.softness));
+	let shift = -slope * u.refraction * 0.5 / u.frequency;
+	let bend = vec2f(shift * u.ribDir.x / aspect, shift * u.ribDir.y);
+	let refracted = uv + bend;
+	let split = bend * u.dispersion * 0.5;
+	var col = vec3f(behind(refracted + split).r, behind(refracted).g, behind(refracted - split).b);
+	// A glossy highlight: Blinn over the flute's slope, stronger where it turns away.
+	let nz = sqrt(1.0 - min(slope * slope, 1.0));
+	let nDotH = max(slope * sin(0.2618) + nz * cos(0.2618), 0.0);
+	let fresnel = 0.04 + 0.96 * pow(1.0 - nz, 5.0);
+	col += pow(nDotH, 24.0) * fresnel * u.highlight * 3.0 + pow(nDotH, 160.0) * u.highlight * 0.25;
+	col += (hash(frag + fract(u.time)) - 0.5) * 0.012;
+	return vec4f(col, 1.0);
+}
+`;
+
 /**
  * Starts fluted glass on an element: an opaque canvas inside it, filling it.
  *
@@ -162,38 +168,46 @@ export function flutedPointer(el) {
  */
 export function flutedGlass(el, config) {
 	const o = flutedSettings(config);
-	let blooms = flutedBlooms(config);
+	let bloom = flutedBlooms(config);
 	const start = frameNow();
 	const following = flutedPointer(el);
+	/**
+	 * Where the main bloom is: worked out on the first frame, then as time passes.
+	 *
+	 * @type {[number, number] | null}
+	 */
+	let ptr = null;
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
-		setup({ gl, uniform }) {
-			gl.uniform2f(uniform('uRibDir'), ...o.ribDir);
-			gl.uniform3fv(uniform('uGround'), parseColor(o.ground));
-			gl.uniform1f(uniform('uStrength'), o.strength);
-			gl.uniform1f(uniform('uRefraction'), o.refraction);
-			gl.uniform1f(uniform('uDispersion'), o.dispersion);
-			gl.uniform1f(uniform('uSoftness'), o.softness);
-			gl.uniform1f(uniform('uHighlight'), o.highlight);
+		setup({ set }) {
+			set({
+				ribDir: o.ribDir,
+				ground: parseColor(o.ground),
+				strength: o.strength,
+				refraction: o.refraction,
+				dispersion: o.dispersion,
+				softness: o.softness,
+				highlight: o.highlight,
+			});
 		},
-		resize({ gl, uniform, canvas }) {
+		resize({ set, canvas }) {
 			// Flutes across the longer side, measured in the square frame the shader works in.
 			const longer = Math.max(canvas.width, canvas.height) / canvas.height;
-			gl.uniform1f(uniform('uFrequency'), o.frequency / longer);
+			set({ frequency: o.frequency / longer });
 		},
-		uniforms({ gl, uniform, still }, now) {
-			const t = (now - start) / 1000;
-			gl.uniform1f(uniform('uTime'), t);
-			gl.uniform2f(uniform('uPtr'), ...following(t, still));
-			gl.uniform3fv(uniform('uBloom'), new Float32Array(blooms.flat()));
+		frame({ set, still }, now, dt) {
+			const time = (now - start) / 1000;
+			if (!ptr || dt > 0) ptr = following(time, still);
+			set({ time, ptr, bloom });
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		blooms = flutedBlooms({ colors: next.colors });
+		bloom = flutedBlooms({ colors: next.colors });
 		if (stage.still) stage.redraw();
 	});
 	return () => {

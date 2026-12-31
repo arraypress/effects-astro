@@ -3,101 +3,99 @@
  *       https://github.com/paper-design/shaders       *
  * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
-import {
-} from "../shader-sizing.js";
-import { declarePI, rotation2, proceduralHash21 } from "../shader-utils.js";
-const meshGradientMeta = {
-  maxColorCount: 10
-};
-const meshGradientFragmentShader = `#version 300 es
-precision mediump float;
+/*
+ * A WGSL translation of Paper's mesh gradient shader, changed by this package (@arraypress/effects-astro), under the
+ * Apache License 2.0 (LICENSE and NOTICE in the folder above).
+ */
 
-uniform float u_time;
+import { declarePI, rotation2, proceduralHash21, valueNoise, grainOverlay } from '../wgsl.js';
+import { declarePI, rotation2, proceduralHash21 } from '../shader-utils.js';
 
-uniform vec4 u_colors[${meshGradientMeta.maxColorCount}];
-uniform float u_colorsCount;
+/** The most colours it takes. */
+const maxColorCount = 10;
 
-uniform float u_distortion;
-uniform float u_swirl;
-uniform float u_grainMixer;
-uniform float u_grainOverlay;
-
-in vec2 v_objectUV;
-out vec4 fragColor;
-
+/**
+ * Mesh gradient: soft spots of colour on slow paths, bent and swirled into each other.
+ *
+ * @type {import('../wgsl.js').PaperShader}
+ */
+export const meshGradient = {
+	uniforms: {
+		/** Where a pixel is in the object (../sizing.js). */
+		objectUV: 'mat3x2f',
+		/** Seconds. */
+		time: 'f32',
+		/** The spots' colours, and how many there are. */
+		colors: `array<vec4f, ${maxColorCount}>`,
+		colorsCount: 'f32',
+		/** How far waves bend them, 0–1. */
+		distortion: 'f32',
+		/** How far they turn about the middle, 0–1. */
+		swirl: 'f32',
+		/** How much grain roughens the edges between them, 0–1. */
+		grainMixer: 'f32',
+		/** How much black and white grain lies over it, 0–1. */
+		grainOverlay: 'f32',
+	},
+	shader: `
 ${declarePI}
 ${rotation2}
 ${proceduralHash21}
+${valueNoise('hash21')}
+${grainOverlay}
 
-float valueNoise(vec2 st) {
-  vec2 i = floor(st);
-  vec2 f = fract(st);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float x1 = mix(a, b, u.x);
-  float x2 = mix(c, d, u.x);
-  return mix(x1, x2, u.y);
+fn getPosition(i: i32, t: f32) -> vec2f {
+  let a = f32(i) * .37;
+  let b = .6 + fract(f32(i) / 3.) * .9;
+  let c = .8 + fract(f32(i + 1) / 4.);
+
+  let x = sin(t * b + a);
+  let y = cos(t * c + a * 1.5);
+
+  return .5 + .5 * vec2f(x, y);
 }
 
-float noise(vec2 n, vec2 seedOffset) {
-  return valueNoise(n + seedOffset);
-}
-
-vec2 getPosition(int i, float t) {
-  float a = float(i) * .37;
-  float b = .6 + fract(float(i) / 3.) * .9;
-  float c = .8 + fract(float(i + 1) / 4.);
-
-  float x = sin(t * b + a);
-  float y = cos(t * c + a * 1.5);
-
-  return .5 + .5 * vec2(x, y);
-}
-
-void main() {
-  vec2 uv = v_objectUV;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  var uv = u.objectUV * vec3f(pos.xy, 1.);
   uv += .5;
-  vec2 grainUV = uv * 1000.;
+  let grainUV = uv * 1000.;
 
-  float mixerGrain = 0.;
-  if (u_grainMixer > 0.) {
-    mixerGrain = .4 * u_grainMixer * (noise(grainUV, vec2(0.)) - .5);
+  var mixerGrain = 0.;
+  if (u.grainMixer > 0.) {
+    mixerGrain = .4 * u.grainMixer * (valueNoise(grainUV) - .5);
   }
 
-  const float firstFrameOffset = 41.5;
-  float t = .5 * (u_time + firstFrameOffset);
+  const firstFrameOffset = 41.5;
+  let t = .5 * (u.time + firstFrameOffset);
 
-  float radius = smoothstep(0., 1., length(uv - .5));
-  float center = 1. - radius;
-  for (float i = 1.; i <= 2.; i++) {
-    uv.x += u_distortion * center / i * sin(t + i * .4 * smoothstep(.0, 1., uv.y)) * cos(.2 * t + i * 2.4 * smoothstep(.0, 1., uv.y));
-    uv.y += u_distortion * center / i * cos(t + i * 2. * smoothstep(.0, 1., uv.x));
+  let radius = smoothstep(0., 1., length(uv - .5));
+  let center = 1. - radius;
+  for (var i = 1.; i <= 2.; i += 1.) {
+    uv.x += u.distortion * center / i * sin(t + i * .4 * smoothstep(.0, 1., uv.y)) * cos(.2 * t + i * 2.4 * smoothstep(.0, 1., uv.y));
+    uv.y += u.distortion * center / i * cos(t + i * 2. * smoothstep(.0, 1., uv.x));
   }
 
-  vec2 uvRotated = uv;
-  uvRotated -= vec2(.5);
-  float angle = 3. * u_swirl * radius;
+  var uvRotated = uv;
+  uvRotated -= vec2f(.5);
+  let angle = 3. * u.swirl * radius;
   uvRotated = rotate(uvRotated, -angle);
-  uvRotated += vec2(.5);
+  uvRotated += vec2f(.5);
 
-  vec3 color = vec3(0.);
-  float opacity = 0.;
-  float totalWeight = 0.;
+  var color = vec3f(0.);
+  var opacity = 0.;
+  var totalWeight = 0.;
 
-  for (int i = 0; i < ${meshGradientMeta.maxColorCount}; i++) {
-    if (i >= int(u_colorsCount)) break;
+  for (var i = 0; i < ${maxColorCount}; i++) {
+    if (i >= i32(u.colorsCount)) { break; }
 
-    vec2 pos = getPosition(i, t) + mixerGrain;
-    vec3 colorFraction = u_colors[i].rgb * u_colors[i].a;
-    float opacityFraction = u_colors[i].a;
+    let position = getPosition(i, t) + mixerGrain;
+    let colorFraction = u.colors[i].rgb * u.colors[i].a;
+    let opacityFraction = u.colors[i].a;
 
-    float dist = length(uvRotated - pos);
+    var dist = length(uvRotated - position);
 
     dist = pow(dist, 3.5);
-    float weight = 1. / (dist + 1e-3);
+    let weight = 1. / (dist + 1e-3);
     color += colorFraction * weight;
     opacity += opacityFraction * weight;
     totalWeight += weight;
@@ -106,25 +104,14 @@ void main() {
   color /= max(1e-4, totalWeight);
   opacity /= max(1e-4, totalWeight);
 
-  if (u_grainOverlay > 0.) {
-    float grainOverlay = valueNoise(rotate(grainUV, 1.) + vec2(3.));
-    grainOverlay = mix(grainOverlay, valueNoise(rotate(grainUV, 2.) + vec2(-1.)), .5);
-    grainOverlay = pow(grainOverlay, 1.3);
-
-    float grainOverlayV = grainOverlay * 2. - 1.;
-    vec3 grainOverlayColor = vec3(step(0., grainOverlayV));
-    float grainOverlayStrength = u_grainOverlay * abs(grainOverlayV);
-    grainOverlayStrength = pow(grainOverlayStrength, .8);
-    color = mix(color, grainOverlayColor, .35 * grainOverlayStrength);
-
-    opacity += .5 * grainOverlayStrength;
+  if (u.grainOverlay > 0.) {
+    let grain = getGrainOverlay(grainUV, u.grainOverlay);
+    color = mix(color, vec3f(grain.x), .35 * grain.y);
+    opacity += .5 * grain.y;
   }
   opacity = clamp(opacity, 0., 1.);
 
-  fragColor = vec4(color, opacity);
+  return vec4f(color, opacity);
 }
-`;
-export {
-  meshGradientFragmentShader,
-  meshGradientMeta
+`,
 };

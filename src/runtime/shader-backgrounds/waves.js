@@ -5,27 +5,28 @@
  * audio shops.
  */
 
-import { SHADER_BACKGROUND_GLSL } from './common.js';
+import { SHADER_BACKGROUND_WGSL } from './common.js';
 
-/** The waves shader background's fragment shader. */
-export const WAVES = `${SHADER_BACKGROUND_GLSL}
-void main(){
-	vec2 uv=gl_FragCoord.xy/uRes;
-	float ar=uRes.x/uRes.y;
-	float t=uTime;
-	vec3 col=vec3(0.);
-	for(int i=0;i<3;i++){
-		float fi=float(i);
-		float yy=.5+(fi-1.)*.15+(uMouse.y-.5)*.05;
-		float w=sin(uv.x*(4.5+fi*1.4)*ar*.6+t*(.45+fi*.2)+fi*2.1)
-		       *sin(uv.x*1.6*ar-t*.3+fi*.7);
-		float amp=.09+.045*fi;
-		float d=abs(uv.y-yy-w*amp);
-		vec3 c=i==0?uColor1:(i==1?uColor2:uColor3);
-		col+=c*(.005/(d+.004))*.55;
+/** The waves shader background: its fragment shader (WGSL) and the settings it reads. */
+export const WAVES = {
+	uniforms: { time: 'f32', colors: 'array<vec3f, 4>', intensity: 'f32', mouse: 'vec2f' },
+	shader: `${SHADER_BACKGROUND_WGSL}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let uv = fromBottom(pos) / u.res;
+	let ar = u.res.x / u.res.y;
+	let t = u.time;
+	var col = vec3f(0.0);
+	for (var i = 0; i < 3; i++) {
+		let fi = f32(i);
+		let yy = 0.5 + (fi - 1.0) * 0.15 + (u.mouse.y - 0.5) * 0.05;
+		let w = sin(uv.x * (4.5 + fi * 1.4) * ar * 0.6 + t * (0.45 + fi * 0.2) + fi * 2.1)
+		      * sin(uv.x * 1.6 * ar - t * 0.3 + fi * 0.7);
+		let amp = 0.09 + 0.045 * fi;
+		let d = abs(uv.y - yy - w * amp);
+		col += u.colors[i] * (0.005 / (d + 0.004)) * 0.55;
 	}
-	col*=uIntensity;
-	float a=clamp(max(max(col.r,col.g),col.b)*1.2,0.,1.);
-	gl_FragColor = premultiply(vec4(col,a));
+	col *= u.intensity;
+	return premultiply(col, max(max(col.r, col.g), col.b) * 1.2);
 }
-`;
+`,
+};

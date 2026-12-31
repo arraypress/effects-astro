@@ -16,17 +16,17 @@
  * `quiet` area dims the folds behind a lockup.
  *
  * Opaque: it paints its `background` (default near-black) everywhere.
- * Without WebGL nothing is drawn; with prefers-reduced-motion it is one
+ * Without WebGPU nothing is drawn; with prefers-reduced-motion it is one
  * still frame.
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
-import { GLSL_GRADIENT_NOISE, GLSL_HASH33, gnoise } from './hash-noise.js';
-import { GLSL_OKLAB, parseColor, toOklab, toHex, mixOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
+import { WGSL_OKLAB, WGSL_HASH33, WGSL_GRADIENT_NOISE, WGSL_QUIET, quietUniform } from './wgsl.js';
+import { parseColor, toOklab, toHex, mixOklab } from './color.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { gnoise } from './hash-noise.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {'liquid' | 'dunes'} FoldStyle
@@ -72,99 +72,12 @@ export const FOLD_DEFAULTS = {
 const ENAMEL = ['#1638ff', '#7b2cff', '#ff4a3d'];
 
 /**
- * GLSL: `float foldHeight(vec2 p, float t)` (heights from the top left)
- * and `float foldHue(vec2 p, float t)`, the same as `foldHeight` and
- * `foldHue` below in JavaScript.
- */
-const GLSL_FOLDS = `
-uniform float uStyle;
-uniform float uScale;
-uniform float uWarp;
-uniform float uRate;
-uniform float uLevel;
-uniform float uHueRate;
-uniform float uSeed;
-float fbm3(vec2 p) {
-	return 0.55 * gnoise(p) + 0.3 * gnoise(p * 2.03 + 17.1) + 0.15 * gnoise(p * 4.01 + 41.7);
-}
-float foldHeight(vec2 p, float t) {
-	float ph = t * uRate;
-	vec2 q = p * uScale + vec2(uSeed, uSeed * 0.7);
-	if (uStyle < 0.5) {
-		vec2 w = vec2(fbm3(q * 0.8 + vec2(ph, 0.0)), fbm3(q * 0.8 + vec2(5.2, 1.3 - ph))) - 0.5;
-		vec2 r = q + uWarp * 2.0 * w;
-		return 0.5 + 0.5 * sin(6.2831853 * (fbm3(r) * 2.6 + ph * 0.5));
-	}
-	vec2 w = vec2(fbm3(vec2(q.x * 0.5 + ph, q.y * 0.3)), 0.0) - 0.5;
-	float y = q.y * 2.2 + uWarp * 1.6 * (fbm3(vec2(q.x * 0.7 - ph * 0.6, q.y * 0.6)) - 0.5) + w.x;
-	float ridge = 0.5 + 0.5 * sin(6.2831853 * y + 2.0 * sin(q.x * 1.3 + ph * 2.0));
-	float sky = smoothstep(uLevel - 0.25, uLevel + 0.1, p.y);
-	return ridge * sky;
-}
-float foldHue(vec2 p, float t) {
-	return fract(gnoise(p * uHueRate * 1.7 + vec2(uSeed * 1.3 + t * uRate * 0.6, uSeed)) * 1.4 + p.x * 0.18);
-}
-`;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uGloss;
-uniform vec2 uLight;
-uniform float uGrain;
-uniform vec3 uBg;
-uniform vec3 uRamp[3];
-${GLSL_OKLAB}
-${GLSL_QUIET}
-${GLSL_HASH33}
-${GLSL_GRADIENT_NOISE}
-${GLSL_FOLDS}
-
-vec3 rampAt(float h) {
-	// deep, mid, hot, and round again to deep, so the hue drifts without a seam
-	float x = h * 3.0;
-	if (x < 1.0) return mix(uRamp[0], uRamp[1], x);
-	if (x < 2.0) return mix(uRamp[1], uRamp[2], x - 1.0);
-	return mix(uRamp[2], uRamp[0], x - 2.0);
-}
-
-void main() {
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 p = px / uRes.y;
-	float e = 1.5 / uRes.y;
-	float h = foldHeight(p, uTime);
-	float hx = foldHeight(p + vec2(e, 0.0), uTime);
-	float hy = foldHeight(p + vec2(0.0, e), uTime);
-	// the surface's slope, in heights of the frame
-	vec3 n = normalize(vec3((h - hx) / e * 0.06, (h - hy) / e * 0.06, 1.0));
-	vec3 L = normalize(vec3(uLight, 0.9));
-	float diff = clamp(dot(n, L), 0.0, 1.0);
-	float spec = pow(clamp(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0, 1.0), mix(8.0, 60.0, uGloss)) * uGloss;
-	float body = smoothstep(0.08, 0.95, h);
-
-	float hue = foldHue(p, uTime);
-	vec3 lab = mix(uBg, rampAt(hue), body * (0.18 + 0.82 * diff));
-	vec3 col = fromOklab(lab);
-	// an iridescent rim where a fold turns away, in the next colour round the ramp, and the glossy highlight on top
-	float rim = pow(clamp(1.0 - n.z, 0.0, 1.0), 1.5) * 2.2;
-	col += fromOklab(rampAt(fract(hue + 0.33))) * rim * body * 0.6;
-	col += spec * mix(vec3(1.0), fromOklab(rampAt(fract(hue + 0.66))), 0.4) * body * 1.3;
-
-	vec2 q = vec2(p.x - 0.5 * uRes.x / uRes.y, 0.5 - p.y);
-	col *= mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-	col += (hash33(vec3(px, floor(uTime * 24.0))).x - 0.5) * uGrain;
-	gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
-
-/**
  * The settings, filled with the defaults, with the style's number.
  *
  * @param {FluidFoldsConfig} config The settings.
  * @returns {typeof FOLD_DEFAULTS & { styleIndex: number, speed: number }} The settings.
  */
-export function foldSettings(config) {
+function foldSettings(config) {
 	const o = { ...FOLD_DEFAULTS, speed: 1, ...config };
 	return { ...o, styleIndex: Math.max(0, FOLD_STYLES.indexOf(o.style)) };
 }
@@ -234,7 +147,7 @@ export function foldColors(config) {
 
 /**
  * A CSS `background` that stands in for the folds before the shader starts
- * and without WebGL: two soft swells of the ramp's colours and a glossy
+ * and without WebGPU: two soft swells of the ramp's colours and a glossy
  * streak across them, on the ground (dunes lie under a dark sky).
  *
  * @param {FluidFoldsConfig} config The settings (`colors`/`palette`, `background`, `style`, `level`).
@@ -262,6 +175,100 @@ export function foldsStill(config) {
 	].join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	style: 'f32',
+	scale: 'f32',
+	warp: 'f32',
+	rate: 'f32',
+	level: 'f32',
+	hueRate: 'f32',
+	seed: 'f32',
+	gloss: 'f32',
+	light: 'vec2f',
+	grain: 'f32',
+	bg: 'vec3f',
+	quiet: 'vec4f',
+	ramp: 'array<vec3f, 3>',
+};
+
+/**
+ * WGSL: `foldHeight(p, t)` (heights from the top left) and `foldHue(p, t)`,
+ * the same as `foldHeight` and `foldHue` in ./fluid-folds.js.
+ */
+const WGSL_FOLDS = `
+// Three octaves of noise, 0-1.
+fn fbm3(p: vec2f) -> f32 {
+	return 0.55 * gnoise(p) + 0.3 * gnoise(p * 2.03 + 17.1) + 0.15 * gnoise(p * 4.01 + 41.7);
+}
+// How high the liquid stands at a point, 0-1.
+fn foldHeight(p: vec2f, t: f32) -> f32 {
+	let ph = t * u.rate;
+	let q = p * u.scale + vec2f(u.seed, u.seed * 0.7);
+	if (u.style < 0.5) {
+		let w = vec2f(fbm3(q * 0.8 + vec2f(ph, 0.0)), fbm3(q * 0.8 + vec2f(5.2, 1.3 - ph))) - 0.5;
+		let r = q + u.warp * 2.0 * w;
+		return 0.5 + 0.5 * sin(6.2831853 * (fbm3(r) * 2.6 + ph * 0.5));
+	}
+	let w = vec2f(fbm3(vec2f(q.x * 0.5 + ph, q.y * 0.3)), 0.0) - 0.5;
+	let y = q.y * 2.2 + u.warp * 1.6 * (fbm3(vec2f(q.x * 0.7 - ph * 0.6, q.y * 0.6)) - 0.5) + w.x;
+	let ridge = 0.5 + 0.5 * sin(6.2831853 * y + 2.0 * sin(q.x * 1.3 + ph * 2.0));
+	let sky = smoothstep(u.level - 0.25, u.level + 0.1, p.y);
+	return ridge * sky;
+}
+// Where on the colour ramp a point is, 0-1 and round.
+fn foldHue(p: vec2f, t: f32) -> f32 {
+	return fract(gnoise(p * u.hueRate * 1.7 + vec2f(u.seed * 1.3 + t * u.rate * 0.6, u.seed)) * 1.4 + p.x * 0.18);
+}
+`;
+
+/** The fragment shader, in WGSL. */
+const SHADER = `
+${WGSL_OKLAB}
+${WGSL_QUIET}
+${WGSL_HASH33}
+${WGSL_GRADIENT_NOISE}
+${WGSL_FOLDS}
+
+// The colour (Oklab) at a place on the ramp.
+fn rampAt(h: f32) -> vec3f {
+	// deep, mid, hot, and round again to deep, so the hue drifts without a seam
+	let x = h * 3.0;
+	if (x < 1.0) { return mix(u.ramp[0], u.ramp[1], x); }
+	if (x < 2.0) { return mix(u.ramp[1], u.ramp[2], x - 1.0); }
+	return mix(u.ramp[2], u.ramp[0], x - 2.0);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = pos.xy;
+	let p = px / u.res.y;
+	let e = 1.5 / u.res.y;
+	let h = foldHeight(p, u.time);
+	let hx = foldHeight(p + vec2f(e, 0.0), u.time);
+	let hy = foldHeight(p + vec2f(0.0, e), u.time);
+	// the surface's slope, in heights of the frame
+	let n = normalize(vec3f((h - hx) / e * 0.06, (h - hy) / e * 0.06, 1.0));
+	let L = normalize(vec3f(u.light, 0.9));
+	let diff = clamp(dot(n, L), 0.0, 1.0);
+	let spec = pow(clamp(dot(n, normalize(L + vec3f(0.0, 0.0, 1.0))), 0.0, 1.0), mix(8.0, 60.0, u.gloss)) * u.gloss;
+	let body = smoothstep(0.08, 0.95, h);
+
+	let hue = foldHue(p, u.time);
+	let lab = mix(u.bg, rampAt(hue), body * (0.18 + 0.82 * diff));
+	var col = fromOklab(lab);
+	// an iridescent rim where a fold turns away, in the next colour round the ramp, and the glossy highlight on top
+	let rim = pow(clamp(1.0 - n.z, 0.0, 1.0), 1.5) * 2.2;
+	col += fromOklab(rampAt(fract(hue + 0.33))) * rim * body * 0.6;
+	col += spec * mix(vec3f(1.0), fromOklab(rampAt(fract(hue + 0.66))), 0.4) * body * 1.3;
+
+	let q = vec2f(p.x - 0.5 * u.res.x / u.res.y, 0.5 - p.y);
+	col *= mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+	col += (hash33(vec3f(px, floor(u.time * 24.0))).x - 0.5) * u.grain;
+	return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
+
 /**
  * Starts the folds on an element: a canvas inside it (its first), at the
  * stage's capped pixel ratio.
@@ -272,38 +279,45 @@ export function foldsStill(config) {
  */
 export function fluidFolds(el, config) {
 	const o = foldSettings(config);
-	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
+	/**
+	 * A colour as the shader takes it.
+	 *
+	 * @param {string} c A CSS colour.
+	 * @returns {[number, number, number]} It in Oklab.
+	 */
+	const lab = (c) => toOklab(parseColor(c));
 	let ramp = foldColors(config).map(lab);
-	const ground = lab(o.background);
 	const a = (o.light * Math.PI) / 180;
 	const start = frameNow();
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
 		still: o.speed <= 0,
 		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uStyle'), o.styleIndex);
-			gl.uniform1f(uniform('uScale'), o.scale);
-			gl.uniform1f(uniform('uWarp'), o.warp);
-			gl.uniform1f(uniform('uRate'), o.rate);
-			gl.uniform1f(uniform('uLevel'), o.level);
-			gl.uniform1f(uniform('uHueRate'), o.hue);
-			gl.uniform1f(uniform('uSeed'), o.seed);
-			gl.uniform1f(uniform('uGloss'), o.gloss);
-			gl.uniform2f(uniform('uLight'), Math.sin(a), Math.cos(a));
-			gl.uniform1f(uniform('uGrain'), o.grain);
-			gl.uniform3f(uniform('uBg'), ground[0], ground[1], ground[2]);
+		setup({ set }) {
+			set({
+				style: o.styleIndex,
+				scale: o.scale,
+				warp: o.warp,
+				rate: o.rate,
+				level: o.level,
+				hueRate: o.hue,
+				seed: o.seed,
+				gloss: o.gloss,
+				light: [Math.sin(a), Math.cos(a)],
+				grain: o.grain,
+				bg: lab(o.background),
+			});
 		},
-		resize({ gl, uniform }) {
+		resize({ set }) {
 			const w = Math.max(1, el.clientWidth);
 			const h = Math.max(1, el.clientHeight);
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
+			set({ quiet: quietUniform(config.quiet, w / h) });
 		},
-		uniforms({ gl, uniform }, now) {
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * Math.max(0, o.speed));
-			gl.uniform3fv(uniform('uRamp[0]'), new Float32Array(ramp.flat()));
+		frame({ set }, now) {
+			set({ time: ((now - start) / 1000) * Math.max(0, o.speed), ramp });
 		},
 	});
 	if (!stage) return stop;

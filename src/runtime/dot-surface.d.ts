@@ -42,25 +42,6 @@ export function sheetGrid(aspect: number, spacing: number, tilt: number): Float3
 /** A gradient as the shader takes it: each colour in Oklab, padded to MAX_COLORS. Throws a TypeError for a colour that is not hex. */
 export function gradientUniform(colors: string[]): Float32Array;
 
-/** Most click rings alive at once. */
-export const MAX_RINGS: number;
-
-/** How fast a ring runs out, sheet units a second. */
-export const RING_SPEED: number;
-
-/** The settings, filled with the defaults: `across` when the gradient runs left to right, `pitch` wider on phones, `amplitude` in sheet units, `tilt` in radians. */
-export function surfaceSettings(config: DotSurfaceConfig): {
-	colors: string[];
-	across: boolean;
-	pitch: number;
-	dot: number;
-	amplitude: number;
-	speed: number;
-	tilt: number;
-	light: [number, number, number];
-	interactive: boolean;
-};
-
 /** What moves the sheet: its clock, the pointer's swell and the click rings. */
 export interface SheetMotion {
 	/** The sheet's own clock, seconds: it runs at `speed`, so pausing and resuming do not jump. */
@@ -76,9 +57,6 @@ export interface SheetMotion {
 	/** The live rings, `MAX_RINGS` of them: place, age and strength, zeros for none. */
 	rings(): Float32Array;
 }
-
-/** The sheet's motion, before anything has touched it: the camera's angle in radians, and how fast it rolls. */
-export function sheetMotion(tilt: number, speed: number): SheetMotion;
 
 /** Starts the dot surface in `el`'s canvas. Returns a function that stops it. */
 export function dotSurface(el: HTMLElement, config: DotSurfaceConfig): () => void;

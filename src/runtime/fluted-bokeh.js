@@ -32,17 +32,17 @@
  * the shader draws.
  *
  * Opaque: it paints its `background` (default near-black) everywhere.
- * Without WebGL nothing is drawn; with prefers-reduced-motion it is one
+ * Without WebGPU nothing is drawn; with prefers-reduced-motion it is one
  * still frame.
  */
 
 import { createStage, SLOW_FPS } from './stage.js';
-import { GLSL_HASH33, hash33 } from './hash-noise.js';
+import { WGSL_HASH33, WGSL_QUIET, quietUniform } from './wgsl.js';
 import { parseColor, toHex, mixOklab } from './color.js';
-import { GLSL_QUIET, quietUniform } from './glsl.js';
 import { watchColors } from './mount.js';
-import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { hash33 } from './hash-noise.js';
+import { pickColors } from './palettes.js';
 
 /**
  * @typedef {'reeds' | 'blocks'} BokehGlass
@@ -102,7 +102,7 @@ const STAGE = ['#ff4a2a', '#ffb347', '#4fc3ff'];
  * @param {FlutedBokehConfig} config The settings.
  * @returns {typeof BOKEH_DEFAULTS & { modeIndex: number, speed: number, count: number }} The settings.
  */
-export function bokehSettings(config) {
+function bokehSettings(config) {
 	const o = { ...BOKEH_DEFAULTS, speed: 1, ...config };
 	return { ...o, modeIndex: Math.max(0, BOKEH_GLASS.indexOf(o.mode)), count: Math.max(1, Math.min(MAX_LIGHTS, Math.round(o.lights))) };
 }
@@ -138,7 +138,7 @@ export function bokehLights(config) {
  * `round` the corners' radius, `border` the solid band inside the edge
  * where a block's two halves are fused.
  */
-export const BOKEH_BLOCK = { slice: 1.6, reach: 7, flat: 0.2, joint: 0.045, round: 0.08, border: 0.16 };
+const BOKEH_BLOCK = { slice: 1.6, reach: 7, flat: 0.2, joint: 0.045, round: 0.08, border: 0.16 };
 
 /**
  * The light's tone, for the blocks: `core` is how much brighter than a
@@ -146,192 +146,7 @@ export const BOKEH_BLOCK = { slice: 1.6, reach: 7, flat: 0.2, joint: 0.045, roun
  * brings it back (1 − exp(−(gain × light)^toe): the toe keeps dim light
  * deep, the exponential is the shoulder).
  */
-export const BOKEH_TONE = { core: 1.5, gain: 1.1, toe: 1.6 };
-
-/**
- * A number as GLSL takes it: always with a decimal point.
- *
- * @param {number} n The number.
- * @returns {string} It, as a float literal.
- */
-const f = (n) => (Number.isInteger(n) ? `${n}.0` : `${n}`);
-
-/**
- * GLSL for the lights: each light's glow is a product of one falloff
- * across and one down, so the three colours and the three upright taps of
- * the smear cost a handful of falloffs a light and not one a tap.
- * `reedsAt` is the same sum as `bokehAt` below; `blocksAt` is that sum with
- * each light's heart lifted (BOKEH_TONE.core), for the tone curve to bring back.
- */
-const GLSL_LIGHTS = `
-uniform vec4 uLightAt[${MAX_LIGHTS}];
-uniform vec3 uLightCol[${MAX_LIGHTS}];
-uniform float uCount;
-uniform float uGlow;
-uniform float uAspect;
-// uLightAt is each light this frame: its centre (worked out once a frame, not at every pixel) and 1.4 over its radius
-// squared
-// Through upright reeds: red, green and blue seen at three places across (sx), each smeared upright over three taps
-// (weights a half and two quarters). Six falloffs a light stand for the nine the taps would take.
-vec3 reedsAt(vec3 sx, float y, float streak) {
-	vec3 c = vec3(0.0);
-	for (int i = 0; i < ${MAX_LIGHTS}; i++) {
-		if (float(i) >= uCount) break;
-		vec4 l = uLightAt[i];
-		vec3 dx = (sx - l.x) * uAspect;
-		vec3 dy = vec3(y, y + streak, y - streak) - l.y;
-		vec3 across = exp(-dx * dx * l.z);
-		vec3 down = exp(-dy * dy * l.z);
-		c += uLightCol[i] * across * dot(down, vec3(0.5, 0.25, 0.25));
-	}
-	return c * uGlow;
-}
-// Through a glass block: red, green and blue each seen at its own place (sx, sy), smeared upright the same way, with a
-// hot core (a light is far brighter at its heart than a screen can show; the tone curve brings it back as near white).
-// And at the pixel itself (s), unbent, the light spread a little wider: what the glass and the air scatter (halo).
-// Thirteen falloffs a light, where a tap for each colour and each smear, and the halo, would take twenty-eight.
-vec3 blocksAt(vec3 sx, vec3 sy, vec2 s, float streak, out vec3 halo) {
-	vec3 c = vec3(0.0);
-	halo = vec3(0.0);
-	for (int i = 0; i < ${MAX_LIGHTS}; i++) {
-		if (float(i) >= uCount) break;
-		vec4 l = uLightAt[i];
-		vec3 dx = (sx - l.x) * uAspect;
-		vec3 dy = sy - l.y;
-		vec3 up = dy + streak;
-		vec3 dn = dy - streak;
-		vec3 g = exp(-dx * dx * l.z) * (exp(-dy * dy * l.z) * 0.5 + (exp(-up * up * l.z) + exp(-dn * dn * l.z)) * 0.25);
-		c += uLightCol[i] * g * (1.0 + CORE * g * g);
-		vec2 d = vec2((s.x - l.x) * uAspect, s.y - l.y);
-		halo += uLightCol[i] * exp(-dot(d, d) * l.z * 0.6);
-	}
-	halo *= uGlow;
-	return c * uGlow;
-}
-`;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform float uTime;
-uniform float uMode;
-uniform float uFlutes;
-uniform float uSqueeze;
-uniform float uDisp;
-uniform float uStreak;
-uniform float uSeams;
-uniform float uGrain;
-uniform vec3 uBg;
-#define CORE ${f(BOKEH_TONE.core)}
-#define GAIN ${f(BOKEH_TONE.gain)}
-#define TOE ${f(BOKEH_TONE.toe)}
-${GLSL_QUIET}
-${GLSL_HASH33}
-${GLSL_LIGHTS}
-
-// Where in its cell a share sits (−1 to 1) and the cell's centre, for a cell count across.
-vec2 cellOf(float x, float n) {
-	float w = 1.0 / n;
-	float i = floor(x / w);
-	return vec2((x / w - i) * 2.0 - 1.0, (i + 0.5) * w);
-}
-
-// Light as film answers it: a toe (dim light falls away deep and saturated, not grey-brown) and a shoulder (a hot core
-// rolls off through its colour to near white, never a clipped flat patch).
-vec3 tone(vec3 x) {
-	float lum = dot(x, vec3(0.3333));
-	x = max(lum + (x - lum) * (1.0 + 0.35 / (1.0 + 4.0 * lum)), 0.0); // dim light keeps its colour
-	x += lum * lum * 0.05; // the brightest light spills into every channel
-	return 1.0 - exp(-pow(x * GAIN, vec3(TOE)));
-}
-// How much to turn the light down for it to show a share (open, 0–1) as bright: the tone curve, undone. Dimmed in light
-// and not on the screen, a hot core under the copy falls back into its colour; dimmed on the screen it would be a grey veil.
-float dimmer(float lum, float open) {
-	lum = clamp(lum, 1e-3, 8.0);
-	float shown = (1.0 - exp(-pow(lum * GAIN, TOE))) * open;
-	return pow(-log(1.0 - shown), 1.0 / TOE) / (GAIN * lum);
-}
-
-void main() {
-	vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-	vec2 s = px / uRes;
-	vec2 q = vec2((s.x - 0.5) * uRes.x / uRes.y, 0.5 - s.y);
-	float open = mix(1.0 - uQuiet.w, 1.0, quietOpen(q));
-	vec3 col;
-	if (uMode < 0.5) {
-		vec2 cx = cellOf(s.x, uFlutes);
-		float hw = 0.5 / uFlutes;
-		// each flute shows a squeezed slice about its centre; red and blue squeezed a little differently
-		float sr = cx.y + cx.x * hw * uSqueeze * (1.0 + uDisp);
-		float sg = cx.y + cx.x * hw * uSqueeze;
-		float sb = cx.y + cx.x * hw * uSqueeze * (1.0 - uDisp);
-		col = reedsAt(vec3(sr, sg, sb), s.y, uStreak);
-		float seam = 1.0 - uSeams * 0.35 * (1.0 - cos(cx.x * 1.5707963));
-		seam += uSeams * 0.3 * smoothstep(-0.86, -1.0, cx.x);
-		seam -= uSeams * 0.35 * smoothstep(0.86, 1.0, cx.x);
-		col = mix(uBg, uBg + col * max(seam, 0.0), open);
-	} else {
-		// a wall of pressed-glass blocks, as near square as whole rows allow
-		vec2 n = vec2(uFlutes, max(1.0, floor(uFlutes * uRes.y / uRes.x + 0.5)));
-		vec2 g = s * n;
-		vec2 id = floor(g);
-		vec2 k = (g - id) * 2.0 - 1.0; // where in its block, −1 to 1
-		vec2 mid = (id + 0.5) / n;
-		vec2 hc = 0.5 / n;
-		float aa = 2.0 * n.x / uRes.x; // one pixel, in k: every edge below is at least this soft
-		vec3 rnd = hash33(vec3(id, 7.0)); // each block its own piece of glass
-
-		// the face is a pillow: a squircle's level sets (smooth all the way round, no crease on the diagonals)
-		vec2 k2 = k * k;
-		float e = sqrt(sqrt(dot(k2, k2)));
-		vec2 dir = k * k2 / max(e * e * e, 1e-4);
-		float roll = max(e - ${f(BOKEH_BLOCK.flat)}, 0.0) / ${f(1 - BOKEH_BLOCK.flat)};
-		roll *= roll;
-		vec2 bend = k * (uSqueeze * ${f(BOKEH_BLOCK.slice)}) + dir * (uSqueeze * ${f(BOKEH_BLOCK.reach)} * roll);
-
-		// the block's edge, rounded at the corners, a thin joint between it and the next
-		vec2 qd = abs(k) - ${f(1 - BOKEH_BLOCK.joint - BOKEH_BLOCK.round)};
-		float sd = length(max(qd, 0.0)) + min(max(qd.x, qd.y), 0.0) - ${f(BOKEH_BLOCK.round)};
-		float glass = 1.0 - smoothstep(-aa, aa, sd);
-		float rim = smoothstep(-${f(BOKEH_BLOCK.border)} - aa, -${f(BOKEH_BLOCK.border)} + aa, sd); // the solid border where the two halves are fused
-
-		// pressed glass is never flat: two crossed waves, their slope bending the view, their crests gathering light
-		vec2 ph = rnd.xy * 6.2831853;
-		float wa = k.x * 3.4 + k.y * 1.3 + ph.x;
-		float wb = k.y * 3.9 - k.x * 0.9 + ph.y;
-		float calm = 1.0 - rim;
-		bend += (cos(wa) * vec2(3.4, 1.3) + 0.7 * cos(wb) * vec2(-0.9, 3.9)) * (0.024 * calm);
-		float gather = 1.0 + 0.065 * calm * (sin(wa) + 0.7 * sin(wb));
-
-		// red, green and blue each bent a little more or less, so the picture parts where the glass is steep: at the rim
-		float part = uDisp * 0.35;
-		vec3 halo;
-		vec3 lit = blocksAt(mid.x + hc.x * bend.x * vec3(1.0 + part, 1.0, 1.0 - part), mid.y + hc.y * bend.y * vec3(1.0 + part, 1.0, 1.0 - part), s, uStreak, halo);
-		lit *= gather * (0.94 + 0.12 * rnd.z) * (1.0 - 0.15 * rim);
-		// light caught in the glass leaves at its edges, and a little hangs in the air over the joints
-		lit += halo * (0.1 + 0.25 * rim);
-		float joint = clamp(uSeams * 3.2, 0.0, 1.0);
-		lit = mix(mix(lit, halo * 0.4, joint), lit, glass);
-
-		// the room's light on the glass: a fine line along each block's upper edges, brighter near the lamps
-		float fine = max(aa * 1.25, 0.03);
-		float edge = (sd + fine) / fine;
-		float line = exp(-edge * edge) * glass;
-		float facing = -(dir.x * 0.5 + dir.y * 0.87);
-		float around = dot(halo, vec3(0.3333));
-		float catches = line * min(1.0, 0.04 / fine) * (max(facing, 0.0) + 0.25 * max(-facing, 0.0));
-		lit += uSeams * 0.7 * (halo + around) * catches;
-
-		lit = max(lit, 0.0);
-		if (open < 0.999) lit *= dimmer(dot(lit, vec3(0.3333)), open);
-		col = uBg + (1.0 - uBg) * tone(lit);
-		// and a breath of it in the dark, so the wall is still a wall where no lamp reaches
-		col += uSeams * 0.11 * catches * open * vec3(0.85, 0.92, 1.0);
-	}
-	col += (hash33(vec3(px, floor(uTime * 24.0))).x - 0.5) * uGrain;
-	gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`;
+const BOKEH_TONE = { core: 1.5, gain: 1.1, toe: 1.6 };
 
 /**
  * Where a light is at a moment (it wanders on a slow loop) and how fast its glow falls off.
@@ -342,7 +157,7 @@ void main() {
  * @param {number} aspect The element's width over its height.
  * @returns {[number, number, number]} Its centre (shares of the width and height), and 1.4 over its radius squared.
  */
-export function bokehLightAt(o, light, time, aspect) {
+function bokehLightAt(o, light, time, aspect) {
 	const ph = 2 * Math.PI * time * o.rate + light.phase;
 	const r = o.size * light.r;
 	return [light.x + (o.drift * Math.sin(ph * 0.9)) / aspect, light.y + o.drift * Math.cos(ph * 0.71), 1.4 / (r * r)];
@@ -464,7 +279,7 @@ export function bokehColors(config) {
 
 /**
  * A CSS `background` that stands in for the lights before the shader
- * starts and without WebGL: the lights as soft radial gradients, under
+ * starts and without WebGPU: the lights as soft radial gradients, under
  * upright stripes for the reeds or, for the blocks, thin dark joints with
  * each block shaded toward its edge.
  *
@@ -502,6 +317,191 @@ export function bokehStill(config, aspect = 0.8) {
 	return [joints(90, w), joints(180, 100 / blockRows(Math.max(1, o.flutes), aspect)), ...lights, ground].join(', ');
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	time: 'f32',
+	mode: 'f32',
+	flutes: 'f32',
+	squeeze: 'f32',
+	disp: 'f32',
+	streak: 'f32',
+	seams: 'f32',
+	grain: 'f32',
+	bg: 'vec3f',
+	quiet: 'vec4f',
+	lightAt: `array<vec4f, ${MAX_LIGHTS}>`, // each light's centre and 1.4 over its radius squared (bokehLightAt)
+	lightCol: `array<vec3f, ${MAX_LIGHTS}>`,
+	count: 'f32',
+	glow: 'f32',
+	aspect: 'f32',
+};
+
+/**
+ * WGSL for the lights: each light's glow is a product of one falloff
+ * across and one down, so the three colours and the three upright taps of
+ * the smear cost a handful of falloffs a light and not one a tap.
+ * `reedsAt` is the same sum as `bokehAt` in ./fluted-bokeh.js; `blocksAt`
+ * is that sum with each light's heart lifted (BOKEH_TONE.core), for the tone
+ * curve to bring back.
+ */
+const WGSL_LIGHTS = `
+// Through upright reeds: red, green and blue seen at three places across (sx), each smeared upright over three taps
+// (weights a half and two quarters). Six falloffs a light stand for the nine the taps would take.
+fn reedsAt(sx: vec3f, y: f32, streak: f32) -> vec3f {
+	var c = vec3f(0.0);
+	for (var i = 0; i < ${MAX_LIGHTS}; i++) {
+		if (f32(i) >= u.count) { break; }
+		let l = u.lightAt[i];
+		let dx = (sx - l.x) * u.aspect;
+		let dy = vec3f(y, y + streak, y - streak) - l.y;
+		let across = exp(-dx * dx * l.z);
+		let down = exp(-dy * dy * l.z);
+		c += u.lightCol[i] * across * dot(down, vec3f(0.5, 0.25, 0.25));
+	}
+	return c * u.glow;
+}
+
+// What a block shows of the lights: the light through the glass, and the halo of what the glass and the air scatter.
+struct BlockLight { lit: vec3f, halo: vec3f }
+
+// Through a glass block: red, green and blue each seen at its own place (sx, sy), smeared upright the same way, with a
+// hot core (a light is far brighter at its heart than a screen can show; the tone curve brings it back as near white).
+// And at the pixel itself (s), unbent, the light spread a little wider: what the glass and the air scatter (halo).
+// Thirteen falloffs a light, where a tap for each colour and each smear, and the halo, would take twenty-eight.
+fn blocksAt(sx: vec3f, sy: vec3f, s: vec2f, streak: f32) -> BlockLight {
+	var c = vec3f(0.0);
+	var halo = vec3f(0.0);
+	for (var i = 0; i < ${MAX_LIGHTS}; i++) {
+		if (f32(i) >= u.count) { break; }
+		let l = u.lightAt[i];
+		let dx = (sx - l.x) * u.aspect;
+		let dy = sy - l.y;
+		let up = dy + streak;
+		let dn = dy - streak;
+		let g = exp(-dx * dx * l.z) * (exp(-dy * dy * l.z) * 0.5 + (exp(-up * up * l.z) + exp(-dn * dn * l.z)) * 0.25);
+		c += u.lightCol[i] * g * (1.0 + CORE * g * g);
+		let d = vec2f((s.x - l.x) * u.aspect, s.y - l.y);
+		halo += u.lightCol[i] * exp(-dot(d, d) * l.z * 0.6);
+	}
+	return BlockLight(c * u.glow, halo * u.glow);
+}
+`;
+
+/** The fragment shader, in WGSL. */
+const SHADER = `
+// How the light behind the glass is toned: its core, its gain and its toe (BOKEH_TONE in ./fluted-bokeh.js).
+const CORE: f32 = ${BOKEH_TONE.core};
+const GAIN: f32 = ${BOKEH_TONE.gain};
+const TOE: f32 = ${BOKEH_TONE.toe};
+${WGSL_QUIET}
+${WGSL_HASH33}
+${WGSL_LIGHTS}
+
+// Where in its cell a share sits (−1 to 1) and the cell's centre, for a cell count across.
+fn cellOf(x: f32, n: f32) -> vec2f {
+	let w = 1.0 / n;
+	let i = floor(x / w);
+	return vec2f((x / w - i) * 2.0 - 1.0, (i + 0.5) * w);
+}
+
+// Light as film answers it: a toe (dim light falls away deep and saturated, not grey-brown) and a shoulder (a hot core
+// rolls off through its colour to near white, never a clipped flat patch).
+fn tone(light: vec3f) -> vec3f {
+	let lum = dot(light, vec3f(0.3333));
+	var x = max(lum + (light - lum) * (1.0 + 0.35 / (1.0 + 4.0 * lum)), vec3f(0.0)); // dim light keeps its colour
+	x += lum * lum * 0.05; // the brightest light spills into every channel
+	return 1.0 - exp(-pow(x * GAIN, vec3f(TOE)));
+}
+// How much to turn the light down for it to show a share (open, 0–1) as bright: the tone curve, undone. Dimmed in light
+// and not on the screen, a hot core under the copy falls back into its colour; dimmed on the screen it would be a grey veil.
+fn dimmer(light: f32, open: f32) -> f32 {
+	let lum = clamp(light, 1e-3, 8.0);
+	let shown = (1.0 - exp(-pow(lum * GAIN, TOE))) * open;
+	return pow(-log(1.0 - shown), 1.0 / TOE) / (GAIN * lum);
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let px = pos.xy;
+	let s = px / u.res;
+	let q = vec2f((s.x - 0.5) * u.res.x / u.res.y, 0.5 - s.y);
+	let open = mix(1.0 - u.quiet.w, 1.0, quietOpen(q, u.quiet));
+	var col: vec3f;
+	if (u.mode < 0.5) {
+		let cx = cellOf(s.x, u.flutes);
+		let hw = 0.5 / u.flutes;
+		// each flute shows a squeezed slice about its centre; red and blue squeezed a little differently
+		let sr = cx.y + cx.x * hw * u.squeeze * (1.0 + u.disp);
+		let sg = cx.y + cx.x * hw * u.squeeze;
+		let sb = cx.y + cx.x * hw * u.squeeze * (1.0 - u.disp);
+		col = reedsAt(vec3f(sr, sg, sb), s.y, u.streak);
+		var seam = 1.0 - u.seams * 0.35 * (1.0 - cos(cx.x * 1.5707963));
+		seam += u.seams * 0.3 * (1.0 - smoothstep(-1.0, -0.86, cx.x));
+		seam -= u.seams * 0.35 * smoothstep(0.86, 1.0, cx.x);
+		col = mix(u.bg, u.bg + col * max(seam, 0.0), open);
+	} else {
+		// a wall of pressed-glass blocks, as near square as whole rows allow
+		let n = vec2f(u.flutes, max(1.0, floor(u.flutes * u.res.y / u.res.x + 0.5)));
+		let g = s * n;
+		let id = floor(g);
+		let k = (g - id) * 2.0 - 1.0; // where in its block, −1 to 1
+		let mid = (id + 0.5) / n;
+		let hc = 0.5 / n;
+		let aa = 2.0 * n.x / u.res.x; // one pixel, in k: every edge below is at least this soft
+		let rnd = hash33(vec3f(id, 7.0)); // each block its own piece of glass
+
+		// the face is a pillow: a squircle's level sets (smooth all the way round, no crease on the diagonals)
+		let k2 = k * k;
+		let e = sqrt(sqrt(dot(k2, k2)));
+		let dir = k * k2 / max(e * e * e, 1e-4);
+		var roll = max(e - ${BOKEH_BLOCK.flat}, 0.0) / ${1 - BOKEH_BLOCK.flat};
+		roll *= roll;
+		var bend = k * (u.squeeze * ${BOKEH_BLOCK.slice}) + dir * (u.squeeze * ${BOKEH_BLOCK.reach} * roll);
+
+		// the block's edge, rounded at the corners, a thin joint between it and the next
+		let qd = abs(k) - ${1 - BOKEH_BLOCK.joint - BOKEH_BLOCK.round};
+		let sd = length(max(qd, vec2f(0.0))) + min(max(qd.x, qd.y), 0.0) - ${BOKEH_BLOCK.round};
+		let glass = 1.0 - smoothstep(-aa, aa, sd);
+		let rim = smoothstep(-${BOKEH_BLOCK.border} - aa, -${BOKEH_BLOCK.border} + aa, sd); // the solid border where the two halves are fused
+
+		// pressed glass is never flat: two crossed waves, their slope bending the view, their crests gathering light
+		let ph = rnd.xy * 6.2831853;
+		let wa = k.x * 3.4 + k.y * 1.3 + ph.x;
+		let wb = k.y * 3.9 - k.x * 0.9 + ph.y;
+		let calm = 1.0 - rim;
+		bend += (cos(wa) * vec2f(3.4, 1.3) + 0.7 * cos(wb) * vec2f(-0.9, 3.9)) * (0.024 * calm);
+		let gather = 1.0 + 0.065 * calm * (sin(wa) + 0.7 * sin(wb));
+
+		// red, green and blue each bent a little more or less, so the picture parts where the glass is steep: at the rim
+		let part = u.disp * 0.35;
+		let parted = vec3f(1.0 + part, 1.0, 1.0 - part);
+		let seen = blocksAt(mid.x + hc.x * bend.x * parted, mid.y + hc.y * bend.y * parted, s, u.streak);
+		let halo = seen.halo;
+		var lit = seen.lit * gather * (0.94 + 0.12 * rnd.z) * (1.0 - 0.15 * rim);
+		// light caught in the glass leaves at its edges, and a little hangs in the air over the joints
+		lit += halo * (0.1 + 0.25 * rim);
+		let joint = clamp(u.seams * 3.2, 0.0, 1.0);
+		lit = mix(mix(lit, halo * 0.4, joint), lit, glass);
+
+		// the room's light on the glass: a fine line along each block's upper edges, brighter near the lamps
+		let fine = max(aa * 1.25, 0.03);
+		let edge = (sd + fine) / fine;
+		let line = exp(-edge * edge) * glass;
+		let facing = -(dir.x * 0.5 + dir.y * 0.87);
+		let around = dot(halo, vec3f(0.3333));
+		let catches = line * min(1.0, 0.04 / fine) * (max(facing, 0.0) + 0.25 * max(-facing, 0.0));
+		lit += u.seams * 0.7 * (halo + around) * catches;
+
+		lit = max(lit, vec3f(0.0));
+		if (open < 0.999) { lit *= dimmer(dot(lit, vec3f(0.3333)), open); }
+		col = u.bg + (1.0 - u.bg) * tone(lit);
+		// and a breath of it in the dark, so the wall is still a wall where no lamp reaches
+		col += u.seams * 0.11 * catches * open * vec3f(0.85, 0.92, 1.0);
+	}
+	col += (hash33(vec3f(px, floor(u.time * 24.0))).x - 0.5) * u.grain;
+	return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+`;
+
 /**
  * Starts the lights and the glass on an element: a canvas inside it (its
  * first), at the stage's capped pixel ratio.
@@ -513,52 +513,46 @@ export function bokehStill(config, aspect = 0.8) {
 export function flutedBokeh(el, config) {
 	const o = bokehSettings(config);
 	const lights = bokehLights(config);
-	const rgb = (/** @type {string[]} */ cs) => lights.map((l) => parseColor(cs[l.color % cs.length]));
-	let colours = rgb(bokehColors(config));
-	const ground = parseColor(o.background);
+	/** The slots of the shader's list of lights, the last ones empty. */
+	const slots = Array.from({ length: MAX_LIGHTS }, (_, i) => lights[i]);
+	/** Each slot's colour, 0–1, from the effect's colours. */
+	const lit = (/** @type {string[]} */ colors) => slots.map((l) => (l ? parseColor(colors[l.color % colors.length]) : [0, 0, 0]));
+	let lightCol = lit(bokehColors(config));
 	const start = frameNow();
-	const at = new Float32Array(MAX_LIGHTS * 4);
-	const flat = new Float32Array(MAX_LIGHTS * 3);
 	let aspect = 0.8;
 
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
 		alpha: false,
 		still: o.speed <= 0,
 		fps: SLOW_FPS, // slow motion: every other frame of a 60 Hz screen is as smooth to the eye
-		setup({ gl, uniform }) {
-			gl.uniform1f(uniform('uMode'), o.modeIndex);
-			gl.uniform1f(uniform('uFlutes'), Math.max(1, o.flutes));
-			gl.uniform1f(uniform('uSqueeze'), o.squeeze);
-			gl.uniform1f(uniform('uDisp'), o.dispersion);
-			gl.uniform1f(uniform('uStreak'), o.streak);
-			gl.uniform1f(uniform('uSeams'), o.seams);
-			gl.uniform1f(uniform('uGrain'), o.grain);
-			gl.uniform1f(uniform('uCount'), lights.length);
-			gl.uniform1f(uniform('uGlow'), o.glow);
-			gl.uniform3f(uniform('uBg'), ground[0], ground[1], ground[2]);
+		setup({ set }) {
+			set({
+				mode: o.modeIndex,
+				flutes: Math.max(1, o.flutes),
+				squeeze: o.squeeze,
+				disp: o.dispersion,
+				streak: o.streak,
+				seams: o.seams,
+				grain: o.grain,
+				count: lights.length,
+				bg: parseColor(o.background),
+			});
 		},
-		resize({ gl, uniform }) {
-			const w = Math.max(1, el.clientWidth);
-			const h = Math.max(1, el.clientHeight);
-			aspect = w / h;
-			gl.uniform1f(uniform('uAspect'), aspect);
-			gl.uniform1f(uniform('uGlow'), o.glow * blockExposure(config, aspect));
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, w / h));
+		resize({ set }) {
+			aspect = Math.max(1, el.clientWidth) / Math.max(1, el.clientHeight);
+			set({ aspect, glow: o.glow * blockExposure(config, aspect), quiet: quietUniform(config.quiet, aspect) });
 		},
-		uniforms({ gl, uniform }, now) {
-			const t = ((now - start) / 1000) * Math.max(0, o.speed);
-			gl.uniform1f(uniform('uTime'), t);
-			lights.forEach((l, i) => at.set(bokehLightAt(o, l, t, aspect), i * 4));
-			gl.uniform4fv(uniform('uLightAt[0]'), at);
-			colours.forEach((c, i) => flat.set(c, i * 3));
-			gl.uniform3fv(uniform('uLightCol[0]'), flat);
+		frame({ set }, now) {
+			const time = ((now - start) / 1000) * Math.max(0, o.speed);
+			set({ time, lightAt: slots.map((l) => (l ? [...bokehLightAt(o, l, time, aspect), 0] : [0, 0, 0, 0])), lightCol });
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		colours = rgb(bokehColors({ colors: next.colors }));
+		lightCol = lit(bokehColors({ colors: next.colors }));
 		if (stage.still) stage.redraw();
 	});
 	return () => {

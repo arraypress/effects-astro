@@ -29,5 +29,3 @@ export function mixOklab(from: Rgb, to: Rgb, t: number): Rgb;
  */
 export function paletteAt(colors: Rgb[], t: number): Rgb;
 
-/** GLSL (ES 1.00) defining `vec3 oklabMix(vec3 a, vec3 b, float t)`, sRGB in and out. */
-export const GLSL_OKLAB: string;

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeBrowser, fakeElement, uniformsOf, settle } from './fake-gpu.js';
 import { holdFrames } from '../src/runtime/loop.js';
-import { SHADER_BACKGROUNDS, shaderBackground } from '../src/runtime/shader-background.gpu.js';
+import { SHADER_BACKGROUNDS, shaderBackground } from '../src/runtime/shader-background.js';
 import { shaderBackgroundFallback, livePalette } from '../src/runtime/shader-background.js';
 
 /** Every shader background, by name. */

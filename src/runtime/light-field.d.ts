@@ -52,22 +52,5 @@ export interface LightState {
 	colours: Float32Array;
 }
 
-/** How far into its field the light starts, ms. */
-export const HEAD_START: number;
-
-/** Fills a light field's settings in. */
-export function lightSettings(config: LightFieldConfig): LightSettings;
-
-/** The light's lens and colours, easing to where they are headed. */
-export function lightMotion(el: HTMLElement, settings: LightSettings): {
-	state: LightState;
-	/** Hears the button, which swells the lens; returns how to stop. */
-	listen(): () => void;
-	/** Moves it all on by `dt` seconds, the lens to the pointer where it may `follow` it, else to its rest. */
-	frame(canvas: { width: number; height: number }, follow: boolean, now: number, dt: number): void;
-	/** Heads for new colours, or takes them at once. */
-	recolour(next: { colors: string[]; glint?: string }, atOnce: boolean): void;
-};
-
 /** Starts a light field in `el`'s canvas. Returns a function that stops it. */
 export function lightField(el: HTMLElement, config: LightFieldConfig): () => void;

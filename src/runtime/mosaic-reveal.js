@@ -8,8 +8,8 @@
  * shader with the two pictures as textures and the change's progress.
  *
  * The pictures are real `<img>` elements, so they are read out, shown
- * without WebGL, and shown before the canvas has drawn: the canvas lies
- * over them once it has. With prefers-reduced-motion, or without WebGL,
+ * without WebGPU, and shown before the canvas has drawn: the canvas lies
+ * over them once it has. With prefers-reduced-motion, or without WebGPU,
  * the images change with a short crossfade (or at once) instead.
  *
  * It sleeps between changes: the canvas is drawn only while one runs and
@@ -18,13 +18,14 @@
  */
 
 import { createStage } from './stage.js';
-import { animate, frameNow } from './loop.js';
-import { parseColor, toOklab, GLSL_OKLAB } from './color.js';
+import { gpuBytes, gpuImage } from './texture.js';
+import { parseColor, toOklab } from './color.js';
 import { prefersReducedMotion } from './device.js';
+import { coverScale, loadImage } from './image.js';
+import { WGSL_COVER, WGSL_NOISE, WGSL_OKLAB } from './wgsl.js';
+import { animate, frameNow } from './loop.js';
 import { watchColors } from './mount.js';
-import { GLSL_NOISE } from './glsl.js';
 import { pickColors } from './palettes.js';
-import { loadImage, imageTexture, coverScale, GLSL_COVER } from './image.js';
 import { slideshow, wrap } from './slideshow.js';
 
 /**
@@ -45,187 +46,16 @@ import { slideshow, wrap } from './slideshow.js';
  */
 
 /** The settings when none are given, the glow's colours aside. */
-export const MOSAIC_DEFAULTS = Object.freeze({ transition: 'tiles', interval: 5, duration: 1.6, tiles: 9, autoplay: true, background: '#0c0b0a', reducedMotion: 'fade' });
+const MOSAIC_DEFAULTS = Object.freeze({ transition: 'tiles', interval: 5, duration: 1.6, tiles: 9, autoplay: true, background: '#0c0b0a', reducedMotion: 'fade' });
 
 /** The shader's number for each transition. */
-export const MODES = { tiles: 0, 'pixel-sort': 1, pixelate: 2, dissolve: 3 };
+const MODES = { tiles: 0, 'pixel-sort': 1, pixelate: 2, dissolve: 3 };
 
 /** The default glow: amber round a cream core. */
 const COLORS = ['#ff6a1a', '#ffe2b0'];
 
 /** How long a calm crossfade takes, ms. */
 const FADE = 450;
-
-const FRAG = `
-precision highp float;
-uniform vec2 uRes;
-uniform sampler2D uFrom;
-uniform sampler2D uTo;
-uniform vec2 uFromScale;
-uniform vec2 uToScale;
-uniform float uProgress;
-uniform float uMode;
-uniform float uDir;
-uniform vec2 uGrid;
-uniform float uPx;
-uniform float uSeed;
-uniform vec3 uGround;
-uniform vec3 uGlow[2];
-${GLSL_NOISE}
-${GLSL_OKLAB}
-${GLSL_COVER}
-
-const float PI = 3.14159265;
-
-// A picture at a 0–1 box coordinate (y up), cropped to cover the box.
-vec3 pic(sampler2D t, vec2 scale, vec2 uv) {
-	vec2 c = coverUv(uv, scale);
-	return texture2D(t, vec2(c.x, 1.0 - c.y)).rgb;
-}
-vec3 from(vec2 uv) { return pic(uFrom, uFromScale, uv); }
-vec3 to(vec2 uv) { return pic(uTo, uToScale, uv); }
-
-// Tiles flipping over in a wave from one corner: the old picture on their
-// fronts, the new on their backs, each lifting off the ground as it turns.
-vec3 tiles(vec2 uv, float p) {
-	vec2 g = uv * uGrid;
-	vec2 cell = floor(g);
-	vec2 local = fract(g) - 0.5;
-	float d = (cell.x + uGrid.y - 1.0 - cell.y) / max(uGrid.x + uGrid.y - 2.0, 1.0);
-	d = uDir > 0.0 ? d : 1.0 - d;
-	d = d * 0.8 + hash(cell + uSeed) * 0.2;
-	float lp = clamp((p - d * 0.58) / 0.42, 0.0, 1.0);
-	if (lp <= 0.0) return from(uv);
-	if (lp >= 1.0) return to(uv);
-	lp = lp < 0.5 ? 4.0 * lp * lp * lp : 1.0 - pow(-2.0 * lp + 2.0, 3.0) * 0.5;
-	float a = lp * PI;
-	float c = cos(a), s = sin(a);
-	// Turning about its vertical axis, in perspective: the near edge grows.
-	float lift = 1.0 - 0.14 * s;
-	vec2 q = local / lift;
-	float den = c + q.x * s * 0.36;
-	float xs = q.x / den;
-	float ys = q.y * (1.0 - xs * s * 0.36);
-	float px = uGrid.y / uRes.y / lift;
-	float cover = abs(den) < 1e-4 ? 0.0 : clamp(min((0.5 - abs(xs)) * abs(den), 0.5 - abs(ys)) / px, 0.0, 1.0);
-	// Barely lifted, a tile still fills its cell: no seam round it.
-	cover = mix(1.0, cover, smoothstep(0.0, 0.3, s));
-	vec2 centre = (cell + 0.5) / uGrid;
-	vec3 ground = uGround * (0.85 + 0.15 * s) + 0.12 * mix(from(centre), to(centre), lp);
-	if (cover <= 0.0) return ground;
-	bool front = c > 0.0;
-	vec2 at = (cell + 0.5 + vec2(front ? xs : -xs, ys)) / uGrid;
-	vec3 col = front ? from(at) : to(at);
-	vec3 n = front ? vec3(-s, 0.0, c) : vec3(s, 0.0, -c);
-	float shade = mix(0.5, 1.0, abs(c));
-	float glint = pow(max(dot(n, normalize(vec3(-0.55, 0.3, 1.0))), 0.0), 16.0) * s * 0.4;
-	return mix(ground, col * shade + glint, cover);
-}
-
-// Six taps down a span of a column, sorted dark to light, and the colour
-// at t (0 at the span's foot, 1 at its head) along the sorted run.
-#define ORDER(a, b) if (a.w > b.w) { vec4 t_ = a; a = b; b = t_; }
-// Off the top or bottom, a melt reads the picture mirrored rather than smearing its edge.
-vec2 mirrorY(vec2 uv) {
-	return vec2(uv.x, 1.0 - abs(1.0 - abs(uv.y)));
-}
-vec4 tap(sampler2D t, vec2 scale, vec2 uv) {
-	vec3 c = pic(t, scale, mirrorY(uv));
-	return vec4(c, dot(c, vec3(0.2126, 0.7152, 0.0722)));
-}
-vec3 sortedRun(sampler2D t, vec2 scale, float x, float foot, float len, float at) {
-	float k = len / uRes.y;
-	float y = foot / uRes.y;
-	vec4 s0 = tap(t, scale, vec2(x, y + k * 0.0833));
-	vec4 s1 = tap(t, scale, vec2(x, y + k * 0.25));
-	vec4 s2 = tap(t, scale, vec2(x, y + k * 0.4167));
-	vec4 s3 = tap(t, scale, vec2(x, y + k * 0.5833));
-	vec4 s4 = tap(t, scale, vec2(x, y + k * 0.75));
-	vec4 s5 = tap(t, scale, vec2(x, y + k * 0.9167));
-	ORDER(s0, s5) ORDER(s1, s3) ORDER(s2, s4) ORDER(s1, s2) ORDER(s3, s4) ORDER(s0, s3)
-	ORDER(s2, s5) ORDER(s0, s1) ORDER(s2, s3) ORDER(s4, s5) ORDER(s1, s2) ORDER(s3, s4)
-	float i = clamp(at, 0.0, 1.0) * 5.0;
-	vec3 c = mix(s0.rgb, s1.rgb, clamp(i, 0.0, 1.0));
-	c = mix(c, s2.rgb, clamp(i - 1.0, 0.0, 1.0));
-	c = mix(c, s3.rgb, clamp(i - 2.0, 0.0, 1.0));
-	c = mix(c, s4.rgb, clamp(i - 3.0, 0.0, 1.0));
-	return mix(c, s5.rgb, clamp(i - 4.0, 0.0, 1.0));
-}
-
-// One picture melted into sorted streaks: its columns slide down and break
-// into spans whose colours run dark to light. melt 0 is the picture.
-vec3 melt(sampler2D t, vec2 scale, float melt, float fall) {
-	float w = 2.0 * uPx;
-	float col = floor(gl_FragCoord.x / w);
-	float x = (col + 0.5) * w / uRes.x;
-	// Neighbouring columns move together in bands, each a little its own way,
-	// so the spans line up into runs with ragged ends.
-	float band = noise(vec2(col * 0.035, uSeed));
-	float grain = hash(vec2(col, uSeed));
-	float y = gl_FragCoord.y + fall * melt * melt * uRes.y * 0.3 * (0.25 + 0.75 * band) * uDir;
-	float len = max(1.0, melt * uRes.y * (0.1 + 0.45 * band) * (0.85 + 0.3 * grain));
-	float off = (noise(vec2(col * 0.02, uSeed + 5.0)) + 0.1 * grain) * len;
-	float foot = floor((y + off) / len) * len - off;
-	vec3 sorted = sortedRun(t, scale, x, foot, len, (y - foot) / len);
-	vec3 plain = pic(t, scale, mirrorY(vec2(gl_FragCoord.x, y) / uRes));
-	return mix(plain, sorted, smoothstep(0.0, 0.2, melt));
-}
-
-// Each column melts until its own moment, turns to the next picture's
-// streaks, and those settle.
-vec3 pixelSort(float p) {
-	float w = 2.0 * uPx;
-	float col = floor(gl_FragCoord.x / w);
-	float turn = 0.5 + (noise(vec2(col * 0.06, uSeed + 3.0)) - 0.5) * 0.36;
-	float e = p < turn ? p / turn : (1.0 - p) / (1.0 - turn);
-	e = e * e * (3.0 - 2.0 * e);
-	return p < turn ? melt(uFrom, uFromScale, e, 1.0) : melt(uTo, uToScale, e, -1.0);
-}
-
-// Blocks that coarsen in steps to the tile grid and refine again, the
-// coarsest blocks turning to the next picture one by one at the peak.
-vec3 pixelate(float p) {
-	float m = 1.0 - abs(2.0 * p - 1.0);
-	m = m * m * (3.0 - 2.0 * m);
-	float steps = floor(log2(max(max(uRes.x, uRes.y) / max(uGrid.x, uGrid.y), 2.0)) + 0.5);
-	float coarsest = exp2(steps);
-	float block = exp2(floor(m * steps + 0.5));
-	vec2 frag = gl_FragCoord.xy - uRes * 0.5;
-	vec2 at = ((floor(frag / block) + 0.5) * block + uRes * 0.5) / uRes;
-	float turn = 0.5 + (hash(floor(frag / coarsest) + uSeed) - 0.5) * 0.22;
-	return p < turn ? from(at) : to(at);
-}
-
-// The new picture eating through the old along noise, the old scorching
-// just ahead of a glowing edge.
-vec3 dissolve(vec2 uv, float p) {
-	vec2 a = vec2(uv.x * uRes.x / uRes.y, uv.y);
-	float n = fbm(a * 2.2 + uSeed) * 0.82 + noise(a * 26.0 - uSeed) * 0.18;
-	n = (n - 0.3) / 0.4;
-	float w = 0.05;
-	float t = mix(-0.5, 1.5, p);
-	float d = n - t;
-	float fresh = smoothstep(0.004, -0.004, d);
-	vec3 old = from(uv) * mix(1.0, 0.18, smoothstep(2.5 * w, 0.0, d));
-	vec3 col = mix(old, to(uv), fresh);
-	float g = d > 0.0 ? exp(-d / w * 2.6) : exp(d / w * 9.0);
-	vec3 glow = fromOklab(mix(uGlow[0], uGlow[1], smoothstep(0.35, 1.0, g)));
-	return col + glow * g * 1.6;
-}
-
-void main() {
-	vec2 uv = gl_FragCoord.xy / uRes;
-	float p = uProgress;
-	vec3 col;
-	if (p <= 0.0) col = from(uv);
-	else if (p >= 1.0) col = to(uv);
-	else if (uMode < 0.5) col = tiles(uv, p);
-	else if (uMode < 1.5) col = pixelSort(p);
-	else if (uMode < 2.5) col = pixelate(p);
-	else col = dissolve(uv, p);
-	gl_FragColor = vec4(col, 1.0);
-}
-`;
 
 /**
  * The tile grid for a box: `tiles` across its longer side and as many
@@ -291,7 +121,7 @@ export function glowUniform(colors) {
  *   `paint` hands over what draws, or null when it has gone; `change` is what to draw now (null: nothing yet); `stop`
  *   ends it all.
  */
-export function mosaicShow(el, config) {
+function mosaicShow(el, config) {
 	const slides = /** @type {HTMLImageElement[]} */ ([...el.querySelectorAll('img[data-slide]')]);
 	const duration = Math.max(0.1, config.duration ?? MOSAIC_DEFAULTS.duration) * 1000;
 	/** How long the image elements' own crossfade takes, ms; 0 swaps them. */
@@ -519,6 +349,196 @@ export function mosaicShow(el, config) {
 	};
 }
 
+/** What the shader reads, as `u.name`. */
+const UNIFORMS = {
+	oldScale: 'vec2f', // how the picture going is cropped to cover (`coverScale`)
+	newScale: 'vec2f', // and the one coming in
+	progress: 'f32', // how far through the change, 0–1
+	mode: 'f32', // `transition` (`MODES`)
+	dir: 'f32', // which way it goes, 1 or -1
+	grid: 'vec2f', // tiles across and down (`tileGrid`)
+	px: 'f32', // device pixels to a CSS pixel
+	seed: 'f32', // what this change's chances are taken from
+	ground: 'vec3f', // `background`, sRGB
+	glow: 'array<vec3f, 2>', // the dissolve's edge, outer colour and core, Oklab (`glowUniform`)
+};
+
+/** The fragment shader: the change at its progress, in whichever of the four ways. */
+const SHADER = `
+// The pictures are read through tiles, streaks and blocks, and each only
+// where it shows, its mipmap picked from how the reading moves between
+// neighbouring pixels: WGSL refuses that unless told it is meant.
+diagnostic(off, derivative_uniformity);
+${WGSL_NOISE}
+${WGSL_OKLAB}
+${WGSL_COVER}
+
+const PI = 3.14159265;
+
+// A picture at a 0–1 box coordinate (y up), cropped to cover the box.
+fn pic(t: texture_2d<f32>, s: sampler, scale: vec2f, uv: vec2f) -> vec3f {
+	let c = coverUv(uv, scale);
+	return textureSample(t, s, vec2f(c.x, 1.0 - c.y)).rgb;
+}
+fn was(uv: vec2f) -> vec3f { return pic(oldPic, oldPicSampler, u.oldScale, uv); }
+fn next(uv: vec2f) -> vec3f { return pic(newPic, newPicSampler, u.newScale, uv); }
+
+// Tiles flipping over in a wave from one corner: the old picture on their
+// fronts, the new on their backs, each lifting off the ground as it turns.
+fn tiles(uv: vec2f, p: f32) -> vec3f {
+	let g = uv * u.grid;
+	let cell = floor(g);
+	let local = fract(g) - 0.5;
+	var d = (cell.x + u.grid.y - 1.0 - cell.y) / max(u.grid.x + u.grid.y - 2.0, 1.0);
+	d = select(1.0 - d, d, u.dir > 0.0);
+	d = d * 0.8 + hash(cell + u.seed) * 0.2;
+	var lp = clamp((p - d * 0.58) / 0.42, 0.0, 1.0);
+	if (lp <= 0.0) { return was(uv); }
+	if (lp >= 1.0) { return next(uv); }
+	lp = select(1.0 - pow(-2.0 * lp + 2.0, 3.0) * 0.5, 4.0 * lp * lp * lp, lp < 0.5);
+	let a = lp * PI;
+	let c = cos(a);
+	let s = sin(a);
+	// Turning about its vertical axis, in perspective: the near edge grows.
+	let lift = 1.0 - 0.14 * s;
+	let q = local / lift;
+	let den = c + q.x * s * 0.36;
+	let xs = q.x / den;
+	let ys = q.y * (1.0 - xs * s * 0.36);
+	let px = u.grid.y / u.res.y / lift;
+	var cover = select(clamp(min((0.5 - abs(xs)) * abs(den), 0.5 - abs(ys)) / px, 0.0, 1.0), 0.0, abs(den) < 1e-4);
+	// Barely lifted, a tile still fills its cell: no seam round it.
+	cover = mix(1.0, cover, smoothstep(0.0, 0.3, s));
+	let centre = (cell + 0.5) / u.grid;
+	let ground = u.ground * (0.85 + 0.15 * s) + 0.12 * mix(was(centre), next(centre), lp);
+	if (cover <= 0.0) { return ground; }
+	let front = c > 0.0;
+	let at = (cell + 0.5 + vec2f(select(-xs, xs, front), ys)) / u.grid;
+	var col: vec3f;
+	if (front) { col = was(at); } else { col = next(at); }
+	let n = select(vec3f(s, 0.0, -c), vec3f(-s, 0.0, c), front);
+	let shade = mix(0.5, 1.0, abs(c));
+	let glint = pow(max(dot(n, normalize(vec3f(-0.55, 0.3, 1.0))), 0.0), 16.0) * s * 0.4;
+	return mix(ground, col * shade + glint, cover);
+}
+
+// Puts two taps in order, the darker (its lightness is w) first.
+fn order(a: ptr<function, vec4f>, b: ptr<function, vec4f>) {
+	if ((*a).w > (*b).w) {
+		let t = *a;
+		*a = *b;
+		*b = t;
+	}
+}
+// Off the top or bottom, a melt reads the picture mirrored rather than smearing its edge.
+fn mirrorY(uv: vec2f) -> vec2f {
+	return vec2f(uv.x, 1.0 - abs(1.0 - abs(uv.y)));
+}
+fn tap(t: texture_2d<f32>, s: sampler, scale: vec2f, uv: vec2f) -> vec4f {
+	let c = pic(t, s, scale, mirrorY(uv));
+	return vec4f(c, dot(c, vec3f(0.2126, 0.7152, 0.0722)));
+}
+// Six taps down a span of a column, sorted dark to light, and the colour
+// at t (0 at the span's foot, 1 at its head) along the sorted run.
+fn sortedRun(t: texture_2d<f32>, s: sampler, scale: vec2f, x: f32, foot: f32, len: f32, at: f32) -> vec3f {
+	let k = len / u.res.y;
+	let y = foot / u.res.y;
+	var s0 = tap(t, s, scale, vec2f(x, y + k * 0.0833));
+	var s1 = tap(t, s, scale, vec2f(x, y + k * 0.25));
+	var s2 = tap(t, s, scale, vec2f(x, y + k * 0.4167));
+	var s3 = tap(t, s, scale, vec2f(x, y + k * 0.5833));
+	var s4 = tap(t, s, scale, vec2f(x, y + k * 0.75));
+	var s5 = tap(t, s, scale, vec2f(x, y + k * 0.9167));
+	order(&s0, &s5); order(&s1, &s3); order(&s2, &s4); order(&s1, &s2); order(&s3, &s4); order(&s0, &s3);
+	order(&s2, &s5); order(&s0, &s1); order(&s2, &s3); order(&s4, &s5); order(&s1, &s2); order(&s3, &s4);
+	let i = clamp(at, 0.0, 1.0) * 5.0;
+	var c = mix(s0.rgb, s1.rgb, clamp(i, 0.0, 1.0));
+	c = mix(c, s2.rgb, clamp(i - 1.0, 0.0, 1.0));
+	c = mix(c, s3.rgb, clamp(i - 2.0, 0.0, 1.0));
+	c = mix(c, s4.rgb, clamp(i - 3.0, 0.0, 1.0));
+	return mix(c, s5.rgb, clamp(i - 4.0, 0.0, 1.0));
+}
+
+// One picture melted into sorted streaks: its columns slide down and break
+// into spans whose colours run dark to light. melted 0 is the picture.
+fn melt(t: texture_2d<f32>, s: sampler, scale: vec2f, frag: vec2f, melted: f32, fall: f32) -> vec3f {
+	let w = 2.0 * u.px;
+	let col = floor(frag.x / w);
+	let x = (col + 0.5) * w / u.res.x;
+	// Neighbouring columns move together in bands, each a little its own way,
+	// so the spans line up into runs with ragged ends.
+	let band = noise(vec2f(col * 0.035, u.seed));
+	let grain = hash(vec2f(col, u.seed));
+	let y = frag.y + fall * melted * melted * u.res.y * 0.3 * (0.25 + 0.75 * band) * u.dir;
+	let len = max(1.0, melted * u.res.y * (0.1 + 0.45 * band) * (0.85 + 0.3 * grain));
+	let off = (noise(vec2f(col * 0.02, u.seed + 5.0)) + 0.1 * grain) * len;
+	let foot = floor((y + off) / len) * len - off;
+	let sorted = sortedRun(t, s, scale, x, foot, len, (y - foot) / len);
+	let plain = pic(t, s, scale, mirrorY(vec2f(frag.x, y) / u.res));
+	return mix(plain, sorted, smoothstep(0.0, 0.2, melted));
+}
+
+// Each column melts until its own moment, turns to the next picture's
+// streaks, and those settle.
+fn pixelSort(frag: vec2f, p: f32) -> vec3f {
+	let w = 2.0 * u.px;
+	let col = floor(frag.x / w);
+	let turn = 0.5 + (noise(vec2f(col * 0.06, u.seed + 3.0)) - 0.5) * 0.36;
+	var e = select((1.0 - p) / (1.0 - turn), p / turn, p < turn);
+	e = e * e * (3.0 - 2.0 * e);
+	if (p < turn) { return melt(oldPic, oldPicSampler, u.oldScale, frag, e, 1.0); }
+	return melt(newPic, newPicSampler, u.newScale, frag, e, -1.0);
+}
+
+// Blocks that coarsen in steps to the tile grid and refine again, the
+// coarsest blocks turning to the next picture one by one at the peak.
+fn pixelate(pixel: vec2f, p: f32) -> vec3f {
+	var m = 1.0 - abs(2.0 * p - 1.0);
+	m = m * m * (3.0 - 2.0 * m);
+	let steps = floor(log2(max(max(u.res.x, u.res.y) / max(u.grid.x, u.grid.y), 2.0)) + 0.5);
+	let coarsest = exp2(steps);
+	let block = exp2(floor(m * steps + 0.5));
+	let frag = pixel - u.res * 0.5;
+	let at = ((floor(frag / block) + 0.5) * block + u.res * 0.5) / u.res;
+	let turn = 0.5 + (hash(floor(frag / coarsest) + u.seed) - 0.5) * 0.22;
+	if (p < turn) { return was(at); }
+	return next(at);
+}
+
+// The new picture eating through the old along noise, the old scorching
+// just ahead of a glowing edge.
+fn dissolve(uv: vec2f, p: f32) -> vec3f {
+	let a = vec2f(uv.x * u.res.x / u.res.y, uv.y);
+	var n = fbm(a * 2.2 + u.seed) * 0.82 + noise(a * 26.0 - u.seed) * 0.18;
+	n = (n - 0.3) / 0.4;
+	let w = 0.05;
+	let t = mix(-0.5, 1.5, p);
+	let d = n - t;
+	let fresh = 1.0 - smoothstep(-0.004, 0.004, d);
+	let old = was(uv) * mix(1.0, 0.18, 1.0 - smoothstep(0.0, 2.5 * w, d));
+	let col = mix(old, next(uv), fresh);
+	let g = select(exp(d / w * 9.0), exp(-d / w * 2.6), d > 0.0);
+	let glow = fromOklab(mix(u.glow[0], u.glow[1], smoothstep(0.35, 1.0, g)));
+	return col + glow * g * 1.6;
+}
+
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	let frag = vec2f(pos.x, u.res.y - pos.y);
+	let uv = frag / u.res;
+	let p = u.progress;
+	var col: vec3f;
+	if (p <= 0.0) { col = was(uv); }
+	else if (p >= 1.0) { col = next(uv); }
+	else if (u.mode < 0.5) { col = tiles(uv, p); }
+	else if (u.mode < 1.5) { col = pixelSort(frag, p); }
+	else if (u.mode < 2.5) { col = pixelate(frag, p); }
+	else { col = dissolve(uv, p); }
+	return vec4f(col, 1.0);
+}
+`;
+
+/** @typedef {import('./texture.js').Picture} Picture */
+
 /**
  * Starts a mosaic slideshow on an element: its `img[data-slide]` pictures,
  * a canvas laid over them, and the `[data-slide-dot]` and `[data-slide-live]` parts
@@ -530,57 +550,46 @@ export function mosaicShow(el, config) {
  */
 export function mosaicReveal(el, config) {
 	if (el.querySelectorAll('img[data-slide]').length < 2) return () => {};
-	const show = /** @type {ReturnType<typeof mosaicShow<WebGLTexture>>} */ (mosaicShow(el, config));
-	// With reduced motion the images do it all: no canvas, no GPU context.
+	const show = /** @type {ReturnType<typeof mosaicShow<Picture>>} */ (mosaicShow(el, config));
+	// With reduced motion the images do it all: no canvas, no device.
 	if (prefersReducedMotion()) {
 		el.querySelector('canvas')?.remove();
 		show.paint(null);
 		return show.stop;
 	}
 	const { stage, stop } = createStage(el, {
-		fragment: FRAG,
+		shader: SHADER,
+		uniforms: UNIFORMS,
+		textures: { oldPic: 'linear', newPic: 'linear' },
 		alpha: false,
 		still: true,
-		setup(stage) {
-			const { gl, uniform, canvas } = stage;
-			gl.uniform1i(uniform('uFrom'), 0);
-			gl.uniform1i(uniform('uTo'), 1);
-			gl.uniform1f(uniform('uMode'), MODES[config.transition ?? MOSAIC_DEFAULTS.transition] ?? 0);
-			gl.uniform3fv(uniform('uGround'), parseColor(config.background ?? MOSAIC_DEFAULTS.background));
+		setup({ gpu, canvas, set, bind, keep }) {
+			set({ mode: MODES[config.transition ?? MOSAIC_DEFAULTS.transition] ?? 0, ground: parseColor(config.background ?? MOSAIC_DEFAULTS.background) });
+			// what a frame drawn before the first picture is there reads: an empty one, at rest
+			const none = keep(gpuBytes(gpu));
+			bind({ oldPic: none.view, newPic: none.view });
+			set({ progress: 0, dir: 1, seed: 0, glow: [0, 0, 0, 0, 0, 0], oldScale: [1, 1], newScale: [1, 1], grid: [1, 1], px: 1 });
 			show.paint({
-				load(img) {
-					gl.activeTexture(gl.TEXTURE0);
-					return /** @type {WebGLTexture} */ (imageTexture(gl, img, { mipmap: true }));
-				},
-				free: (texture) => gl.deleteTexture(texture),
-				redraw: () => stage.redraw(),
+				load: (img) => gpuImage(gpu, img, { mipmap: true }),
+				free: (picture) => picture.destroy(),
+				redraw: () => stage?.redraw(),
 				retire() {
 					stop();
-					gl.getExtension('WEBGL_lose_context')?.loseContext();
 					canvas.remove();
 				},
 			});
 			return () => show.paint(null);
 		},
-		uniforms({ gl, uniform, canvas, ratio }) {
+		frame({ set, bind, canvas, ratio }) {
 			const change = show.change();
 			if (!change) return;
+			const { from, to, fromAspect, toAspect, progress, dir, seed, glow } = change;
 			const box = canvas.width / canvas.height;
-			gl.activeTexture(gl.TEXTURE0);
-			gl.bindTexture(gl.TEXTURE_2D, change.from);
-			gl.activeTexture(gl.TEXTURE1);
-			gl.bindTexture(gl.TEXTURE_2D, change.to);
-			gl.uniform2fv(uniform('uFromScale'), coverScale(change.fromAspect, box));
-			gl.uniform2fv(uniform('uToScale'), coverScale(change.toAspect, box));
-			gl.uniform1f(uniform('uProgress'), change.progress);
-			gl.uniform1f(uniform('uDir'), change.dir);
-			gl.uniform1f(uniform('uSeed'), change.seed);
-			gl.uniform2fv(uniform('uGrid'), tileGrid(config.tiles ?? MOSAIC_DEFAULTS.tiles, box));
-			gl.uniform1f(uniform('uPx'), ratio);
-			gl.uniform3fv(uniform('uGlow'), change.glow);
+			bind({ oldPic: from.view, newPic: to.view });
+			set({ progress, dir, seed, glow, oldScale: coverScale(fromAspect, box), newScale: coverScale(toAspect, box), grid: tileGrid(config.tiles ?? MOSAIC_DEFAULTS.tiles, box), px: ratio });
 		},
+		giveUp: () => show.paint(null),
 	});
-	if (!stage) show.paint(null);
 	return () => {
 		show.stop();
 		stop();
