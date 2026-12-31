@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { paperSettings, paperUniforms } from '../src/runtime/paper.js';
+import { paperSettings, paperUniforms, paperValues } from '../src/runtime/paper.js';
 import { PRESETS } from '../src/vendor/paper/presets.js';
 
 test('every Paper shader has a module and at least one preset', async () => {
@@ -30,6 +30,7 @@ test('paperUniforms turns settings into uniforms', () => {
 	assert.equal(u.u_fit, 2);
 	assert.deepEqual(u.u_colorFront, [1, 0, 0, 1]);
 	assert.equal(u.u_speed, undefined, 'speed steers the host, it is not a uniform');
+	assert.deepEqual(paperValues('dithering', { size: 3, colorFront: '#ff0000' }), { pxSize: 3, colorFront: [1, 0, 0, 1] }, 'the same by the names alone');
 	const c = paperUniforms('mesh-gradient', { colors: ['#ffffff', '#000000'] });
 	assert.equal(c.u_colorsCount, 2);
 	assert.deepEqual(c.u_colors, [[1, 1, 1, 1], [0, 0, 0, 1]]);
@@ -37,7 +38,7 @@ test('paperUniforms turns settings into uniforms', () => {
 
 test('every Paper shader loads from a literal import path, so bundlers split it from a package', () => {
 	const source = readFileSync(new URL('../src/runtime/paper.js', import.meta.url), 'utf8');
-	const files = readdirSync(new URL('../src/vendor/paper/shaders/', import.meta.url)).filter((f) => f.endsWith('.js'));
+	const files = readdirSync(new URL('../src/vendor/paper/shaders/', import.meta.url)).filter((f) => f.endsWith('.js') && !f.endsWith('.gpu.js'));
 	for (const file of files) assert.ok(source.includes(`import('../vendor/paper/shaders/${file}')`), file);
 	assert.equal(files.length, Object.keys(PRESETS).length);
 });

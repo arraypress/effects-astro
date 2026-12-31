@@ -84,7 +84,7 @@ const LOADERS = {
 };
 
 /** The shaders that sample their picture blurred (mip levels), as Paper's React components set up. */
-const MIPMAPPED = new Set(['fluted-glass', 'gem-smoke', 'heatmap', 'liquid-metal', 'lens-distortion', 'paper-texture', 'water']);
+export const MIPMAPPED = new Set(['fluted-glass', 'gem-smoke', 'heatmap', 'liquid-metal', 'lens-distortion', 'paper-texture', 'water']);
 
 /** The shaders whose picture preparation reads a dark shape: given a black silhouette, so a white or coloured logo works. */
 const SILHOUETTE = new Set(['heatmap']);
@@ -135,14 +135,14 @@ export function paperSettings(config) {
 }
 
 /**
- * The settings as uniforms: `u_` names, colours as RGBA, named options as
+ * The settings as the shader takes them: colours as RGBA, named options as
  * their numbers, `colors` with its count.
  *
  * @param {string} shader The shader.
  * @param {Record<string, any>} settings Its settings.
- * @returns {Record<string, number | boolean | number[] | number[][]>} Uniform values by name.
+ * @returns {Record<string, any>} Numbers, booleans and colours, by the name the shader reads each under.
  */
-export function paperUniforms(shader, settings) {
+export function paperValues(shader, settings) {
 	/** @type {Record<string, any>} */
 	const out = {};
 	const named = ENUMS[/** @type {keyof typeof ENUMS} */ (shader)] ?? {};
@@ -153,19 +153,31 @@ export function paperUniforms(shader, settings) {
 		// Some settings feed a uniform of another name (`size` → `u_pxSize`).
 		const key = renamed[setting] ?? setting;
 		if (key === 'colors' && Array.isArray(value)) {
-			out.u_colors = value.map((c) => getShaderColorFromString(c));
-			out.u_colorsCount = value.length;
+			out.colors = value.map((c) => getShaderColorFromString(c));
+			out.colorsCount = value.length;
 		} else if (key === 'fit') {
-			out.u_fit = typeof value === 'string' ? FITS[/** @type {keyof typeof FITS} */ (value)] ?? 2 : value;
+			out.fit = typeof value === 'string' ? FITS[/** @type {keyof typeof FITS} */ (value)] ?? 2 : value;
 		} else if (typeof value === 'string' && /** @type {Record<string, any>} */ (named)[setting]) {
-			out[`u_${key}`] = /** @type {Record<string, any>} */ (named)[setting][value] ?? 0;
+			out[key] = /** @type {Record<string, any>} */ (named)[setting][value] ?? 0;
 		} else if (typeof value === 'string') {
-			out[`u_${key}`] = getShaderColorFromString(value);
+			out[key] = getShaderColorFromString(value);
 		} else {
-			out[`u_${key}`] = value;
+			out[key] = value;
 		}
 	}
 	return out;
+}
+
+/**
+ * The settings as uniforms: `u_` names, colours as RGBA, named options as
+ * their numbers, `colors` with its count.
+ *
+ * @param {string} shader The shader.
+ * @param {Record<string, any>} settings Its settings.
+ * @returns {Record<string, number | boolean | number[] | number[][]>} Uniform values by name.
+ */
+export function paperUniforms(shader, settings) {
+	return Object.fromEntries(Object.entries(paperValues(shader, settings)).map(([name, value]) => [`u_${name}`, value]));
 }
 
 /**
@@ -226,16 +238,48 @@ function gradientImage(colors, angle) {
 }
 
 /**
- * Starts a Paper shader on an element: a canvas inside it, filling it.
+ * The pictures a shader reads: its image (prepared, for the shaders that trace one; made from the `gradient` when there
+ * is none), and the noise picture some of them sample.
  *
- * @param {HTMLElement} el The element (its first canvas is drawn into).
  * @param {PaperConfig} config The settings.
- * @returns {() => void} Stops it.
+ * @param {{ image: boolean, noiseTexture: boolean, prepare?: (src: string) => Promise<{ pngBlob?: Blob, blob?: Blob }> }} reads Which of the two
+ *   the shader reads, and what makes its image from the person's.
+ * @returns {Promise<{ image?: HTMLImageElement, noiseTexture?: HTMLImageElement }>} Those there are, loaded.
+ * @throws {Error} When the image can't be loaded.
  */
-export function paperShader(el, config) {
+export async function paperPictures(config, { image, noiseTexture, prepare }) {
+	/** @type {{ image?: HTMLImageElement, noiseTexture?: HTMLImageElement }} */
+	const pictures = {};
+	if (image) {
+		let src = config.image;
+		if (src && prepare) {
+			if (SILHOUETTE.has(config.shader)) src = await silhouette(src);
+			const result = await prepare(src);
+			// The helpers name their result differently: `pngBlob` (liquid metal, gem smoke) or `blob` (heatmap).
+			// Read as a data: URL, not a blob: one, so it loads under a CSP that allows data: images
+			// but not blob: (a common default), and there is no object URL left to revoke.
+			src = await dataUrl(/** @type {Blob} */ (result.pngBlob ?? result.blob));
+		}
+		if (src) pictures.image = await loadImage(src);
+		else if (config.gradient?.length) pictures.image = await gradientImage(config.gradient, config.gradientAngle ?? 135);
+	}
+	if (noiseTexture) {
+		const noise = getShaderNoiseTexture();
+		if (noise) pictures.noiseTexture = await noise.decode().then(() => noise);
+	}
+	return pictures;
+}
+
+/**
+ * Something that takes a moment to start, which can be stopped at any time.
+ *
+ * @param {Promise<() => void>} starting It: how to stop it, once it has started. A failure is a warning.
+ * @returns {() => void} Stops it, at once or as soon as it has started.
+ */
+export function stoppable(starting) {
 	let stopped = false;
 	let stop = () => {};
-	start(el, config)
+	starting
 		.then((s) => {
 			if (stopped) s();
 			else stop = s;
@@ -245,6 +289,17 @@ export function paperShader(el, config) {
 		stopped = true;
 		stop();
 	};
+}
+
+/**
+ * Starts a Paper shader on an element: a canvas inside it, filling it.
+ *
+ * @param {HTMLElement} el The element (its first canvas is drawn into).
+ * @param {PaperConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function paperShader(el, config) {
+	return stoppable(start(el, config));
 }
 
 /**
@@ -260,28 +315,10 @@ async function start(el, config) {
 	if (!fragment) throw new Error(`No fragment shader in Paper's "${config.shader}"`);
 	let settings = paperSettings(config);
 
-	// The pictures: the shader's image (prepared, for the shaders that trace
-	// one), and the noise texture some of them sample.
+	const prepare = module[Object.keys(module).find((k) => k.startsWith('toProcessed')) ?? ''];
+	const found = await paperPictures(config, { image: fragment.includes('u_image'), noiseTexture: fragment.includes('u_noiseTexture'), prepare });
 	/** @type {Record<string, HTMLImageElement>} */
-	const pictures = {};
-	if (fragment.includes('u_image')) {
-		let src = config.image;
-		const prepare = Object.keys(module).find((k) => k.startsWith('toProcessed'));
-		if (src && prepare) {
-			if (SILHOUETTE.has(config.shader)) src = await silhouette(src);
-			const result = await module[prepare](src);
-			// The helpers name their result differently: `pngBlob` (liquid metal, gem smoke) or `blob` (heatmap).
-			// Read as a data: URL, not a blob: one, so it loads under a CSP that allows data: images
-			// but not blob: (a common default), and there is no object URL left to revoke.
-			src = await dataUrl(result.pngBlob ?? result.blob);
-		}
-		if (src) pictures.u_image = await loadImage(src);
-		else if (config.gradient?.length) pictures.u_image = await gradientImage(config.gradient, config.gradientAngle ?? 135);
-	}
-	if (fragment.includes('u_noiseTexture')) {
-		const noise = getShaderNoiseTexture();
-		if (noise) pictures.u_noiseTexture = await noise.decode().then(() => noise);
-	}
+	const pictures = Object.fromEntries(Object.entries(found).map(([name, img]) => [`u_${name}`, img]));
 
 	const startTime = frameNow();
 	/** @type {Map<string, { type: number, size: number, location: WebGLUniformLocation }>} */

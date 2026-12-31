@@ -32,8 +32,23 @@ export interface PaperConfig {
 /** A shader's settings: its preset with the config's settings over it. Throws for an unknown shader. */
 export function paperSettings(config: PaperConfig): Record<string, any>;
 
+/** Settings as the shader takes them: colours as RGBA, named options as numbers, `colors` with its count. */
+export function paperValues(shader: string, settings: Record<string, any>): Record<string, any>;
+
 /** Settings as uniforms: `u_` names, colours as RGBA, named options as numbers. */
 export function paperUniforms(shader: string, settings: Record<string, any>): Record<string, number | boolean | number[] | number[][]>;
+
+/** The shaders that read their picture blurred, from its mipmaps. */
+export const MIPMAPPED: Set<string>;
+
+/** The pictures a shader reads, loaded: its image (prepared, or made from the `gradient`), and the noise picture. Rejects when the image can't be loaded. */
+export function paperPictures(
+	config: PaperConfig,
+	reads: { image: boolean; noiseTexture: boolean; prepare?: (src: string) => Promise<{ pngBlob?: Blob; blob?: Blob }> },
+): Promise<{ image?: HTMLImageElement; noiseTexture?: HTMLImageElement }>;
+
+/** Something that takes a moment to start, given as a promise of how to stop it: returns a function that stops it at any time. */
+export function stoppable(starting: Promise<() => void>): () => void;
 
 /** Starts a Paper shader in `el`'s canvas. Returns a function that stops it. */
 export function paperShader(el: HTMLElement, config: PaperConfig): () => void;
