@@ -2,14 +2,13 @@
  * @module @arraypress/effects-astro/ink-field/sim
  *
  * The ink field's fluid: a small stable-fluids sim (velocity, pressure,
- * dye) that six ambient emitters keep moving and the pointer stirs.
+ * dye) that six ambient emitters keep moving and the pointer stirs
+ * (./motion.js).
  * Adapted from Trirat's ink shader for LumiThemes (smoke-sim.ts), itself
- * ported from a reference stable-fluids sim; its constants, emitters and
- * passes are his, unchanged. `kick` (a beat of the sound the field follows)
- * is ours.
+ * ported from a reference stable-fluids sim; its passes are his, unchanged.
  *
- * - Velocity and pressure live on a coarse grid (GRID cells on the short
- *   side); the dye on one DYE_SCALE times finer, for sharper edges.
+ * - Velocity and pressure live on a coarse grid; the dye on one DYE_SCALE
+ *   times finer, for sharper edges.
  * - Forces and decay are scaled by the frame time, not the frame.
  * - The grid is a fixed size, whatever the device pixel ratio.
  * - It renders into float textures (half-float where float cannot be
@@ -20,6 +19,7 @@
  */
 
 import { createProgram, bindTriangle, VERTEX } from '../gl.js';
+import { inkMotion, DYE_SCALE, PRESSURE_ITERATIONS, CURL_STRENGTH, STRIPES } from './motion.js';
 import { ADVECT, DIVERGENCE, PRESSURE, GRADIENT, CURL, VORTICITY, SPLAT } from './shaders.js';
 
 /**
@@ -71,43 +71,6 @@ import { ADVECT, DIVERGENCE, PRESSURE, GRADIENT, CURL, VORTICITY, SPLAT } from '
  *   texture unit, for the display; returns its texel size.
  * @property {() => void} destroy Frees its textures, framebuffers, programs and buffer.
  */
-
-/** A drop: how many pushes ring it, how hard each pushes (grid cells a second), and how much ink it holds. */
-const DROP_PUSHES = 6;
-const DROP_PUSH = 40;
-const DROP_INK = 0.55;
-
-/** The ambient emitters: where they orbit, and where on the palette they sit. */
-const EMITTERS = [
-	{ cx: 0.22, cy: 0.35, rx: 0.18, ry: 0.28, speed: 0.28, phase: 0.0 },
-	{ cx: 0.78, cy: 0.3, rx: 0.18, ry: 0.25, speed: 0.24, phase: 0.17 },
-	{ cx: 0.25, cy: 0.7, rx: 0.2, ry: 0.24, speed: 0.32, phase: 0.34 },
-	{ cx: 0.75, cy: 0.72, rx: 0.18, ry: 0.24, speed: 0.26, phase: 0.5 },
-	{ cx: 0.5, cy: 0.5, rx: 0.32, ry: 0.28, speed: 0.2, phase: 0.67 },
-	{ cx: 0.5, cy: 0.18, rx: 0.38, ry: 0.14, speed: 0.35, phase: 0.84 },
-];
-
-/** A kick: how hard each emitter pushes (grid cells a second, at full strength), and how much ink it lays. */
-const KICK_PUSH = 50;
-const KICK_INK = 0.025;
-
-/** Where the first spread of ink is laid, 0–1 across and up. */
-const SEEDS = [
-	[0.15, 0.2], [0.5, 0.18], [0.85, 0.22], [0.12, 0.55], [0.45, 0.5], [0.8, 0.48],
-	[0.2, 0.8], [0.55, 0.78], [0.88, 0.75], [0.35, 0.35], [0.65, 0.65], [0.5, 0.9],
-];
-
-/** Grid cells on the short side; the long side follows the aspect. */
-const GRID = 80;
-/** The dye lives on a finer grid than the velocity: sharper edges for the light to read. */
-const DYE_SCALE = 3;
-const PRESSURE_ITERATIONS = 6;
-/** Velocity decays to this fraction per 1/60 s, dye to the other. */
-const VELOCITY_KEEP = 0.989;
-const DYE_KEEP = 0.9975;
-const CURL_STRENGTH = 6;
-/** How finely ink is striped as it is laid (the stripe pattern's frequency). */
-const STRIPES = 110;
 
 /**
  * The float formats this context offers for render targets, best first:
@@ -274,9 +237,6 @@ export function createInkSim(gl) {
 	let curl;
 	let simW = 0;
 	let simH = 0;
-	let simTime = 0;
-	/** Where each emitter was last frame, for its direction of travel. */
-	let last = EMITTERS.map((e) => ({ x: e.cx, y: e.cy }));
 
 	/**
 	 * Makes a target of the sim's format; it is known to be complete.
@@ -378,18 +338,6 @@ export function createInkSim(gl) {
 		field.swap();
 	};
 
-	/**
-	 * Puts ink of one density and palette phase at a point, laid in stripes at `angle`.
-	 *
-	 * @param {number} x Where, 0–1 across.
-	 * @param {number} y Where, 0–1 up.
-	 * @param {number} density How much ink.
-	 * @param {number} phase Where on the palette, 0–1.
-	 * @param {number} radius Its size, in uv of the height.
-	 * @param {number} [angle=0] The stripes' angle, radians.
-	 */
-	const ink = (x, y, density, phase, radius, angle = 0) => splat(dye, x, y, density, density * phase, density, radius, angle);
-
 	/** Makes the velocity divergence-free: divergence, pressure solve, gradient subtracted. */
 	const project = () => {
 		gl.useProgram(divergenceP.program);
@@ -442,36 +390,6 @@ export function createInkSim(gl) {
 		vel.swap();
 	};
 
-	/**
-	 * The emitters: small orbiting sources that keep the whole field alive.
-	 *
-	 * @param {number} dt The step, seconds.
-	 */
-	const emit = (dt) => {
-		const frames = dt * 60;
-		EMITTERS.forEach((e, i) => {
-			const x = Math.min(0.95, Math.max(0.05, e.cx + Math.cos(simTime * e.speed + e.phase * 6.28) * e.rx));
-			const y = Math.min(0.95, Math.max(0.05, e.cy + Math.sin(simTime * e.speed * 0.73 + e.phase * 6.28 + 1.2) * e.ry));
-			const dx = x - last[i].x;
-			const dy = y - last[i].y;
-			const len = Math.hypot(dx, dy) + 1e-6;
-			const push = (8 + 3 * Math.sin(i * 2.1)) * frames;
-			splat(vel, x, y, (dx / len) * push, (dy / len) * push, 0, 0.055);
-			// Each drifts a little along the palette.
-			const phase = (e.phase + 0.1 * Math.sin(simTime * 0.28 + i)) % 1;
-			ink(x, y, Math.min(dt * 12, 0.16) * 0.65, phase < 0 ? phase + 1 : phase, 0.055, i * 1.9 + simTime * 0.15);
-			last[i] = { x, y };
-		});
-	};
-
-	/** A first spread of ink, so the field is not empty before the emitters catch up. */
-	const seed = () => {
-		SEEDS.forEach(([x, y], i) => {
-			splat(vel, x, y, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, 0, 0.1);
-			ink(x, y, 0.5, (i / SEEDS.length + 0.05 * Math.random()) % 1, 0.1, Math.random() * 6.28);
-		});
-	};
-
 	/** Frees every field (none on the first build). */
 	const freeFields = () => {
 		// The fields are unset until the first build.
@@ -485,7 +403,7 @@ export function createInkSim(gl) {
 	};
 
 	/**
-	 * Makes every field at a grid size, clear, and seeds it.
+	 * Makes every field at a grid size, clear.
 	 *
 	 * @param {number} w Grid width, cells.
 	 * @param {number} h Grid height, cells.
@@ -500,74 +418,37 @@ export function createInkSim(gl) {
 		div = target(w, h);
 		curl = target(w, h);
 		[vel.read, vel.write, dye.read, dye.write].forEach(clear);
-		last = EMITTERS.map((e) => ({ x: e.cx, y: e.cy }));
-		seed();
 	};
 
+	const motion = inkMotion({
+		build,
+		advect: (field, keep, dt) => advect(field === 'dye' ? dye : vel, keep, dt),
+		vorticity,
+		project,
+		splat: (field, { at, value, radius, angle }) => splat(field === 'dye' ? dye : vel, at[0], at[1], value[0], value[1], value[2], radius, angle),
+	});
+
 	/**
-	 * One step of the sim.
+	 * One of the motion's own, drawn with the triangle the passes share.
 	 *
-	 * @param {number} dt The step, seconds.
+	 * @template {unknown[]} A
+	 * @param {(...args: A) => void} run What to run.
+	 * @returns {(...args: A) => void} It, with the triangle bound first.
 	 */
-	const step = (dt) => {
-		const frames = dt * 60;
-		simTime += dt;
-		advect(vel, Math.pow(VELOCITY_KEEP, frames), dt);
-		vorticity(dt);
-		emit(dt);
-		project();
-		advect(dye, Math.pow(DYE_KEEP, frames), dt);
+	const bound = (run) => (...args) => {
+		bindTriangle(gl, triangle);
+		run(...args);
 	};
 
 	return {
-		resize(width, height) {
-			const aspect = width / height;
-			const w = aspect >= 1 ? Math.round(GRID * aspect) : GRID;
-			const h = aspect >= 1 ? GRID : Math.round(GRID / aspect);
-			if (w === simW && h === simH) return;
-			bindTriangle(gl, triangle);
-			build(w, h);
-		},
-		step(dt) {
-			bindTriangle(gl, triangle);
-			step(dt);
-		},
-		drop(x, y) {
-			bindTriangle(gl, triangle);
-			// A ring of pushes outward, so the drop opens rather than sitting there.
-			for (let i = 0; i < DROP_PUSHES; i++) {
-				const a = (i / DROP_PUSHES) * Math.PI * 2;
-				splat(vel, x + Math.cos(a) * 0.015, y + Math.sin(a) * 0.015, Math.cos(a) * DROP_PUSH, Math.sin(a) * DROP_PUSH, 0, 0.03);
-			}
-			ink(x, y, DROP_INK, Math.random(), 0.06, Math.random() * Math.PI * 2);
-		},
-		stir(x, y, dx, dy, dt) {
-			const len = Math.hypot(dx, dy);
-			const speed = len / Math.max(dt, 1e-3);
-			// No input, no ink: the eased pointer's tail dies out here.
-			if (speed < 0.04) return;
-			bindTriangle(gl, triangle);
-			const strength = Math.min(speed * 3.3, 1);
-			const frames = dt * 60;
-			splat(vel, x, y, (dx / len) * strength * 25 * frames, (dy / len) * strength * 25 * frames, 0, 0.04);
-			// Smaller and fainter than the ambient ink, and it fades as the hand slows.
-			const phase = 0.5 + 0.5 * Math.sin(simTime * 0.4);
-			ink(x, y, 0.06 * strength * frames, phase, 0.035, simTime * 0.7);
-		},
-		kick(strength) {
-			bindTriangle(gl, triangle);
-			EMITTERS.forEach((e, i) => {
-				const { x, y } = last[i];
-				// Along the emitter's way round its orbit, so the beat swirls rather than bursts.
-				const a = simTime * e.speed + e.phase * 6.28 + Math.PI / 2;
-				splat(vel, x, y, Math.cos(a) * KICK_PUSH * strength, Math.sin(a) * KICK_PUSH * strength, 0, 0.09);
-				ink(x, y, KICK_INK * strength, e.phase, 0.05, simTime * 0.5 + i);
-			});
-		},
-		warm(frames) {
-			bindTriangle(gl, triangle);
-			for (let i = 0; i < frames; i++) step(1 / 60);
-		},
+		resize: bound(motion.resize),
+		step: bound(motion.step),
+		stir: bound(motion.stir),
+		drop: bound(motion.drop),
+		kick: bound(motion.kick),
+		warm: bound((frames) => {
+			for (let i = 0; i < frames; i++) motion.step(1 / 60);
+		}),
 		bindDye(unit) {
 			gl.activeTexture(gl.TEXTURE0 + unit);
 			gl.bindTexture(gl.TEXTURE_2D, dye.read.tex);

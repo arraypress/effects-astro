@@ -1,3 +1,5 @@
+import type { Rgb } from './color.js';
+import type { FluidOptions, StirOptions } from './fluid.js';
 import type { PaletteName } from './palettes.js';
 
 export interface InkConfig {
@@ -32,6 +34,15 @@ export interface InkConfig {
 	/** Clicks on these are theirs, not the ink's. Default: links, buttons, form fields and `[data-effect-ignore]`. */
 	ignore?: string;
 }
+
+/** Colours as the ink's dye: themselves, or for dark ink their opposites (turned back when shown). */
+export function inkDyes(colors: string[], dark: boolean): Rgb[];
+
+/** The settings the ink runs with, defaults filled in: whether it is dark, its strongest cover, the seconds between drops of its own (0 for none), and what `createFluid` and `stir` take. */
+export function inkSettings(config: InkConfig): { dark: boolean; opacity: number; idle: number; fluid: FluidOptions; stir: StirOptions };
+
+/** The drops that fall on their own every `idle` seconds of running (0 for none), the first soon after the start. Call what it returns each frame with the seconds since the last. */
+export function idleDrops(idle: number, drop: (x: number, y: number) => void): (dt: number) => void;
 
 /** Starts ink in `el`'s canvas (transparent where there is none). Returns a function that stops it. */
 export function ink(el: HTMLElement, config: InkConfig): () => void;

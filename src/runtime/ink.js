@@ -57,6 +57,67 @@ void main() {
 }
 `;
 
+/** How long after it starts the first drop of its own falls, seconds. */
+const FIRST_DROP = 0.4;
+
+/**
+ * Colours as the ink's dye: themselves, or for dark ink their opposites
+ * (turned back when shown), as the ink's cover follows the dye's brightness.
+ *
+ * @param {string[]} colors CSS hex colours.
+ * @param {boolean} dark Whether the ink is dark.
+ * @returns {import('./color.js').Rgb[]} The dyes.
+ */
+export function inkDyes(colors, dark) {
+	return colors.map(parseColor).map((c) => (dark ? /** @type {import('./color.js').Rgb} */ (c.map((v) => 1 - v)) : c));
+}
+
+/**
+ * The settings the ink runs with: its dyes, the fluid's character, and how
+ * it is stirred.
+ *
+ * @param {InkConfig} config The config.
+ * @returns {{ dark: boolean, opacity: number, idle: number, fluid: import('./fluid.js').FluidOptions, stir: import('./fluid.js').StirOptions }}
+ *   Whether it is dark ink, its strongest cover, the seconds between drops of its own (0 for none), and what
+ *   `createFluid` and `stir` take.
+ */
+export function inkSettings(config) {
+	const dark = config.dark === true;
+	return {
+		dark,
+		opacity: config.opacity ?? 1,
+		idle: Math.max(0, config.idle ?? 0),
+		fluid: { curl: config.curl, inkFade: config.fade, diffusion: config.diffusion ?? 0.35, velocityFade: config.momentum },
+		stir: {
+			colors: inkDyes(pickColors(config, [...PALETTES.Peacock.colors]), dark),
+			trail: config.trail ?? 0.35,
+			drops: config.drops,
+			force: config.force,
+			radius: config.radius,
+			ignore: config.ignore,
+		},
+	};
+}
+
+/**
+ * The drops that fall on their own, so the ink moves before anyone touches
+ * it: the first soon after it starts, then one every `idle` seconds. It is
+ * counted in frames run, so it waits while the loop is paused (off screen,
+ * tab hidden).
+ *
+ * @param {number} idle Seconds between drops; 0 for none.
+ * @param {(x: number, y: number) => void} drop Drops ink at a point, 0–1 across and up.
+ * @returns {(dt: number) => void} Call it each frame with the seconds since the last.
+ */
+export function idleDrops(idle, drop) {
+	let until = Math.min(idle, FIRST_DROP);
+	return (dt) => {
+		if (!(idle > 0 && dt > 0 && (until -= dt) <= 0)) return;
+		until = idle;
+		drop(0.15 + Math.random() * 0.7, 0.15 + Math.random() * 0.7);
+	};
+}
+
 /**
  * Starts ink on an element: a transparent canvas inside it, filling it.
  *
@@ -74,37 +135,21 @@ export function ink(el, config) {
 	let fluid = null;
 	/** @type {ReturnType<typeof stir> | null} */
 	let stirrer = null;
-	const dark = config.dark === true;
-	/**
-	 * A colour as dye: itself, or its opposite for dark ink (turned back when shown).
-	 *
-	 * @param {import('./color.js').Rgb} c The colour.
-	 * @returns {import('./color.js').Rgb} The dye.
-	 */
-	const dye = (c) => (dark ? /** @type {import('./color.js').Rgb} */ (c.map((v) => 1 - v)) : c);
-	const idle = Math.max(0, config.idle ?? 0);
-	// the first drop comes soon after it starts, then one every `idle` seconds of running
-	let untilDrop = Math.min(idle, 0.4);
+	const o = inkSettings(config);
+	const drip = idleDrops(o.idle, (x, y) => stirrer?.bloom(x, y));
 
 	const { stage, stop } = createStage(el, {
 		fragment: SHOW,
 		scale: 0.5,
 		webgl1: false,
 		setup({ gl, uniform, program }) {
-			fluid = gl instanceof WebGL2RenderingContext ? createFluid(gl, { curl: config.curl, inkFade: config.fade, diffusion: config.diffusion ?? 0.35, velocityFade: config.momentum }) : null;
+			fluid = gl instanceof WebGL2RenderingContext ? createFluid(gl, o.fluid) : null;
 			if (!fluid) return false;
 			gl.useProgram(program);
 			gl.uniform1i(uniform('uDye'), 3);
-			gl.uniform1f(uniform('uOpacity'), config.opacity ?? 1);
-			gl.uniform1f(uniform('uDark'), dark ? 1 : 0);
-			const s = stir(fluid, el, {
-				colors: pickColors(config, [...PALETTES.Peacock.colors]).map(parseColor).map(dye),
-				trail: config.trail ?? 0.35,
-				drops: config.drops,
-				force: config.force,
-				radius: config.radius,
-				ignore: config.ignore,
-			});
+			gl.uniform1f(uniform('uOpacity'), o.opacity);
+			gl.uniform1f(uniform('uDark'), o.dark ? 1 : 0);
+			const s = stir(fluid, el, o.stir);
 			stirrer = s;
 			return () => s.destroy();
 		},
@@ -113,18 +158,14 @@ export function ink(el, config) {
 		},
 		update(_stage, _now, dt) {
 			stirrer?.update(dt);
-			// counted in frames run, so it waits while the loop is paused (off screen, tab hidden)
-			if (idle > 0 && dt > 0 && (untilDrop -= dt) <= 0) {
-				untilDrop = idle;
-				stirrer?.bloom(0.15 + Math.random() * 0.7, 0.15 + Math.random() * 0.7);
-			}
+			drip(dt);
 			if (dt > 0) fluid?.step(dt);
 			fluid?.bind(3, 4);
 		},
 	});
 	if (!stage) return stop;
 
-	const unwatch = watchColors(el, (next) => stirrer?.setColors(next.colors.map(parseColor).map(dye)));
+	const unwatch = watchColors(el, (next) => stirrer?.setColors(inkDyes(next.colors, o.dark)));
 	return () => {
 		stop();
 		unwatch();

@@ -24,6 +24,17 @@ export interface WaveMotion {
 	viscosity: number;
 }
 
+/** How many steps a surface that runs at its own rate (`rate` a second, at most `most` a frame) is due each frame, keeping what is left over for the next. */
+export function stepClock(
+	rate: number,
+	most: number,
+): {
+	/** The steps for a frame of `time` seconds. */
+	due(time: number): number;
+	/** Forgets what is left over. */
+	reset(): void;
+};
+
 /** A wave surface on the GPU: heights (r) and speeds (g) in a pair of float targets. */
 export interface HeightField {
 	/** The step's program. */

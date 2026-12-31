@@ -81,6 +81,11 @@ into.end();
 - **`giveUp`** on the stage is called when the effect can't run or go on, for one with more to put away than its canvas.
 - **A late upload** (a picture or a shape that comes after a device is lost) is dropped by counting: the clean-up `setup` returns
   moves the count on, and what comes back with an old one is thrown away.
+- **Simulations.** `createFluid` (`fluid.gpu.js`) is the fluid behind ink and light-field, and `height-field.gpu.js` the water behind
+  image-ripple and liquid-metal. Never call `gpu.run` inside a frame; to warm a simulation up, call it once a step in `setup`.
+- **Numbers finer than a half float** go in `fine.gpu.js`: two halves each, blended in the shader. A 32-bit float texture can't be
+  read smoothly on every device, and a slope taken from halves shows steps.
+- **`pal()` called many times** in one shader has crashed Apple's shader compiler: choose the colour first, then convert once.
 - **Compile in `setup`, never in a frame.** The same source is compiled once a page, so ten cards of one effect share it. Keep settings out of the source for that reason: a number written into the shader makes a new one for every value.
 
 ## What changes from GLSL to WGSL
@@ -107,7 +112,7 @@ Checked on Chrome 161 and WebKit 27.2.
 | `const` arrays, `for` | The same; `for (var i = 0; i < 3; i++)` | |
 | `precision highp float;` | Gone | Everything is 32 bits |
 | `#define`, `#if` | Gone | A `const`, or the JavaScript that writes the source |
-| Names such as `ref`, `target`, `smooth`, `final`, `macro`, `active`, `loop`, `patch` | Reserved | The compiler says so. A local called `u` would hide the uniforms |
+| Names such as `ref`, `target`, `smooth`, `final`, `macro`, `active`, `loop`, `patch`, `from` | Reserved | The compiler says so. A local called `u` would hide the uniforms |
 | `v.xy = …` | Works here, but only lately (`swizzle_assignment`) | An older browser refuses the shader: set the components, or the whole vector |
 
 **Settings (uniforms).** A `vec3f` starts on a multiple of 16 bytes and takes 12, so an `f32` after it falls in the gap; items of an array are 16 bytes apart. The packer does this from the types, so order doesn't matter. `array<f32, n>` and `array<vec2f, n>` are refused: newer browsers take them and older ones don't, so pack them in `vec4f`s (`u.omega[i / 4][i % 4]`). The effects' `uniform float x[n]` and `vec2 x[n]` need this: moire-lines, water-surface, ocean, topography, halo-ring. A `vec3f` array is given as a list of lists.
@@ -121,6 +126,7 @@ Checked on Chrome 161 and WebKit 27.2.
 - **Grain.** A hash of a pixel's place magnifies the last rounding of it, so a place that isn't in whole pixels gives each browser
   its own specks. Hash whole pixels: `floor(pos.xy)`, and whole steps from one frame to the next.
 - **A `smoothstep` that runs backwards** (its first edge the higher) isn't defined: write `1.0 - smoothstep(lo, hi, x)`.
+- **A simulation drifts.** The last bit of a number grows, so compare the first frames closely and later ones by eye.
 - **Two differences that aren't mistakes** when comparing: antialiased edges, as WebGL keeps its canvas bottom row first and its
   four samples a pixel come out mirrored; and soft dots by a level or few, as WebGL steps `gl_PointCoord` in sixteenths of a
   pixel. Compare a see-through canvas over black and over white: the colour of an almost clear pixel means nothing.
@@ -147,6 +153,8 @@ When every effect has moved, each `<name>.gpu.js` becomes `<name>.js` and the We
 
 - What was exported only for the two versions to share goes private again (`COLORS`, `BACKGROUND`, `COOL` and the like), and the
   headers stop saying "drawn with WebGPU: the same settings, the same picture".
+- `quietUniform` and `paletteUniform`, which make plain numbers, move out of `glsl.js` before it is deleted.
+- `ink-field/motion.js`, `liquid-metal/touch.js` and `liquid-metal/layout.js` don't draw, and stay.
 - `glyphs`: `createGlyphs` and `GLSL_GLYPHS` go. `water-surface`: `wavePhases` no longer leaves every other
   slot empty. `fluted-bokeh`: its `f()` number helper goes. `tests/shader-background.test.js`: its GLSL checks go.
 - The grain of the `grain-gradient` preset steps in whole pixels, so every browser draws the same specks; the same for `silk` and
@@ -160,4 +168,3 @@ When every effect has moved, each `<name>.gpu.js` becomes `<name>.js` and the We
 What the rest need that these three did not:
 
 - **A sampler that repeats and is not smoothed**, for topography's lattice.
-- **Simulations**: the fluid (ink, light-field), ink-field's own and the height field (image-ripple, liquid-metal). `createPass` and `createGpuFeedback` with a fade of 0 cover what they do; each wants its module ported once.

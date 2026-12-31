@@ -1,5 +1,14 @@
 import type { Rgb } from './color.js';
 
+/** The velocity grid, cells a side. */
+export const SIM: number;
+/** The dye grid, cells a side. */
+export const DYE: number;
+/** How many rounds the pressure is solved in, each step. */
+export const PRESSURE_ITERATIONS: number;
+/** Pressure carried into the next solve, a share of the last. */
+export const PRESSURE: number;
+
 export interface FluidOptions {
 	/** Swirl kept alive between strokes (vorticity confinement). Default 28. */
 	curl?: number;
@@ -26,6 +35,9 @@ export interface Fluid {
 	resize(aspect: number): void;
 }
 
+/** A fluid's character, with every default filled in. */
+export function fluidOptions(options?: FluidOptions): Required<FluidOptions>;
+
 /** A Stable Fluids solve on a WebGL 2 context; null where half-float targets cannot be drawn to. */
 export function createFluid(gl: WebGL2RenderingContext, options?: FluidOptions): Fluid | null;
 
@@ -48,7 +60,7 @@ export interface StirOptions {
  * Connects a fluid to the pointer over `el`. Call `update(dt)` each frame
  * before `fluid.step`; `setColors` changes the ink; `destroy` stops listening.
  */
-export function stir(fluid: Fluid, el: HTMLElement, options: StirOptions): {
+export function stir(fluid: Pick<Fluid, 'splat'>, el: HTMLElement, options: StirOptions): {
 	update(dt: number): void;
 	/** Drops ink at a point in the fluid's 0–1 space, as a click would. */
 	bloom(x: number, y: number): void;

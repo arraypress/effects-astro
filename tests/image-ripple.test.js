@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fitScale, dropForce, waterMotion } from '../src/runtime/image-ripple.js';
 import { coverScale } from '../src/runtime/image.js';
-import { GLSL_HEIGHT_FIELD, MAX_PUSHES } from '../src/runtime/height-field.js';
+import { GLSL_HEIGHT_FIELD, MAX_PUSHES, stepClock } from '../src/runtime/height-field.js';
 
 test('fitScale covers like coverScale, and contains with room to spare', () => {
 	assert.deepEqual(fitScale('cover', 1.5, 2), coverScale(1.5, 2));
@@ -37,4 +37,14 @@ test('waterMotion: thicker water keeps less speed and settles sooner', () => {
 test('the height field sizes its pushes from MAX_PUSHES', () => {
 	assert.match(GLSL_HEIGHT_FIELD, new RegExp(`uPush\\[${MAX_PUSHES}\\]`));
 	for (const fn of ['waveState', 'waveForce', 'wavePushes', 'wavePack']) assert.match(GLSL_HEIGHT_FIELD, new RegExp(`\\b${fn}\\(`));
+});
+
+test('stepClock keeps what is left over for the next frame, and lets a stall go', () => {
+	const clock = stepClock(100, 4);
+	assert.deepEqual([0.024, 0.024, 0.024].map(clock.due), [2, 2, 3]); // 2.4 steps' worth each
+	assert.equal(clock.due(1), 4);
+	assert.equal(clock.due(0), 0); // nothing kept from the stall
+	clock.due(0.009);
+	clock.reset();
+	assert.equal(clock.due(0.009), 0);
 });

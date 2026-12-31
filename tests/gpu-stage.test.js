@@ -6,7 +6,7 @@ import { holdFrames } from '../src/runtime/loop.js';
 import { readdirSync } from 'node:fs';
 import { repaint } from '../src/runtime/repaint.js';
 import { getGpu } from '../src/runtime/gpu.js';
-import { gpuBytes } from '../src/runtime/gpu-texture.js';
+import { gpuBytes, gpuImage } from '../src/runtime/gpu-texture.js';
 
 /** The ported effects, each with settings that use all of it, `file` for one of several in a file, and `wake(seen)` for one that sleeps until something happens. A new port goes in one of the files in ./ported. */
 const PORTED = Object.assign({}, ...(await Promise.all(readdirSync(new URL('./ported', import.meta.url)).map((file) => import(`./ported/${file}`)))).map((m) => m.default));
@@ -123,6 +123,21 @@ test('a photo that cannot be loaded: the canvas goes, the still stays, everythin
 	assert.equal(el.canvas, null);
 	assert.equal(seen.live.size, 0);
 	assert.match(seen.warnings.join(), /missing\.webp/);
+});
+
+test('a picture from an image element is decoded first and the copy let go of; a canvas is copied as it is', async () => {
+	const gpu = await getGpu();
+	const image = new Image();
+	const canvas = document.createElement('canvas');
+	Object.assign(canvas, { width: 40, height: 20 });
+	seen.copied.length = 0;
+	const [photo, drawn] = [await gpuImage(gpu, image), await gpuImage(gpu, canvas)];
+	assert.notEqual(seen.copied[0], image);
+	assert.equal(seen.copied[0].closed, true);
+	assert.equal(seen.copied[1], canvas);
+	assert.deepEqual([photo.width, photo.height, drawn.width, drawn.height], [1000, 800, 40, 20]);
+	photo.destroy();
+	drawn.destroy();
 });
 
 test('a picture of bytes: empty to begin with, made again only when its size changes', async () => {

@@ -96,6 +96,35 @@ vec4 wavePack(float h, float v) {
  */
 
 /**
+ * How many steps a surface that runs at its own rate is due each frame,
+ * keeping what is left over for the next. After a stall it takes the most a
+ * frame may, and lets the rest go.
+ *
+ * @param {number} rate Steps a second.
+ * @param {number} most The most in one frame.
+ * @returns {{ due: (time: number) => number, reset: () => void }} `due`, the
+ *   steps for a frame of `time` seconds; `reset` forgets what is left over.
+ */
+export function stepClock(rate, most) {
+	let backlog = 0;
+	return {
+		due(time) {
+			backlog += time;
+			let steps = 0;
+			while (backlog >= 1 / rate && steps < most) {
+				backlog -= 1 / rate;
+				steps++;
+			}
+			if (steps === most) backlog = 0;
+			return steps;
+		},
+		reset() {
+			backlog = 0;
+		},
+	};
+}
+
+/**
  * @typedef {object} HeightField
  * @property {WebGLProgram} program The step's program.
  * @property {(name: string) => WebGLUniformLocation | null} uniform A uniform of the step.

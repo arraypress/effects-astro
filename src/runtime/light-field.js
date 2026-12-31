@@ -150,6 +150,9 @@ void main() {
 /** The glint when none is given: a warm white, as sunlight through water. */
 const GLINT = '#fff3c4';
 
+/** How far into its field the light starts, ms: at the very beginning the folds are all alike. */
+export const HEAD_START = 40_000;
+
 /**
  * The palette and glint as the shader takes them: three Oklab colours, then
  * the glint in sRGB.
@@ -163,69 +166,62 @@ function channels(colors, glint) {
 }
 
 /**
- * Starts a light field on an element: an opaque canvas inside it, filling it.
+ * The settings a light field runs with, every default filled in.
  *
- * @param {HTMLElement} el The element (its first canvas is drawn into).
- * @param {LightFieldConfig} config The settings.
- * @returns {() => void} Stops it.
+ * @param {LightFieldConfig} config The config.
+ * @returns {{ colors: string[], glint: string, speed: number, lens: number, prism: boolean, vignette: number, grain: number, scale: number, fluid: import('./fluid.js').FluidOptions | null, stir: import('./fluid.js').StirOptions }}
+ *   The light's look, and what `createFluid` (null for no fluid) and `stir` take.
  */
-export function lightField(el, config) {
-	const settings = config.fluid === false ? null : config.fluid === true || config.fluid == null ? {} : config.fluid;
+export function lightSettings(config) {
 	const colors = pickColors(config, [...PALETTES.Lumetri.colors]);
-	let glint = config.glint ?? findPalette(config.palette)?.glint ?? GLINT;
-	const colours = channels(colors, glint);
-	/** @type {Float32Array} */
-	let target = colours.slice();
-	const mouse = { x: 0, y: 0, set: false };
-	let press = 0;
-	let pressTarget = 0;
-	let active = 0;
-	const start = frameNow() - 40_000;
-	/** @type {import('./fluid.js').Fluid | null} */
-	let fluid = null;
-	/** @type {ReturnType<typeof stir> | null} */
-	let stirrer = null;
-
-	/**
-	 * Where the lens rests without a pointer: above the middle, drifting.
-	 *
-	 * @param {HTMLCanvasElement} canvas The canvas.
-	 * @param {number} now The time, ms.
-	 * @returns {{ x: number, y: number }} Canvas pixels, y up.
-	 */
-	const rest = (canvas, now) => ({
-		x: canvas.width * (0.5 + 0.28 * Math.sin(now * 0.00013)),
-		y: canvas.height * (0.62 + 0.12 * Math.sin(now * 0.00021 + 1.1)),
-	});
-
-	const { stage, stop } = createStage(el, {
-		fragment: fragment(config.prism !== false && !isMobileGpu()),
-		alpha: false,
+	const fluid = config.fluid === false ? null : config.fluid === true || config.fluid == null ? {} : config.fluid;
+	return {
+		colors,
+		glint: config.glint ?? findPalette(config.palette)?.glint ?? GLINT,
+		speed: config.speed ?? 1,
+		lens: config.lens ?? 1,
+		prism: config.prism !== false && !isMobileGpu(),
+		vignette: config.vignette ?? 0.45,
+		grain: config.grain ?? 0.035,
 		scale: config.scale ?? 0.5,
-		setup({ gl, uniform, still, program }) {
-			if (settings && !still && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
-				fluid = createFluid(gl, { inkFade: settings.fade, diffusion: settings.diffusion, curl: settings.curl });
-			}
-			stirrer = fluid
-				? stir(fluid, el, {
-						colors: colors.map(parseColor),
-						trail: settings?.trail,
-						drops: settings?.drops,
-						force: settings?.force,
-						radius: settings?.radius,
-						ignore: settings?.ignore,
-					})
-				: null;
-			// Making the fluid used its own programs: back to the light's.
-			gl.useProgram(program);
-			gl.uniform1i(uniform('uDye'), 3);
-			gl.uniform1i(uniform('uVel'), 4);
-			gl.uniform1f(uniform('uFluid'), fluid ? 1 : 0);
-			gl.uniform1f(uniform('uLens'), config.lens ?? 1);
-			gl.uniform1f(uniform('uVignette'), config.vignette ?? 0.45);
-			gl.uniform1f(uniform('uGrain'), config.grain ?? 0.035);
+		fluid: fluid && { inkFade: fluid.fade, diffusion: fluid.diffusion, curl: fluid.curl },
+		stir: { colors: colors.map(parseColor), trail: fluid?.trail, drops: fluid?.drops, force: fluid?.force, radius: fluid?.radius, ignore: fluid?.ignore },
+	};
+}
 
-			if (!((config.lens ?? 1) > 0 && canHover() && !still)) return () => stirrer?.destroy();
+/**
+ * What moves in the light from frame to frame.
+ *
+ * @typedef {object} LightState
+ * @property {{ x: number, y: number }} mouse The lens, in canvas pixels, y up.
+ * @property {number} press How far the button held down has swelled it, 0–1.
+ * @property {number} active How much the pointer is over the light, 0–1.
+ * @property {Float32Array} colours The palette and the glint now: three Oklab colours, then the glint in sRGB.
+ */
+
+/**
+ * The light's lens and colours, easing to where they are headed: the lens
+ * to the pointer, or without one to its rest above the middle, drifting;
+ * the colours to the last ones given, in about a second.
+ *
+ * @param {HTMLElement} el The element the light covers.
+ * @param {ReturnType<typeof lightSettings>} settings The light's settings.
+ * @returns {{ state: LightState, listen: () => () => void, frame: (canvas: HTMLCanvasElement, follow: boolean, now: number, dt: number) => void, recolour: (next: { colors: string[], glint?: string }, atOnce: boolean) => void }}
+ *   `state`, what the shader reads; `listen()` hears the button (returns how to stop); `frame` moves it all on by `dt`
+ *   seconds, to the pointer where it may `follow` it; `recolour` heads for new colours, or takes them `atOnce`.
+ */
+export function lightMotion(el, settings) {
+	const follows = settings.lens > 0 && canHover();
+	let glint = settings.glint;
+	let target = channels(settings.colors, glint);
+	let pressTarget = 0;
+	let placed = false;
+	/** @type {LightState} */
+	const state = { mouse: { x: 0, y: 0 }, press: 0, active: 0, colours: target.slice() };
+	return {
+		state,
+		listen() {
+			if (!follows) return () => {};
 			/** Holding the button down swells the lens. */
 			const down = () => {
 				pressTarget = 1;
@@ -237,9 +233,72 @@ export function lightField(el, config) {
 			document.addEventListener('pointerdown', down);
 			document.addEventListener('pointerup', up);
 			return () => {
-				stirrer?.destroy();
 				document.removeEventListener('pointerdown', down);
 				document.removeEventListener('pointerup', up);
+			};
+		},
+		frame({ width, height }, follow, now, dt) {
+			// a frame drawn again (no time has passed) moves nothing on
+			if (placed && dt <= 0) return;
+			const { mouse, colours } = state;
+			const p = follows && follow ? pointerIn(el) : null;
+			const goal = p?.inside
+				? { x: p.x * width, y: p.y * height }
+				: { x: width * (0.5 + 0.28 * Math.sin(now * 0.00013)), y: height * (0.62 + 0.12 * Math.sin(now * 0.00021 + 1.1)) };
+			if (!placed) Object.assign(mouse, goal);
+			placed = true;
+			mouse.x += (goal.x - mouse.x) * 0.06;
+			mouse.y += (goal.y - mouse.y) * 0.06;
+			state.press += (pressTarget - state.press) * 0.08;
+			state.active += ((p?.inside ? 1 : 0) - state.active) * 0.05;
+			// By the clock, not the frame: about a second to new colours however fast the screen draws.
+			const ease = 1 - Math.exp(-(dt * 1000) / 350);
+			for (let i = 0; i < colours.length; i++) colours[i] += (target[i] - colours[i]) * ease;
+		},
+		recolour(next, atOnce) {
+			glint = next.glint ?? glint;
+			target = channels(next.colors, glint);
+			if (atOnce) state.colours.set(target);
+		},
+	};
+}
+
+/**
+ * Starts a light field on an element: an opaque canvas inside it, filling it.
+ *
+ * @param {HTMLElement} el The element (its first canvas is drawn into).
+ * @param {LightFieldConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function lightField(el, config) {
+	const o = lightSettings(config);
+	const motion = lightMotion(el, o);
+	const start = frameNow() - HEAD_START;
+	/** @type {import('./fluid.js').Fluid | null} */
+	let fluid = null;
+	/** @type {ReturnType<typeof stir> | null} */
+	let stirrer = null;
+
+	const { stage, stop } = createStage(el, {
+		fragment: fragment(o.prism),
+		alpha: false,
+		scale: o.scale,
+		setup({ gl, uniform, still, program }) {
+			if (o.fluid && !still && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) fluid = createFluid(gl, o.fluid);
+			stirrer = fluid ? stir(fluid, el, o.stir) : null;
+			// Making the fluid used its own programs: back to the light's.
+			gl.useProgram(program);
+			gl.uniform1i(uniform('uDye'), 3);
+			gl.uniform1i(uniform('uVel'), 4);
+			gl.uniform1f(uniform('uFluid'), fluid ? 1 : 0);
+			gl.uniform1f(uniform('uLens'), o.lens);
+			gl.uniform1f(uniform('uVignette'), o.vignette);
+			gl.uniform1f(uniform('uGrain'), o.grain);
+
+			const deafen = still ? () => {} : motion.listen();
+			return () => {
+				stirrer?.destroy();
+				deafen();
 			};
 		},
 		resize({ gl, uniform, canvas }) {
@@ -253,17 +312,9 @@ export function lightField(el, config) {
 			fluid.bind(3, 4);
 		},
 		uniforms({ gl, uniform, canvas, still }, now, dt) {
-			const p = (config.lens ?? 1) > 0 && canHover() && !still ? pointerIn(el) : null;
-			const goal = p?.inside ? { x: p.x * canvas.width, y: p.y * canvas.height } : rest(canvas, now);
-			if (!mouse.set) Object.assign(mouse, goal, { set: true });
-			mouse.x += (goal.x - mouse.x) * 0.06;
-			mouse.y += (goal.y - mouse.y) * 0.06;
-			press += (pressTarget - press) * 0.08;
-			active += ((p?.inside ? 1 : 0) - active) * 0.05;
-			// By the clock, not the frame: about a second to new colours however fast the screen draws.
-			const ease = 1 - Math.exp(-(dt * 1000) / 350);
-			for (let i = 0; i < colours.length; i++) colours[i] += (target[i] - colours[i]) * ease;
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * (config.speed ?? 1));
+			motion.frame(canvas, !still, now, dt);
+			const { mouse, press, active, colours } = motion.state;
+			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * o.speed);
 			gl.uniform2f(uniform('uMouse'), mouse.x, mouse.y);
 			gl.uniform1f(uniform('uPress'), press);
 			gl.uniform1f(uniform('uActive'), active);
@@ -277,10 +328,8 @@ export function lightField(el, config) {
 	// its colours from the first frame.
 	let started = false;
 	const unwatch = watchColors(el, (next) => {
-		glint = next.glint ?? glint;
-		target = channels(next.colors, glint);
+		motion.recolour(next, !started || stage.still);
 		stirrer?.setColors(next.colors.map(parseColor));
-		if (!started || stage.still) colours.set(target);
 		if (stage.still && started) stage.redraw();
 	});
 	started = true;

@@ -25,7 +25,7 @@ import { animate, frameNow } from './loop.js';
 import { isMobileGpu, prefersReducedMotion } from './device.js';
 import { pointerIn, trail, pressAt } from './pointer.js';
 import { loadImage, imageTexture, coverScale, GLSL_COVER } from './image.js';
-import { createHeightField, GLSL_HEIGHT_FIELD, MAX_PUSHES } from './height-field.js';
+import { createHeightField, stepClock, GLSL_HEIGHT_FIELD, MAX_PUSHES } from './height-field.js';
 
 /**
  * @typedef {object} ImageRippleConfig
@@ -41,6 +41,8 @@ import { createHeightField, GLSL_HEIGHT_FIELD, MAX_PUSHES } from './height-field
 /** Simulation cells along the longer side (fewer on phones). */
 const CELLS = 256;
 const CELLS_MOBILE = 160;
+/** How far apart the points of a stroke are, element heights. */
+const SPACING = 0.006;
 /** Simulation steps a second, and the most in one frame. */
 const RATE = 150;
 const MAX_STEPS = 4;
@@ -56,7 +58,7 @@ const DROP_TIME = 0.32;
 /** The most rings dropping at once. */
 const MAX_DROPS = 6;
 /** How far the slope bends the photo, element heights per unit of slope. */
-const BEND = 0.0013;
+export const BEND = 0.0013;
 
 /**
  * The step: the wave equation, pushes, and a band round the edge that soaks
@@ -176,6 +178,89 @@ export function waterMotion(viscosity) {
 }
 
 /**
+ * How fine the water is simulated here.
+ *
+ * @returns {number} Cells along the longer side: fewer on phones.
+ */
+export const waterCells = () => (isMobileGpu() ? CELLS_MOBILE : CELLS);
+
+/**
+ * What one frame does to the water.
+ *
+ * @typedef {object} WaterFrame
+ * @property {number} steps How many steps it takes.
+ * @property {number} count How many pushes its first step takes, from the start of `pushes`.
+ * @property {boolean} calm Whether the last ripple has faded: flatten the water, and let it sleep.
+ */
+
+/**
+ * What the pointer does to the water: a stroke's wake, the rings presses
+ * drop, how many steps each frame is due, and when it is calm again.
+ *
+ * @param {HTMLElement} el The element the photo fills.
+ * @param {ImageRippleConfig} config The settings.
+ * @returns {{ motion: import('./height-field.js').WaveMotion, pushes: Float32Array, stir: () => void, start: () => void, drop: (x: number, y: number) => void, frame: (now: number, dt: number, aspect: number) => WaterFrame }}
+ *   How the water moves and the pushes a step takes; `stir` puts its sleep off, `start` begins again from calm, `drop`
+ *   drops a ring at a point (0–1 across and up), and `frame` moves it all on by `dt` seconds.
+ */
+export function rippleSource(el, config) {
+	const { motion, settle } = waterMotion(config.viscosity ?? 1);
+	const reach = REACH * Math.max(0.2, config.size ?? 1);
+	const path = trail(el, { step: SPACING });
+	const pushes = new Float32Array(MAX_PUSHES * 4);
+	let count = 0;
+	/** Rings dropping: where (0–1, y up) and how long since. */
+	let drops = /** @type {{ x: number, y: number, age: number }[]} */ ([]);
+	/** When the water was last pushed, ms. */
+	let lastStir = 0;
+	const clock = stepClock(RATE, MAX_STEPS);
+
+	/**
+	 * Queues a push for the next step.
+	 *
+	 * @param {number} x Across, element heights.
+	 * @param {number} y Up, element heights.
+	 * @param {number} force How hard.
+	 */
+	const push = (x, y, force) => {
+		if (count >= MAX_PUSHES) return;
+		pushes.set([x, y, reach, force], count * 4);
+		count++;
+	};
+
+	return {
+		motion,
+		pushes,
+		stir() {
+			lastStir = frameNow();
+		},
+		start() {
+			clock.reset();
+			path.reset();
+		},
+		drop(x, y) {
+			if (drops.length < MAX_DROPS) drops.push({ x, y, age: 0 });
+		},
+		frame(now, dt, aspect) {
+			const time = dt || 1 / 60;
+			const points = path.read(time);
+			for (const p of points) {
+				if (p.x < 0 || p.y < 0 || p.x > 1 || p.y > 1) continue;
+				const speed = Math.hypot(p.dx * aspect, p.dy);
+				push(p.x * aspect, p.y, (STROKE * Math.min(speed, 3) * time) / points.length);
+			}
+			drops = drops.filter((d) => (d.age += time) < DROP_TIME);
+			for (const d of drops) push(d.x * aspect, d.y, dropForce(d.age) * time);
+			if (count) lastStir = now;
+			const steps = clock.due(time);
+			const due = { steps, count, calm: now - lastStir > settle };
+			if (steps) count = 0;
+			return due;
+		},
+	};
+}
+
+/**
  * Starts the ripples on an element: its first canvas is drawn into, over
  * the photo the component puts under it.
  *
@@ -188,13 +273,7 @@ export function imageRipple(el, config) {
 		el.querySelector('canvas')?.remove();
 		return () => {};
 	}
-	const { motion, settle } = waterMotion(config.viscosity ?? 1);
-	const strength = config.strength ?? 1;
-	const reach = REACH * Math.max(0.2, config.size ?? 1);
-	const pushes = new Float32Array(MAX_PUSHES * 4);
-	let pushCount = 0;
-	/** Rings dropping: where (0–1, y up) and how long since. */
-	let drops = /** @type {{ x: number, y: number, age: number }[]} */ ([]);
+	const source = rippleSource(el, config);
 	/** @type {import('./height-field.js').HeightField | null} */
 	let water = null;
 	/** @type {WebGLTexture | null} */
@@ -204,23 +283,6 @@ export function imageRipple(el, config) {
 	let ready = false;
 	/** Unregisters the frame callback; set while the water moves. */
 	let stopLoop = /** @type {(() => void) | null} */ (null);
-	let lastStir = 0;
-	let backlog = 0;
-	const path = trail(el, { step: 0.006 });
-
-	/**
-	 * Queues a push for the next step.
-	 *
-	 * @param {number} x Across, 0–1.
-	 * @param {number} y Up, 0–1.
-	 * @param {number} radius Its reach, element heights.
-	 * @param {number} force How hard.
-	 */
-	const push = (x, y, radius, force) => {
-		if (pushCount >= MAX_PUSHES) return;
-		pushes.set([x * aspect, y, radius, force], pushCount * 4);
-		pushCount++;
-	};
 
 	/**
 	 * One frame while the water moves: the pointer's wake, the steps due,
@@ -231,27 +293,10 @@ export function imageRipple(el, config) {
 	 */
 	const frame = (now, dt) => {
 		if (!water || !stage) return;
-		const time = dt || 1 / 60;
-		const points = path.read(time);
-		for (const p of points) {
-			if (p.x < 0 || p.y < 0 || p.x > 1 || p.y > 1) continue;
-			const speed = Math.hypot(p.dx * aspect, p.dy);
-			push(p.x, p.y, reach, (STROKE * Math.min(speed, 3) * time) / points.length);
-		}
-		drops = drops.filter((d) => (d.age += time) < DROP_TIME);
-		for (const d of drops) push(d.x, d.y, reach, dropForce(d.age) * time);
-		if (pushCount) lastStir = now;
-		backlog += time;
-		let steps = 0;
-		while (backlog >= 1 / RATE && steps < MAX_STEPS) {
-			water.step(motion, pushes, steps === 0 ? pushCount : 0);
-			backlog -= 1 / RATE;
-			steps++;
-		}
-		if (steps === MAX_STEPS) backlog = 0;
-		if (steps) pushCount = 0;
-		if (now - lastStir > settle) {
-			// Calm: what is left is far below a pixel. Flatten it and stop.
+		const { steps, count, calm } = source.frame(now, dt, aspect);
+		for (let i = 0; i < steps; i++) water.step(source.motion, source.pushes, i === 0 ? count : 0);
+		if (calm) {
+			// What is left is far below a pixel. Flatten it and stop.
 			water.clear();
 			stopLoop?.();
 			stopLoop = null;
@@ -261,10 +306,9 @@ export function imageRipple(el, config) {
 
 	/** Joins the page's loop, if the water was asleep. */
 	const wake = () => {
-		lastStir = frameNow();
+		source.stir();
 		if (stopLoop || !ready) return;
-		backlog = 0;
-		path.reset();
+		source.start();
 		stopLoop = animate(el, frame);
 	};
 
@@ -281,7 +325,7 @@ export function imageRipple(el, config) {
 	const down = (e) => {
 		const at = pressAt(el, e);
 		if (!at || !ready) return;
-		if (drops.length < MAX_DROPS) drops.push({ x: at.x, y: at.y, age: 0 });
+		source.drop(at.x, at.y);
 		wake();
 	};
 
@@ -296,7 +340,7 @@ export function imageRipple(el, config) {
 			gl.useProgram(program);
 			gl.uniform1i(uniform('uPhoto'), 1);
 			gl.uniform1i(uniform('uState'), 2);
-			gl.uniform1f(uniform('uBend'), BEND * strength);
+			gl.uniform1f(uniform('uBend'), BEND * (config.strength ?? 1));
 			gl.uniform1f(uniform('uFringe'), config.fringe ?? 1);
 			document.addEventListener('pointermove', move, { passive: true });
 			document.addEventListener('pointerdown', down, { passive: true });
@@ -315,7 +359,7 @@ export function imageRipple(el, config) {
 			gl.uniform1f(uniform('uAspect'), aspect);
 			gl.uniform2fv(uniform('uScale'), fitScale(config.fit, imageAspect, aspect));
 			// Last: it binds its own program.
-			water?.resize(isMobileGpu() ? CELLS_MOBILE : CELLS, aspect);
+			water?.resize(waterCells(), aspect);
 		},
 		uniforms({ gl, uniform }) {
 			const waves = Boolean(water && stopLoop);

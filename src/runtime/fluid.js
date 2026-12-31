@@ -32,12 +32,13 @@ import { trail, pressAt, CLICK_IGNORE } from './pointer.js';
 import { canHover } from './device.js';
 
 /** The velocity grid, cells a side: the motion is smooth, so it can be coarse. */
-const SIM = 128;
+export const SIM = 128;
 /** The dye grid, cells a side: finer, as the dye is what is seen. */
-const DYE = 512;
-const PRESSURE_ITERATIONS = 20;
+export const DYE = 512;
+/** How many rounds the pressure is solved in, each step. */
+export const PRESSURE_ITERATIONS = 20;
 /** Pressure carried into the next solve, a share of the last. */
-const PRESSURE = 0.8;
+export const PRESSURE = 0.8;
 
 /**
  * @typedef {import('./color.js').Rgb} Rgb
@@ -201,13 +202,24 @@ void main() {
 };
 
 /**
+ * A fluid's character, with every default filled in.
+ *
+ * @param {FluidOptions} [options] What is given.
+ * @returns {Required<FluidOptions>} All of it.
+ */
+export function fluidOptions({ curl = 28, velocityFade = 0.25, inkFade = 0.55, diffusion = 0 } = {}) {
+	return { curl, velocityFade, inkFade, diffusion };
+}
+
+/**
  * Sets a fluid up on a WebGL 2 context.
  *
  * @param {WebGL2RenderingContext} gl The context, shared with whatever draws the fluid.
  * @param {FluidOptions} [options] Its character.
  * @returns {Fluid | null} The fluid, or null where half-float targets cannot be drawn to.
  */
-export function createFluid(gl, { curl = 28, velocityFade = 0.25, inkFade = 0.55, diffusion = 0 } = {}) {
+export function createFluid(gl, options) {
+	const { curl, velocityFade, inkFade, diffusion } = fluidOptions(options);
 	if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) return null;
 
 	/** @type {Record<string, import('./gl.js').Program>} */
@@ -420,7 +432,7 @@ const INK_PER_STEP = 0.3;
  * Connects a fluid to the pointer over an element: strokes push it and leave
  * a trace of ink (with a hovering pointer), clicks and taps drop a bloom.
  *
- * @param {Fluid} fluid The fluid.
+ * @param {Pick<Fluid, 'splat'>} fluid The fluid.
  * @param {HTMLElement} el The element it covers.
  * @param {StirOptions} options How it is stirred.
  * @returns {{ update: (dt: number) => void, bloom: (x: number, y: number) => void, setColors: (colors: Rgb[]) => void, destroy: () => void }}

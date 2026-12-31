@@ -13,9 +13,7 @@
 
 import { GLSL_OKLAB } from '../color.js';
 import { GLSL_HEIGHT_FIELD } from '../height-field.js';
-
-/** The most droplets the render draws. */
-export const MAX_BEADS = 24;
+import { MAX_BEADS } from './touch.js';
 
 /** The distance field, read in box heights: positive inside, negative outside. */
 const FIELD = `

@@ -42,5 +42,17 @@ export function logoBox(
 	height: number,
 ): { left: number; top: number; width: number; height: number; shape: { x: number; y: number; width: number; height: number } };
 
+/** How fast the studio turns, radians a second. */
+export const SPIN: number;
+
+/** The turn a still frame is taken at. */
+export const STILL_SPIN: number;
+
+/** How fine the surface is simulated here: cells along the box's longer side, fewer on phones. */
+export function metalCells(): number;
+
+/** How the surface moves for the settings (its viscosity and tension), per step. */
+export function metalMotion(config: LiquidMetalConfig): import('./height-field.js').WaveMotion;
+
 /** Starts liquid metal in `el`'s canvas. Returns a function that stops it. */
 export function liquidMetal(el: HTMLElement, config: LiquidMetalConfig): () => void;

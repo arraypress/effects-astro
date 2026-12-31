@@ -26,7 +26,7 @@ const paper = () =>
 
 /** Puts the fake in place; returns what it saw. `off` for a browser without WebGPU, `none` for one with no adapter. */
 export function fakeBrowser({ off = false, none = false } = {}) {
-	const seen = { shaders: [], pipelines: 0, draws: [], writes: [], submits: 0, live: new Set(), devices: [], warnings: [], configured: 0 };
+	const seen = { shaders: [], pipelines: 0, draws: [], writes: [], submits: 0, copied: [], live: new Set(), devices: [], warnings: [], configured: 0 };
 	const define = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 	/** Something that must be destroyed. */
 	const made = (what) => {
@@ -46,7 +46,7 @@ export function fakeBrowser({ off = false, none = false } = {}) {
 					if (buffer.destroyed || at + data.byteLength > buffer.size) throw new Error('written past the end of a buffer, or to one destroyed');
 					seen.writes.push({ buffer, bytes: new Uint8Array(data.buffer ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data.slice(0)) });
 				},
-				copyExternalImageToTexture: nothing,
+				copyExternalImageToTexture: ({ source }) => seen.copied.push(source),
 				writeTexture: ({ texture }, data, { bytesPerRow }, [width, height]) => {
 					if (texture.destroyed) throw new Error('written to something destroyed');
 					if (width > texture.width || height > texture.height || data.byteLength < bytesPerRow * height) throw new Error('the bytes do not fit the texture');
@@ -109,6 +109,7 @@ export function fakeBrowser({ off = false, none = false } = {}) {
 	class Observer { constructor(told) { this.told = told; } observe() {} unobserve() {} disconnect() {} }
 	for (const name of ['ResizeObserver', 'IntersectionObserver', 'MutationObserver']) define(name, Observer);
 	define('Image', class { width = 1000; height = 800; naturalWidth = 1000; naturalHeight = 800; async decode() { if (/missing/.test(this.src)) throw new Error('no'); } });
+	define('createImageBitmap', async ({ width, height }) => { const bitmap = { width, height, closed: false, close() { bitmap.closed = true; } }; return bitmap; });
 	/** What the page listens to, by event. */
 	const heard = new Map();
 	seen.fire = (type, event) => { for (const told of [...(heard.get(type) ?? [])]) told(event); };
