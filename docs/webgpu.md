@@ -153,6 +153,9 @@ When every effect has moved, each `<name>.gpu.js` becomes `<name>.js` and the We
 
 - What was exported only for the two versions to share goes private again (`COLORS`, `BACKGROUND`, `COOL` and the like), and the
   headers stop saying "drawn with WebGPU: the same settings, the same picture".
+- `scene.js` hands `@logomarks/shaders` the page's device (`device: gpu.device`, after `await getGpu()`; without one it leaves the
+  still), and on `gpu.onLost` stops the scene and starts it on the next device: the library doesn't replace one it was given. Its
+  header and `Scene.astro` lose the contexts, the four seconds and the fresh canvas; `lazy: false` means "get ready at once".
 - `quietUniform` and `paletteUniform`, which make plain numbers, move out of `glsl.js` before it is deleted.
 - `ink-field/motion.js`, `liquid-metal/touch.js` and `liquid-metal/layout.js` don't draw, and stay.
 - `glyphs`: `createGlyphs` and `GLSL_GLYPHS` go. `water-surface`: `wavePhases` no longer leaves every other
