@@ -151,8 +151,8 @@ export interface BarFrame {
 	bars: Uint8Array;
 }
 
-/** Starts signal lines in `el`'s canvas (WebGL; the canvas is removed without it). Returns a function that stops it. */
+/** Starts signal lines in `el`'s canvas (the canvas is removed without WebGPU). Returns a function that stops it. */
 export function signalLines(el: HTMLElement, config: SignalLinesConfig): () => void;
 
-/** Starts tuning wave bars in `el`'s canvas (WebGL; the canvas is removed without it). Returns a function that stops it. */
+/** Starts tuning wave bars in `el`'s canvas (the canvas is removed without WebGPU). Returns a function that stops it. */
 export function waveBars(el: HTMLElement, config: WaveBarsConfig): () => void;

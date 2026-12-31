@@ -6,7 +6,7 @@
  * time and tints it with the effect's `colors` or `palette`, keeping each
  * colour's lightness so the light still reads as that time of day; and
  * `oceanBackdrop` paints the scene as a CSS gradient for a browser
- * without WebGL.
+ * without WebGPU.
  */
 
 import { fromOklab, mixOklab, parseColor, toHex, toOklab } from '../color.js';
@@ -164,7 +164,7 @@ export function oceanLook(config) {
 }
 
 /**
- * The scene as CSS backgrounds, for a browser without WebGL: the sky from
+ * The scene as CSS backgrounds, for a browser without WebGPU: the sky from
  * its zenith down to the horizon, the sun's glow, and the sea from the
  * sky it mirrors at the horizon down into its deep colour.
  *

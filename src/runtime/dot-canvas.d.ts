@@ -2,8 +2,8 @@
 export interface DotCanvas {
 	/** The stage's `scale`: a pixel a dot. */
 	scale: number;
-	/** For the stage's `resize`: sizes its canvas to the element in whole dots; returns the element's own size in dots, which may end part of the way through one. */
-	fit(stage: { canvas: HTMLCanvasElement; ratio: number }): [number, number];
+	/** For the `resize` of a stage with `ownSize`: sizes its canvas to the element in whole dots; returns the element's own size in dots, which may end part of the way through one. */
+	fit(canvas: HTMLCanvasElement): [number, number];
 	/** Takes its styles off the canvas again. */
 	clear(canvas: HTMLCanvasElement | null): void;
 }

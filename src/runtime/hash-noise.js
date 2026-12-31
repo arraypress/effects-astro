@@ -7,8 +7,9 @@
  * input under 1 before it multiplies (32-bit and 64-bit floats then stay in
  * step), gradient noise with a quintic fade on it, and the warped
  * five-octave field the friend's sketches share (ASCII noise, the dither
- * field). Each comes as GLSL (ES 1.00) and as a JS function of the same
- * name.
+ * field). Here are the JS functions; the shaders' are ./wgsl.js's
+ * `WGSL_HASH33`, `WGSL_GRADIENT_NOISE` and `WGSL_NOISE_FIELD`, by the same
+ * names.
  *
  * Hash without Sine is MIT, © 2014 David Hoskins
  * (https://www.shadertoy.com/view/4djSRW).

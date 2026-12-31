@@ -8,7 +8,7 @@
  * where a point lands on screen, and which point of the ground lies under
  * a screen position (for picking).
  *
- * The world is y-up. Clip space is WebGL's: x and y −1 to 1, z −1 nearest.
+ * The world is y-up. Clip space is WebGPU's: x and y −1 to 1, z 0 nearest to 1.
  */
 
 /** True isometric elevation, about 35.26°: the three axes foreshorten equally. */
@@ -31,7 +31,7 @@ export const ISO_PITCH = Math.atan(1 / Math.SQRT2);
 
 /**
  * @typedef {object} IsoCamera
- * @property {Float32Array} matrix World to clip space, column-major (for `uniformMatrix4fv`).
+ * @property {Float32Array} matrix World to clip space, column-major (as WGSL reads a `mat4x4f`).
  * @property {Vec3} eye The unit direction from the target towards the camera.
  * @property {(p: Vec3) => [number, number, number]} project Where a world point lands, in clip space.
  * @property {(x: number, y: number, h?: number) => Vec3} ground The world point at height `h` (default 0) under clip position x, y.
@@ -66,7 +66,7 @@ export function isoCamera({ target = [0, 0, 0], yaw = Math.PI / 4, pitch = ISO_P
 	const rows = [
 		[r[0] / hw, r[1] / hw, r[2] / hw, -dot(r, target) / hw + shift[0]],
 		[u[0] / hh, u[1] / hh, u[2] / hh, -dot(u, target) / hh + shift[1]],
-		[-d[0] / depth, -d[1] / depth, -d[2] / depth, dot(d, target) / depth],
+		[-d[0] / (2 * depth), -d[1] / (2 * depth), -d[2] / (2 * depth), dot(d, target) / (2 * depth) + 0.5],
 		[0, 0, 0, 1],
 	];
 	const matrix = new Float32Array(16);

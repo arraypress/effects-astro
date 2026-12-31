@@ -5,7 +5,7 @@ import { PALETTES } from '../src/runtime/palettes.js';
 import { DISPLAY } from '../src/runtime/ink-field/shaders.js';
 import { colorPools } from '../src/runtime/pools.js';
 import { parseColor } from '../src/runtime/color.js';
-import { GLSL_NOISE } from '../src/runtime/glsl.js';
+import { WGSL_NOISE } from '../src/runtime/wgsl.js';
 
 
 test('inkFieldSettings fills every default from Lumetri', () => {
@@ -54,8 +54,8 @@ test('the fallback is the colours as pools of light on the water', () => {
 });
 
 test('the display keeps Trirat’s look: his constants, the shared noise, his palette loop', () => {
-	assert.ok(DISPLAY.includes(GLSL_NOISE));
-	for (const line of ['const float BUMP = 0.05;', 'const float LAMP_Z = 0.5;', 'const float AMBIENT = 0.38;', 'const float SHEEN = 0.08;', 'float ink = 1.0 - exp(-dye.r * 2.1);', 'vec3 pal(float t)']) {
+	assert.ok(DISPLAY.includes(WGSL_NOISE));
+	for (const line of ['const BUMP = 0.05;', 'const LAMP_Z = 0.5;', 'const AMBIENT = 0.38;', 'const SHEEN = 0.08;', '1.0 - exp(-laid.r * 2.1)', 'fn pal(t: f32) -> vec3f']) {
 		assert.ok(DISPLAY.includes(line), line);
 	}
 });

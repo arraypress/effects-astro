@@ -7,7 +7,7 @@
  *
  * Fills its nearest positioned ancestor, or the viewport with `fixed`.
  * Opaque. Shows a still of its first frame (`lightLeakStill`) before the
- * shader starts and without WebGL.
+ * shader starts and without WebGPU.
  *
  * @example
  * <section class="hero" style="position: relative">
@@ -21,7 +21,7 @@ import { lightLeakStill, type LightLeakConfig } from '../runtime/light-leak.js';
 interface Props extends LightLeakConfig {
 	/** Fill the viewport (position: fixed). Default false. */
 	fixed?: boolean;
-	/** Run only while near the screen (true, or a CSS length), giving its WebGL context back when away: for a wall of cards. Default false. */
+	/** Run only while near the screen (true, or a CSS length), freeing what it holds on the GPU when away: for a wall of cards. Default false. */
 	lazy?: boolean | string;
 	class?: string;
 }

@@ -248,6 +248,7 @@ export function pixelHorizon(el, config) {
 		// One pixel a block already: never lower it further.
 		adaptive: false,
 		scale: blocks.scale,
+		ownSize: true,
 		setup({ set }) {
 			set({
 				side: o.sideIndex,
@@ -260,9 +261,9 @@ export function pixelHorizon(el, config) {
 				bg: config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0],
 			});
 		},
-		resize(run) {
-			const [w, h] = blocks.fit(run);
-			run.set({ size: [w, h], quiet: quietUniform(config.quiet, w / h) });
+		resize({ canvas, set }) {
+			const [w, h] = blocks.fit(canvas);
+			set({ size: [w, h], quiet: quietUniform(config.quiet, w / h) });
 		},
 		frame({ set }, now) {
 			set({ time: ((now - start) / 1000) * Math.max(0, speed), fill, edge });

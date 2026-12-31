@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseColor, toHex, toOklab, fromOklab, mixOklab, paletteAt, turnHue, GLSL_OKLAB } from '../src/runtime/color.js';
+import { parseColor, toHex, toOklab, fromOklab, mixOklab, paletteAt, turnHue } from '../src/runtime/color.js';
+import { WGSL_OKLAB } from '../src/runtime/wgsl.js';
 
 /**
  * Asserts two colours match to within a rounding step.
@@ -93,6 +94,6 @@ test('turnHue lifts on request and leaves greys grey', () => {
 	close(turnHue([0.5, 0.5, 0.5], 90), [0.5, 0.5, 0.5]);
 });
 
-test('GLSL_OKLAB defines oklabMix', () => {
-	assert.match(GLSL_OKLAB, /vec3 oklabMix\(vec3 a, vec3 b, float t\)/);
+test('WGSL_OKLAB defines oklabMix', () => {
+	assert.match(WGSL_OKLAB, /fn oklabMix\(a: vec3f, b: vec3f, t: f32\) -> vec3f/);
 });

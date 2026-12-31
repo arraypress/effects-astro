@@ -9,7 +9,6 @@
  */
 
 import { declarePI, rotation2, proceduralHash21, valueNoise, grainOverlay, premultiply, fragCoord } from '../wgsl.js';
-import { declarePI, rotation2, proceduralHash21 } from '../shader-utils.js';
 
 /** The most pixels either side of one its blur reads. */
 const maxRadius = 50;

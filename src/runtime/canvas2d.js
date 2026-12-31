@@ -8,7 +8,7 @@
  * for texturing strokes.
  *
  * A canvas holds one kind of context for life, so when the element's
- * canvas has already been claimed for WebGL (a host that makes one canvas
+ * canvas has already been claimed for WebGPU (a host that makes one canvas
  * for whichever effect it shows), a fresh canvas takes its place, with
  * its attributes, and the host's goes back when the effect stops. An
  * element with no canvas gets one.
@@ -31,7 +31,7 @@ import { seededRandom } from './random.js';
 /**
  * The element's canvas, ready for 2D drawing: its first canvas, or a
  * fresh one in its place when that one is already claimed for another
- * kind of context (WebGL), or a fresh one added when it has none.
+ * kind of context (WebGPU), or a fresh one added when it has none.
  *
  * @param {HTMLElement} el The element.
  * @returns {{ canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D | null, release: () => void }} The canvas, its context and a function that puts the element's own canvas back.

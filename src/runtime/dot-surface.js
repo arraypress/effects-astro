@@ -14,7 +14,7 @@
  * analytic slopes for exact lighting. The pointer raises a soft swell
  * where it rests; a click sends a ring out across the sheet.
  *
- * WebGL point sprites, one draw a frame: every dot is placed, lit and
+ * Soft round dots, one draw a frame: every dot is placed, lit and
  * sized on the GPU, crisp and anti-aliased at any pixel ratio, sized in
  * CSS px. Phones get a coarser grid. With prefers-reduced-motion, one
  * still frame.
@@ -92,7 +92,7 @@ function surfaceSettings(config) {
 
 /**
  * How far into the distance a point on the flat sheet lies, given where it
- * lands on screen: GLSL_PROJECT's perspective (w = 1 + 0.45 z) undone for
+ * lands on screen: WGSL_PROJECT's perspective (w = 1 + 0.45 z) undone for
  * the plane y = 0, turned `tilt` towards the camera.
  *
  * @param {number} y Clip-space height on screen, -1 (bottom) to 1.

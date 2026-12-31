@@ -87,6 +87,9 @@ test('the iso camera puts its target in the middle, and the ground under a scree
 	}
 	// Looking from +x +z: a point towards the camera is nearer (smaller depth); +x goes right and down.
 	assert.ok(cam.project([12, 0, 12])[2] < cam.project([8, 0, 8])[2]);
+	// The target is half way into the depth buffer, `depth` either side of it its ends.
+	near(cam.project([10, 0, 10])[2], 0.5);
+	near(cam.project([10 + cam.eye[0] * 100, cam.eye[1] * 100, 10 + cam.eye[2] * 100])[2], 0);
 	const right = cam.project([11, 0, 10]);
 	assert.ok(right[0] > 0 && right[1] < 0);
 	near(Math.asin(cam.eye[1]), ISO_PITCH);

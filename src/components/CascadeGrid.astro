@@ -7,7 +7,7 @@
  *
  * Fills its nearest positioned ancestor, or the viewport with `fixed`.
  * Clear between the cells (or `background`), so it lays over any ground.
- * Without WebGL it shows the grid at rest when it can (a `pitch` and a
+ * Without WebGPU it shows the grid at rest when it can (a `pitch` and a
  * `background`), else the `background` colour.
  *
  * @example
@@ -22,7 +22,7 @@ import { cascadeStill, type CascadeGridConfig } from '../runtime/cascade-grid.js
 interface Props extends CascadeGridConfig {
 	/** Fill the viewport (position: fixed). Default false. */
 	fixed?: boolean;
-	/** Run only while near the screen, giving its WebGL context back when away: for pages with many effects. Default false. */
+	/** Run only while near the screen, freeing what it holds on the GPU when away: for pages with many effects. Default false. */
 	lazy?: boolean | string;
 	class?: string;
 }

@@ -9,7 +9,6 @@
  */
 
 import { declarePI, proceduralHash21, proceduralHash22, linearStep } from '../wgsl.js';
-import { declarePI, proceduralHash21, proceduralHash22 } from '../shader-utils.js';
 
 /** The most crumples it makes. */
 const maxCrumpleCount = 15;

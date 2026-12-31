@@ -83,7 +83,7 @@ fn light(q: vec2f, th: f32, k: f32, w: f32) -> f32 {
 	   the speed, moves each pixel along the ramp; wider in the shadows, as
 	   film grain is, and a little calmer behind the copy. */
 	let frame = floor(u.clock * 12.0);
-	let px = frag + fract(frame * 0.618) * vec2f(173.0, 311.0);
+	let px = frag + floor(fract(frame * 0.618) * vec2f(173.0, 311.0));
 	let g = grain(px) + grain(px + vec2f(41.0, 289.0)) - 1.0;
 	let sd = s + g * (0.09 + 0.28 * (1.0 - clamp(s, 0.0, 1.0))) * (1.0 - 0.35 * mid);
 

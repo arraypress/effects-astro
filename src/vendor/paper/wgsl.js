@@ -9,7 +9,7 @@
  */
 
 /**
- * One of Paper's shaders, as its file gives it. The host (src/runtime/paper.gpu.js) hands it the settings it lists and no
+ * One of Paper's shaders, as its file gives it. The host (src/runtime/paper.js) hands it the settings it lists and no
  * others: Paper's own by their names (`type`, a word WGSL keeps for itself, is `kind`), `time`, `pixelRatio`,
  * `isImage`, `imageAspectRatio`, and what ./sizing.js works out.
  *

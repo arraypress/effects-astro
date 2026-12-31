@@ -22,7 +22,7 @@ interface Props {
 	fixed?: boolean;
 	/** With `fixed`, sit behind the page (z-index -1). Default false. */
 	behind?: boolean;
-	/** CSS `background` for the element: what shows before the canvas draws, and without WebGL. */
+	/** CSS `background` for the element: what shows before the canvas draws, and without WebGPU. */
 	background?: string;
 	/** Keep the canvas's pixels square when it is scaled up (for dithered effects). Default false. */
 	pixelated?: boolean;
@@ -32,7 +32,7 @@ interface Props {
 	opacity?: number;
 	/** CSS `mix-blend-mode` with what is behind it (`screen`, `plus-lighter`…). Default normal. */
 	blend?: string;
-	/** Run only while near the screen (true, or how near as a CSS length; default `200px`), giving its WebGL context back when away: for pages with many effects. Default false. */
+	/** Run only while near the screen (true, or how near as a CSS length; default `200px`), freeing what it holds on the GPU when away: for pages with many effects. Default false. */
 	lazy?: boolean | string;
 	/** Fade the canvas in once it starts, over the `background`. Default false. */
 	fadeIn?: boolean;

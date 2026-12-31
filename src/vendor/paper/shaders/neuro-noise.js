@@ -9,7 +9,6 @@
  */
 
 import { rotation2, premultiply, colorBandingFix } from '../wgsl.js';
-import { rotation2, colorBandingFix } from '../shader-utils.js';
 
 /**
  * Neuro noise: a web of glowing lines, waves laid over waves that turn and shrink.

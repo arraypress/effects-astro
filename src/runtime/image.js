@@ -1,14 +1,14 @@
 /**
  * @module @arraypress/effects-astro/image
  *
- * Pictures for the effects: loading one, putting it on the GPU, and
- * fitting it to a canvas the way CSS `object-fit: cover` does.
+ * Pictures for the effects: loading one, and fitting it to a canvas the way
+ * CSS `object-fit: cover` does. ./texture.js puts one on the GPU.
  */
 
 import { track } from './loop.js';
 
 /**
- * Loads and decodes an image, asking for CORS so a WebGL texture may read
+ * Loads and decodes an image, asking for CORS so a WebGPU texture may read
  * it (same origin, or served with Access-Control-Allow-Origin).
  *
  * @param {string} src Its URL.
@@ -32,7 +32,7 @@ export function loadImage(src) {
 /**
  * How to scale texture coordinates so a picture covers a box without
  * stretching, cropping the overflow evenly (CSS `object-fit: cover`).
- * Pass it to `coverUv` in GLSL_COVER.
+ * Pass it to `coverUv` in WGSL_COVER.
  *
  * @param {number} imageAspect The picture's width over its height.
  * @param {number} boxAspect The box's width over its height.

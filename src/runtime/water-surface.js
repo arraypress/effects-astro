@@ -323,9 +323,7 @@ export function waterStillSvg(config = {}, id = 'water') {
 	const l = o.lookColors;
 	const seed = Math.round((o.seed * 997) % 1000);
 	const mix = (/** @type {string} */ a, /** @type {string} */ b, /** @type {number} */ t) => toHex(mixOklab(parseColor(a), parseColor(b), t));
-	// the far water carries the sky's light, but darker than the sky itself; the near water its own deep colour
-	const far = mix(l.horizon, l.scatter, 0.6),
-		mid = mix(l.scatter, l.deep, 0.35);
+	const mid = mix(l.scatter, l.deep, 0.35);
 	const az = 270 + o.sun;
 	const sharpTop = Math.round(Math.max(10, (o.focus - 0.22) * 100)),
 		sharpBot = Math.round(Math.min(90, (o.focus + 0.22) * 100));
@@ -384,11 +382,11 @@ function waterLight(color) {
  * @param {number} time Seconds on the water's clock.
  * @param {number} loop The loop, seconds.
  * @param {Float32Array} [out] Filled and returned.
- * @returns {Float32Array} The phases, at 0, 2, 4…
+ * @returns {Float32Array} The phases, one a wave.
  */
-export function wavePhases(waves, time, loop, out = new Float32Array(waves.length * 2)) {
+export function wavePhases(waves, time, loop, out = new Float32Array(waves.length)) {
 	const t = ((time % loop) + loop) % loop;
-	for (let i = 0; i < waves.length; i++) out[i * 2] = (waves[i].phase - waves[i].omega * t) % (2 * Math.PI);
+	for (let i = 0; i < waves.length; i++) out[i] = (waves[i].phase - waves[i].omega * t) % (2 * Math.PI);
 	return out;
 }
 
@@ -877,7 +875,7 @@ export function waterSurface(el, config = {}) {
 			const time = waterTime(o, now - start) + offset;
 			// each wave's phase at this moment in the loop, wrapped to a turn (kept exact here, not at every pixel)
 			const phases = wavePhases(waves, time, o.loop);
-			set({ time, waveT: waves.map((w, i) => [phases[i * 2], w.peaked, w.omega, 0]) });
+			set({ time, waveT: waves.map((w, i) => [phases[i], w.peaked, w.omega, 0]) });
 		},
 	});
 	return stop;

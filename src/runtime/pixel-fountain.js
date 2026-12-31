@@ -319,7 +319,6 @@ export function createFountain(options) {
 	const sizes = TIER_CELLS.map((k) => CELL * k);
 
 	let width = options.width;
-	let height = options.height;
 	let floor = options.floor ?? options.height;
 	let count = 0;
 	let time = 0;
@@ -497,7 +496,6 @@ export function createFountain(options) {
 		},
 		resize(w, h, f = h) {
 			width = w;
-			height = h;
 			floor = f;
 		},
 		setOrigins(points, tops = 0) {

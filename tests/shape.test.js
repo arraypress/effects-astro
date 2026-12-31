@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { samplePoints, gridPoints, distanceField, blurField, fontAt } from '../src/runtime/shape.js';
-import { paletteUniform, quietUniform } from '../src/runtime/glsl.js';
+import { paletteUniform, quietUniform } from '../src/runtime/wgsl.js';
 import { GLYPH_SETS } from '../src/runtime/glyphs.js';
 
 /**

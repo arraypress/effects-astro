@@ -7,15 +7,17 @@
  * settings. `<Scene>` is the component.
  *
  * The scene is loaded by name, each in its own chunk, so a page ships only
- * the shaders it shows. Its laziness is the package's own, not mount()'s:
- * it holds a WebGL context only while near the screen and gives it back
- * four seconds after it leaves, on a fresh canvas, and it caps its frame
- * rate, adapts its resolution, pauses off screen and draws one still frame
- * with reduced motion. `setColors` recolours it live.
+ * the shaders it shows. It draws with the page's one device (./gpu.js), and
+ * starts again on the next one if that is lost. Its laziness is the
+ * package's own, not mount()'s: it gets ready as it nears the screen, caps
+ * its frame rate, adapts its resolution, pauses off screen and draws one
+ * still frame with reduced motion. Without WebGPU the canvas stays clear, so
+ * the background under it shows. `setColors` recolours it live.
  */
 
 import { scene as run, LOOK } from '@logomarks/shaders/core';
 import { load } from '@logomarks/shaders/load';
+import { getGpu } from './gpu.js';
 import { findPalette } from './palettes.js';
 import { watchColors } from './mount.js';
 
@@ -63,17 +65,33 @@ export function scene(el, config) {
 	let stopped = false;
 	/** @type {import('@logomarks/shaders').SceneHandle | null} */
 	let handle = null;
-	let unwatch = () => {};
-	load(name)
-		.then((def) => {
-			if (stopped) return;
-			const h = run(canvas, def, options);
-			handle = h;
-			unwatch = watchColors(el, (next) => h.set({ colors: next.colors.slice(0, 3), ...(next.glint ? { glint: next.glint } : {}) }));
-		})
-		.catch((error) => console.warn('[effects-astro]', error?.message ?? error));
+	/** Stops hearing of the device it is on. */
+	let unlisten = () => {};
+	/** The colours it was last given, which a new device starts with. @type {Partial<SceneOptions>} */
+	let recolored = {};
+
+	/** Runs the scene on the page's device, and again on the next if that is lost. */
+	const start = async () => {
+		const [def, gpu] = await Promise.all([load(name), getGpu()]);
+		if (stopped || !gpu) return;
+		handle = run(canvas, def, { ...options, ...recolored, device: gpu.device });
+		unlisten = gpu.onLost(() => {
+			handle?.stop();
+			handle = null;
+			begin();
+		});
+	};
+	/** Starts it; a failure is a warning, and the background stays. */
+	const begin = () => void start().catch((error) => console.warn('[effects-astro]', error?.message ?? error));
+	begin();
+
+	const unwatch = watchColors(el, (next) => {
+		recolored = { colors: next.colors.slice(0, 3), ...(next.glint ? { glint: next.glint } : {}) };
+		handle?.set(recolored);
+	});
 	return () => {
 		stopped = true;
+		unlisten();
 		unwatch();
 		handle?.stop();
 	};

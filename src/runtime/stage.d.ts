@@ -46,7 +46,9 @@ export interface StageOptions {
 	antialias?: boolean;
 	/** Give the canvas a depth buffer, empty at the start of each frame: passes drawn in `after` then say what they do with it (`depth`). Default false. */
 	depth?: boolean;
-	/** One frame (redrawn after resizes and redraws), never the loop, as with reduced motion. Default false. */
+	/** The effect sizes the canvas itself, in `resize` (`dotCanvas`): every resize of the element then reaches it. Default false. */
+	ownSize?: boolean;
+	/** Draw one frame (again after each resize and redraw) and never join the loop, as with prefers-reduced-motion; an export can still hold it. Default false. */
 	still?: boolean;
 	/** Once a device (again on a new one if it is lost): make what belongs to it. Returns a clean-up, or false when the effect cannot run here. May wait. */
 	setup?(stage: Stage): void | false | (() => void) | Promise<void | false | (() => void)>;

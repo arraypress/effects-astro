@@ -69,7 +69,10 @@ const SAMPLES = 4;
  * @property {boolean} [antialias=false] Smooth the edges of geometry drawn into it: passes drawn in `after` then take `samples: 4`.
  * @property {boolean} [depth=false] Give the canvas a depth buffer, empty at the start of each frame: passes drawn in `after` then say what they
  *   do with it (`depth`, ./pass.js).
- * @property {boolean} [still=false] Draw one frame (again after each resize and redraw) and never join the loop, as with prefers-reduced-motion.
+ * @property {boolean} [ownSize=false] The effect sizes the canvas itself, in `resize` (./dot-canvas.js): every resize of the element then reaches
+ *   it, one too small to change the stage's own size too.
+ * @property {boolean} [still=false] Draw one frame (again after each resize and redraw) and never join the loop, as with prefers-reduced-motion;
+ *   an export can still hold it (loop.js `holdFrames`).
  * @property {(stage: Stage) => void | false | (() => void) | Promise<void | false | (() => void)>} [setup] Once a device: make what
  *   belongs to it. Returns a clean-up, or false when the effect cannot run here after all.
  * @property {(stage: Stage) => void} [resize] After the canvas is resized, and before the first frame.
@@ -89,7 +92,7 @@ const SAMPLES = 4;
  *   canvas is removed), and a function that stops it.
  */
 export function createStage(el, options) {
-	const { alpha = true, scale = 1, adaptive = true, antialias = false, depth = false } = options;
+	const { alpha = true, scale = 1, adaptive = true, antialias = false, depth = false, ownSize = false } = options;
 	const canvas = el.querySelector('canvas');
 	if (!canvas || !hasGpu()) {
 		canvas?.remove();
@@ -227,7 +230,7 @@ export function createStage(el, options) {
 			const ratio = exportRatio ? exportRatio * scale : pixelRatio(scale) * quality.share();
 			const width = Math.max(1, Math.round(el.clientWidth * ratio));
 			const height = Math.max(1, Math.round(el.clientHeight * ratio));
-			if (running && ratio === stage.ratio && width === canvas.width && height === canvas.height) return;
+			if (running && !ownSize && ratio === stage.ratio && width === canvas.width && height === canvas.height) return;
 			stage.ratio = ratio;
 			canvas.width = width;
 			canvas.height = height;
@@ -276,9 +279,11 @@ export function createStage(el, options) {
 		resizer.observe(el);
 		undo.push(() => resizer.disconnect());
 		if (still) redraw();
-		else
+		// a picture set still has no frames of its own, but an export can hold it; prefers-reduced-motion keeps the rest out
+		if (!still || options.still)
 			undo.push(
 				animate(el, render, {
+					idle: still,
 					hold(on, ratio) {
 						exportRatio = on ? ratio : 0;
 						size();

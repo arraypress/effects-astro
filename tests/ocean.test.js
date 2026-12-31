@@ -167,11 +167,9 @@ test('sunDirection: at the time of day, at an override, and never below the hori
 });
 
 test('oceanShader compiles its budget into the loops', () => {
-	const glsl = oceanShader({ waves: 18, geometry: 6, steps: 10, refine: 3 });
-	assert.match(glsl, /#define WAVES 18\b/);
-	assert.match(glsl, /#define GEO 6\b/);
-	assert.match(glsl, /#define STEPS 10\b/);
-	assert.match(glsl, /#define REFINE 3\b/);
-	assert.match(glsl, /void main\(\)/);
-	assert.match(glsl, /uniform vec4 uQuiet;/);
+	const wgsl = oceanShader({ waves: 18, geometry: 6, steps: 10, refine: 3 });
+	assert.match(wgsl, /const WAVES = 18;/);
+	assert.match(wgsl, /const GEO = 6;/);
+	assert.match(wgsl, /const STEPS = 10;/);
+	assert.match(wgsl, /const REFINE = 3;/);
 });

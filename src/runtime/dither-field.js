@@ -106,7 +106,7 @@ const AMBER = ['#b4b4b4', '#ffbe50'];
 const fract = (n) => n - Math.floor(n);
 
 /**
- * Hermite smoothing between two edges (GLSL's `smoothstep`).
+ * Hermite smoothing between two edges (WGSL's `smoothstep`).
  *
  * @param {number} e0 Where it starts rising.
  * @param {number} e1 Where it reaches 1.
@@ -390,6 +390,7 @@ export function ditherField(el, config) {
 		// One pixel a dot already: never lower it further.
 		adaptive: false,
 		scale: dots.scale,
+		ownSize: true,
 		setup({ set }) {
 			set({
 				scale: o.scale,
@@ -404,9 +405,9 @@ export function ditherField(el, config) {
 				bg: config.background ? [...parseColor(config.background), 1] : [0, 0, 0, 0],
 			});
 		},
-		resize(run) {
-			const [w, h] = dots.fit(run);
-			run.set({ size: [w, h], origin: [o.origin[0], (o.origin[1] * h) / w], quiet: quietUniform(config.quiet, w / h) });
+		resize({ canvas, set }) {
+			const [w, h] = dots.fit(canvas);
+			set({ size: [w, h], origin: [o.origin[0], (o.origin[1] * h) / w], quiet: quietUniform(config.quiet, w / h) });
 		},
 		frame({ set }, now) {
 			set({ time: ((now - start) / 1000) * Math.max(0, speed), edge, core });

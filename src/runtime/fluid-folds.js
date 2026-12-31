@@ -10,7 +10,7 @@
  * `dunes`, long folds lying across the frame like silk dunes.
  *
  * Every clock is in seconds and nothing is kept between frames: the height
- * field is a function of where and when, here in GLSL and in plain
+ * field is a function of where and when, here in WGSL and in plain
  * JavaScript too (`foldHeight`, `foldShade`), so a still and a test see
  * what the shader draws. It is made to sit behind copy: no pointer, and a
  * `quiet` area dims the folds behind a lockup.
@@ -86,7 +86,7 @@ function foldSettings(config) {
 const fbm3 = (/** @type {number} */ x, /** @type {number} */ y) =>
 	0.55 * gnoise(x, y) + 0.3 * gnoise(x * 2.03 + 17.1, y * 2.03 + 17.1) + 0.15 * gnoise(x * 4.01 + 41.7, y * 4.01 + 41.7);
 
-/** Hermite smoothing between two edges (GLSL's `smoothstep`). */
+/** Hermite smoothing between two edges (WGSL's `smoothstep`). */
 const smooth = (/** @type {number} */ e0, /** @type {number} */ e1, /** @type {number} */ x) => {
 	const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
 	return t * t * (3 - 2 * t);

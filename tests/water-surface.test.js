@@ -97,17 +97,16 @@ test('each wave\'s phase is worked out once a frame: the wave\'s own, wrapped to
 	const waves = waterWaves(c);
 	const a = wavePhases(waves, 4.1, 30);
 	const b = wavePhases(waves, 34.1, 30);
-	assert.equal(a.length, waves.length * 2);
+	assert.equal(a.length, waves.length);
 	waves.forEach((w, i) => {
-		assert.ok(Math.abs(a[i * 2]) <= 2 * Math.PI, 'within a turn, so single precision keeps it exact enough');
+		assert.ok(Math.abs(a[i]) <= 2 * Math.PI, 'within a turn, so single precision keeps it exact enough');
 		// the same angle as the wave's own phase less its travel
 		const want = w.phase - w.omega * 4.1;
-		assert.ok(Math.abs(Math.sin(a[i * 2]) - Math.sin(want)) < 1e-5 && Math.abs(Math.cos(a[i * 2]) - Math.cos(want)) < 1e-5);
-		assert.equal(a[i * 2], b[i * 2], 'one loop later, the same phase');
-		assert.equal(a[i * 2 + 1], 0, 'the slots between are left alone');
+		assert.ok(Math.abs(Math.sin(a[i]) - Math.sin(want)) < 1e-5 && Math.abs(Math.cos(a[i]) - Math.cos(want)) < 1e-5);
+		assert.equal(a[i], b[i], 'one loop later, the same phase');
 	});
 	// filled in place, with no new array each frame
-	const out = new Float32Array(MAX_WAVES * 2);
+	const out = new Float32Array(MAX_WAVES);
 	assert.equal(wavePhases(waves, 1, 30, out), out);
 });
 

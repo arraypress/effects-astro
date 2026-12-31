@@ -9,7 +9,6 @@
  */
 
 import { rotation2, declarePI, premultiply } from '../wgsl.js';
-import { rotation2, declarePI } from '../shader-utils.js';
 
 /** The most colours it takes. */
 const maxColorCount = 6;

@@ -2,14 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeBrowser, fakeElement, bindingsOf, uniformsOf, settle } from './fake-gpu.js';
 import { passCode } from '../src/runtime/pass.js';
+import { createStage } from '../src/runtime/stage.js';
 import { holdFrames } from '../src/runtime/loop.js';
 import { readdirSync } from 'node:fs';
 import { repaint } from '../src/runtime/repaint.js';
 import { getGpu } from '../src/runtime/gpu.js';
 import { gpuBytes, gpuImage } from '../src/runtime/texture.js';
 
-/** The ported effects, each with settings that use all of it, `file` for one of several in a file, and `wake(seen)` for one that sleeps until something happens. A new port goes in one of the files in ./ported. */
-const PORTED = Object.assign({}, ...(await Promise.all(readdirSync(new URL('./ported', import.meta.url)).map((file) => import(`./ported/${file}`)))).map((m) => m.default));
+/** Every effect drawn on the stage, each with settings that use all of it, `file` for one of several in a file, and `wake(seen)` for one that sleeps until something happens. A new effect goes in one of the files in ./effects. */
+const EFFECTS = Object.assign({}, ...(await Promise.all(readdirSync(new URL('./effects', import.meta.url)).map((file) => import(`./effects/${file}`)))).map((m) => m.default));
 
 /** One page for the file, as its device is asked for once; each test looks only at what it drew itself. */
 const seen = fakeBrowser();
@@ -18,7 +19,7 @@ const afresh = () => {
 	for (const list of ['shaders', 'draws', 'writes', 'warnings']) seen[list].length = 0;
 	return seen;
 };
-const effectOf = async (name) => (await import(`../src/runtime/${PORTED[name].file ?? name}.gpu.js`))[PORTED[name].start];
+const effectOf = async (name) => (await import(`../src/runtime/${EFFECTS[name].file ?? name}.js`))[EFFECTS[name].start];
 
 test('a pass declares what it takes: bindings in order, directives first, a vertex shader only when it has none', () => {
 	const code = passCode({ code: '// why\ndiagnostic(off, derivative_uniformity);\nfn a() {}\n@fragment fn fs() {}', uniforms: { time: 'f32' }, textures: { photo: 'linear', mask: 'repeat' } });
@@ -30,7 +31,7 @@ test('a pass declares what it takes: bindings in order, directives first, a vert
 	assert.deepEqual(bindingsOf(passCode({ code: '@fragment fn fs() {}', textures: { last: 'linear' } })), [[0, 'last'], [1, 'lastSampler']]);
 });
 
-for (const [name, { config, wake }] of Object.entries(PORTED)) {
+for (const [name, { config, wake }] of Object.entries(EFFECTS)) {
 	test(`${name}: every binding is filled, every setting is set and read, and stopping frees it all`, async () => {
 		const seen = afresh();
 		const el = fakeElement();
@@ -103,6 +104,24 @@ test('held for an export: each frame asked for is drawn, at its resolution, and 
 	repaint(el.canvas);
 	assert.equal(drawn(), 8, 'stopped');
 	hold.release();
+});
+
+test('a picture set still draws once, and an export can still hold it', async () => {
+	const seen = afresh();
+	const el = fakeElement(200, 100);
+	const { stage, stop } = createStage(el, { still: true, shader: '@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }' });
+	await settle();
+	assert.equal(stage.still, true);
+	assert.equal(seen.draws.length, 1);
+	const hold = holdFrames(el, { ratio: 3 });
+	assert.equal(await hold.ready(), 1);
+	assert.deepEqual([el.canvas.width, el.canvas.height], [600, 300]);
+	const before = seen.draws.length;
+	hold.seek(0);
+	assert.equal(seen.draws.length, before + 1);
+	hold.release();
+	stop();
+	assert.equal(seen.live.size, 0);
 });
 
 test('stopped before its device is there, nothing is left and nothing is drawn', async () => {

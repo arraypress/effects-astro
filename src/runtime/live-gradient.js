@@ -5,7 +5,7 @@
  * (subtle by default: a sixth of Paper's speed, a gentle swirl), drawn at
  * half resolution (a soft gradient loses nothing, and grain covers the
  * rest). It comes with the same colours as a still CSS gradient, to show
- * before it starts and without WebGL, so the live one can fade in over it.
+ * before it starts and without WebGPU, so the live one can fade in over it.
  * `<LiveGradient>` is the component; this builds its settings, for pages
  * that write their own HTML (a card list made in a script).
  */

@@ -2,6 +2,8 @@
 export interface FrameHooks {
 	/** Called when an export holds the effect (`on`, with the pixel ratio to draw at) and when it lets it go. */
 	hold?: (on: boolean, ratio: number) => void;
+	/** A picture that doesn't move: the loop never calls it, only an export that holds it does. */
+	idle?: boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface HeldFrames {
  * times from 0, with `Math.random` seeded while held, so a recording is the same every time. `ratio`: the pixel ratio to
  * draw at while held; `seed`: the random's seed (default 1).
  */
+export function holdFrames(root: Element, options?: { ratio?: number; seed?: number }): HeldFrames;
+
 /** Marks a load an effect waits on (a picture): a hold's `ready()` waits for it. Returns the same promise. */
 export function track<T>(promise: Promise<T>): Promise<T>;
-
-export function holdFrames(root: Element, options?: { ratio?: number; seed?: number }): HeldFrames;

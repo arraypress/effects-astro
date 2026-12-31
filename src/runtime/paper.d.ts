@@ -38,9 +38,6 @@ export function paperSettings(config: PaperConfig): Record<string, any>;
 /** Settings as the shader takes them: colours as RGBA, named options as numbers, `colors` with its count. */
 export function paperValues(shader: string, settings: Record<string, any>): Record<string, any>;
 
-/** Settings as uniforms: `u_` names, colours as RGBA, named options as numbers. */
-export function paperUniforms(shader: string, settings: Record<string, any>): Record<string, number | boolean | number[] | number[][]>;
-
 /** Starts a Paper shader in `el`'s canvas. Returns a function that stops it. */
 export function paperShader(el: HTMLElement, config: PaperConfig): () => void;
 

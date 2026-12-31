@@ -50,5 +50,5 @@ export function tintColor(color: string, tint: string, amount?: number): string;
  */
 export function oceanLook(config: { time?: string; colors?: string[]; palette?: string }): OceanLook;
 
-/** The scene as a CSS `background` for a browser without WebGL; `horizon` 0–1 up the frame (default 0.3). */
+/** The scene as a CSS `background` for a browser without WebGPU; `horizon` 0–1 up the frame (default 0.3). */
 export function oceanBackdrop(look: OceanLook, horizon?: number): string;

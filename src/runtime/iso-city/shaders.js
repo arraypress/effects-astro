@@ -125,10 +125,7 @@ struct Face {
 		w = vec3f(w.x + away.x, l.y, w.z + away.y);
 	}
 	let normal = vec3f(c * v.normal.x - s * v.normal.z, v.normal.y, s * v.normal.x + c * v.normal.z);
-	var pos = u.view * vec4f(w, 1.0);
-	// The camera's depth runs from -1 to 1, a depth buffer's from 0.
-	pos.z = (pos.z + pos.w) * 0.5;
-	return Face(pos, w, v.uv, normal, v.color, v.tag, v.paint.rgb, v.state.x, v.state.w);
+	return Face(u.view * vec4f(w, 1.0), w, v.uv, normal, v.color, v.tag, v.paint.rgb, v.state.x, v.state.w);
 }
 
 fn hash(q: vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }

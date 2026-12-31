@@ -9,7 +9,6 @@
  */
 
 import { declarePI, rotation2, proceduralHash21, valueNoise, grainOverlay } from '../wgsl.js';
-import { declarePI, rotation2, proceduralHash21 } from '../shader-utils.js';
 
 /** The most colours it takes. */
 const maxColorCount = 10;

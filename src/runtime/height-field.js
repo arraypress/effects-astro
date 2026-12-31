@@ -118,7 +118,7 @@ fn wavePack(h: f32, v: f32) -> vec4f {
 `;
 
 /**
- * @typedef {WaveMotion} WaveMotion
+ * @typedef {import('./height-field.js').WaveMotion} WaveMotion
  */
 
 /**

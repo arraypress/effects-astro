@@ -48,5 +48,5 @@ export function galaxyRamp(colors: string[], steps?: number, blend?: 'oklab' | '
 /** Paints a nebula field along a ramp: opaque RGBA, a pixel per value. Each value takes the nearest entry, or with `smooth` the linear blend of the two either side (for galaxyStops with `srgb`, which it paints exactly). */
 export function nebulaPixels(field: ArrayLike<number>, ramp: ArrayLike<number>, smooth?: boolean): Uint8ClampedArray;
 
-/** Starts the galaxy on an element (its first canvas is drawn into, or a 2D one in its place when the host made it for WebGL). Returns a function that stops it. */
+/** Starts the galaxy on an element (its first canvas is drawn into, or a 2D one in its place when the host made it for WebGPU). Returns a function that stops it. */
 export function galaxy(el: HTMLElement, config: GalaxyConfig): () => void;

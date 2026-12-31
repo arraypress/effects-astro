@@ -40,7 +40,7 @@ import { pointerIn } from './pointer.js';
 import { sliceRuns, runsTexture, slabGrowth } from './slab-runs.js';
 
 /**
- * @typedef {GlassStackConfig} GlassStackConfig
+ * @typedef {import('./glass-stack.js').GlassStackConfig} GlassStackConfig
  */
 
 /**

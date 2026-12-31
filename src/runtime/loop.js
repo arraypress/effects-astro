@@ -28,6 +28,7 @@ const MAX_STEP = 1 / 20;
  * @property {(on: boolean, ratio: number) => void} [hold] Called when an export holds the effect (`on`, with the pixel
  *   ratio to draw at: the export's resolution) and when it lets it go; the effect stops adapting its resolution while
  *   held.
+ * @property {boolean} [idle] A picture that doesn't move: the loop never calls it, only an export that holds it does.
  */
 
 /**
@@ -54,7 +55,7 @@ let raf = 0;
 let last = 0;
 /** @type {Set<Hold>} */
 const holds = new Set();
-/** The held time, ms, while any hold is on; null otherwise. */
+/** The held time, ms, while any hold is on; null otherwise. @type {number | null} */
 let held = null;
 /** The longest step a held effect is moved by at once, ms: a simulation steps as it would live (60 a second). */
 const HELD_STEP = 1000 / 60;
@@ -130,7 +131,7 @@ function watcher() {
  */
 function due() {
 	if (document.hidden) return false;
-	for (const entry of entries) if (entry.near && !entry.held) return true;
+	for (const entry of entries) if (entry.near && !entry.held && !entry.hooks?.idle) return true;
 	return false;
 }
 
@@ -143,7 +144,7 @@ function due() {
 function tick(now) {
 	const dt = last ? Math.min((now - last) / 1000, MAX_STEP) : 0;
 	last = now;
-	for (const entry of entries) if (entry.near && !entry.held) entry.frame(now, dt);
+	for (const entry of entries) if (entry.near && !entry.held && !entry.hooks?.idle) entry.frame(now, dt);
 	raf = due() ? requestAnimationFrame(tick) : 0;
 	if (!raf) last = 0;
 }

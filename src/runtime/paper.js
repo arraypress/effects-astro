@@ -110,18 +110,6 @@ export function paperValues(shader, settings) {
 }
 
 /**
- * The settings as uniforms: `u_` names, colours as RGBA, named options as
- * their numbers, `colors` with its count.
- *
- * @param {string} shader The shader.
- * @param {Record<string, any>} settings Its settings.
- * @returns {Record<string, number | boolean | number[] | number[][]>} Uniform values by name.
- */
-export function paperUniforms(shader, settings) {
-	return Object.fromEntries(Object.entries(paperValues(shader, settings)).map(([name, value]) => [`u_${name}`, value]));
-}
-
-/**
  * A picture as a black silhouette: wherever it is opaque, black.
  *
  * @param {string} src The picture's URL.
@@ -318,6 +306,8 @@ async function start(el, config) {
 	const values = paperValues(config.shader, settings);
 	const { speed = 1, frame: from = 0 } = settings;
 	const timed = 'time' in uniforms;
+	/** Nothing in it moves: a texture, or a speed of 0. */
+	const still = !timed || !speed;
 	/** The colours it has now: a live change replaces them. */
 	let colors = read({ colors: values.colors, colorsCount: values.colorsCount });
 	/** @type {ReturnType<typeof paperPictures> | null} Loaded once, whatever happens to the device. */
@@ -331,6 +321,7 @@ async function start(el, config) {
 		uniforms,
 		textures,
 		scale: config.scale ?? 1,
+		still,
 		async setup({ gpu, set, bind, keep }) {
 			const { image, noiseTexture } = await (pictures ??= paperPictures(config, { image: 'image' in textures, noiseTexture: 'noiseTexture' in textures, prepare }));
 			// without a picture, one clear pixel

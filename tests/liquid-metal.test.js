@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { logoBox } from '../src/runtime/liquid-metal.js';
 import { METALS, metalColor, studioTints } from '../src/runtime/liquid-metal/look.js';
 import { fieldSampler, splash, stepBeads, packBeads } from '../src/runtime/liquid-metal/beads.js';
-import { RENDER, STEP, SMOOTH } from '../src/runtime/liquid-metal/shaders.js';
+import { RENDER, RENDER_UNIFORMS, STEP, SMOOTH } from '../src/runtime/liquid-metal/shaders.js';
 import { MAX_BEADS } from '../src/runtime/liquid-metal/touch.js';
-import { MAX_PUSHES } from '../src/runtime/height-field.js';
 import { distanceField } from '../src/runtime/shape.js';
 import { parseColor, toOklab } from '../src/runtime/color.js';
 
@@ -144,8 +143,7 @@ test('packBeads draws flying and top-sinking beads on top, crawling and edge-sin
 	assert.equal(packBeads(beads, new Float32Array(8)), 2, 'no more than fit');
 });
 
-test('the shaders size their arrays from the shared limits', () => {
-	assert.match(STEP, new RegExp(`uPush\\[${MAX_PUSHES}\\]`));
-	assert.match(RENDER, new RegExp(`uBeads\\[${MAX_BEADS}\\]`));
-	for (const source of [STEP, RENDER, SMOOTH]) assert.match(source, /void main\(\)/);
+test('the shader has room for every bead, and each has one entry', () => {
+	assert.equal(RENDER_UNIFORMS.beads, `array<vec4f, ${MAX_BEADS}>`);
+	for (const source of [STEP, RENDER, SMOOTH]) assert.equal(source.match(/@fragment fn fs\(/g).length, 1);
 });

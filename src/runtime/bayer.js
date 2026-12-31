@@ -1,9 +1,10 @@
 /**
  * @module @arraypress/effects-astro/bayer
  *
- * The 8×8 Bayer ordered-dither threshold, as GLSL and as a JS function of
- * the same values, built from the 2×2 matrix at three scales so neither
- * side needs a texture. Shared by DitherField and DitherGradient.
+ * The 8×8 Bayer ordered-dither threshold, built from the 2×2 matrix at
+ * three scales so it needs no table: the JavaScript half of ./wgsl.js's
+ * `WGSL_BAYER`, which gives the same values. Shared by DitherField and
+ * DitherGradient.
  */
 
 /**

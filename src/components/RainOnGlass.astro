@@ -8,7 +8,7 @@
  * src/runtime/rain-on-glass.js.
  *
  * A real `<img>` sits under the glass, with its `alt`: it is what shows,
- * softened, without WebGL and while the photo loads. Fills its nearest
+ * softened, without WebGPU and while the photo loads. Fills its nearest
  * positioned ancestor, or the viewport with `fixed`.
  *
  * @example
@@ -48,7 +48,7 @@ const { alt = '', fixed = false, class: className, ...config } = Astro.props;
 		z-index: -1;
 	}
 	/* The photo, softened as the glass would soften it: what shows without
-	   WebGL and while the photo loads, hidden once the glass has drawn. */
+	   WebGPU and while the photo loads, hidden once the glass has drawn. */
 	img {
 		position: absolute;
 		inset: 0;

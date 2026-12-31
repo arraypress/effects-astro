@@ -8,7 +8,7 @@
  * See src/runtime/glass-stack.js.
  *
  * Opaque: it is the whole background of what it fills (its nearest
- * positioned ancestor, or the viewport with `fixed`). Without WebGL the
+ * positioned ancestor, or the viewport with `fixed`). Without WebGPU the
  * `background` colour shows; with reduced motion, every disc grown.
  *
  * @example
@@ -23,7 +23,7 @@ import type { GlassStackConfig } from '../runtime/glass-stack.js';
 interface Props extends GlassStackConfig {
 	/** Fill the viewport, behind the page (position: fixed, z-index -1). Default false. */
 	fixed?: boolean;
-	/** Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away: for pages with many effects. Default false. */
+	/** Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. */
 	lazy?: boolean | string;
 	class?: string;
 }

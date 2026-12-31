@@ -10,7 +10,7 @@
  * The shaders that bend or trace a picture (fluted glass, water, lens
  * distortion, liquid metal, halftones, dithering, heatmap) take `image`, or
  * `gradient` to make one from colours. Fills its nearest positioned
- * ancestor, or the viewport with `fixed`. Needs WebGL 2; without it the
+ * ancestor, or the viewport with `fixed`. Needs WebGPU; without it the
  * `background` shows.
  *
  * Paper's shaders paint every pixel: as a backdrop under copy, lower
@@ -27,7 +27,7 @@ import type { PaperConfig } from '../runtime/paper.js';
 interface Props extends PaperConfig {
 	/** Fill the viewport, behind the page (position: fixed, z-index -1). Default false. */
 	fixed?: boolean;
-	/** The colour shown before it draws, and without WebGL 2. Default transparent. */
+	/** The colour shown before it draws, and without WebGPU. Default transparent. */
 	background?: string;
 	/** Its opacity, 0–1, for backdrops under copy. Default 1. */
 	opacity?: number;

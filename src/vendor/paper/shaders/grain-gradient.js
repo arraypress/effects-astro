@@ -9,7 +9,6 @@
  */
 
 import { simplexNoise, declarePI, rotation2, textureRandomizerR, valueNoise, proceduralHash11, premultiply } from '../wgsl.js';
-import { simplexNoise, declarePI, rotation2, textureRandomizerR, proceduralHash11 } from '../shader-utils.js';
 
 /** The most colours it takes. */
 const maxColorCount = 7;

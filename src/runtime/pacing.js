@@ -1,10 +1,9 @@
 /**
  * @module @arraypress/effects-astro/pacing
  *
- * When an effect draws and at what resolution, apart from what it draws
- * with, so the WebGL stage (./stage.js) and the WebGPU one (./stage.js)
- * keep the same time: a cap on the frames a second, and a resolution that
- * steps down while frames run slow.
+ * When an effect draws and at what resolution, for the stage (./stage.js):
+ * a cap on the frames a second, and a resolution that steps down while
+ * frames run slow.
  */
 
 /** Frames between looks at the frame rate, the smoothed frame time counted slow (about 45 fps), each step down, and the lowest share of the pixel ratio a step may reach. */

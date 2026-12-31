@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { boxBlur } from '../src/runtime/blur.js';
 import { findLights } from '../src/runtime/rain-on-glass/backdrop.js';
 import { createWipe } from '../src/runtime/rain-on-glass/wipe.js';
-import { FRAG } from '../src/runtime/rain-on-glass/shader.js';
 
 /**
  * A dark RGBA picture with some pixels lit.
@@ -84,10 +83,4 @@ test('a wipe clears a soft spot that fogs back over', () => {
 	while (wipe.settle(0.1)) steps++;
 	assert.ok(steps > 20 && steps < 80, `${steps}`);
 	assert.ok(wipe.bytes.every((v) => v === 0));
-});
-
-test('the shader reads the uniforms the runtime sets', () => {
-	for (const name of ['uTime', 'uUnit', 'uCover', 'uPhoto', 'uSoft', 'uWipe', 'uRain', 'uFog', 'uClearBias', 'uTint', 'uShow']) {
-		assert.match(FRAG, new RegExp(`uniform \\w+ ${name};`));
-	}
 });

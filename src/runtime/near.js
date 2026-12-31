@@ -2,11 +2,10 @@
  * @module @arraypress/effects-astro/near
  *
  * Runs an effect only while its element is near the screen: started as it
- * comes within `margin` of the viewport, stopped (its WebGL context given
- * back) as it leaves. A browser keeps about sixteen WebGL contexts at once
- * and drops the oldest past that, so a page with many effects (a wall of
- * cards, a long list) needs this; `mount` uses it for any element marked
- * `lazy`. While running, the element carries `data-effect-live`, which the
+ * comes within `margin` of the viewport, stopped (its textures and buffers
+ * freed) as it leaves. A page with many effects (a wall of cards, a long
+ * list) then holds only what it shows; `mount` uses it for any element
+ * marked `lazy`. While running, the element carries `data-effect-live`, which the
  * stylesheet can fade the canvas in on.
  */
 

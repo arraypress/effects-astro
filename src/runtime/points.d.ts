@@ -1,7 +1,7 @@
 import type { Gpu } from './gpu.js';
 import type { UniformValue } from './uniforms.js';
 
-/** GLSL_PROJECT in JavaScript: where a scene point lands, 0–1 from the top left, after turning `turnY` then `turnX`. */
+/** WGSL_PROJECT in JavaScript: where a scene point lands, 0–1 from the top left, after turning `turnY` then `turnX`. */
 export function projectPoint(v: [number, number, number], turnY: number, turnX: number, aspect: number): { x: number; y: number };
 
 /** WGSL: `rotateX(v, a)`, `rotateY(v, a)` and `project(v, aspect) -> vec4f` for a small 3D scene (`projectPoint`, ./points.js, in JavaScript). */

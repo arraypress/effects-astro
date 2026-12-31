@@ -12,7 +12,7 @@
  * and a 1280 px hero show the same picture.
  *
  * Every clock is in seconds and nothing is kept between frames: each shape
- * is a function of where and when, here in GLSL and in plain JavaScript
+ * is a function of where and when, here in WGSL and in plain JavaScript
  * (`gradientTone`, `gradientDots`) alike, so a still and a test see what the
  * shader draws.
  *
@@ -82,7 +82,7 @@ export const GRADIENT_DEFAULTS = {
 const PINK = ['#3a0f3a', '#ff1f8f'];
 
 /**
- * Hermite smoothing between two edges (GLSL's `smoothstep`).
+ * Hermite smoothing between two edges (WGSL's `smoothstep`).
  *
  * @param {number} e0 Where it starts rising.
  * @param {number} e1 Where it reaches 1.

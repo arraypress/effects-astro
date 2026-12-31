@@ -1,15 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { frameGate, stageGate, adaptiveShare, SLOW_FPS } from '../src/runtime/pacing.js';
-import * as stage from '../src/runtime/stage.js';
+import { stageGate, adaptiveShare } from '../src/runtime/pacing.js';
 
 /** Tells an adaptive share of `n` frames; returns the shares it changed to. */
 const run = (quality, n, dt) => { const out = []; for (let i = 0; i < n; i++) if (quality.note(typeof dt === 'function' ? dt(quality) : dt)) out.push(+quality.share().toFixed(3)); return out; };
-
-test('both stages keep the same time: the WebGL one passes on the same gate', () => {
-	assert.equal(stage.frameGate, frameGate);
-	assert.equal(stage.SLOW_FPS, SLOW_FPS);
-});
 
 test('no cap, no gate; two capped stages in a row take turns', () => {
 	assert.equal(stageGate(0), null);

@@ -12,7 +12,7 @@
  *
  * Every clock is in seconds and nothing is kept between frames: a tile's
  * way and its turn are a hash of the tile and of how many turns its clock
- * has made, here in GLSL and in plain JavaScript (`truchetTile`) alike.
+ * has made, here in WGSL and in plain JavaScript (`truchetTile`) alike.
  * The tiles keep their size in CSS px.
  *
  * Clear where there are no lines (or the `background` colour), so it lays
@@ -64,7 +64,7 @@ export const TRUCHET_DEFAULTS = {
 const GREYS = ['#5a5a5a', '#f4f3ef'];
 
 /**
- * Hermite smoothing between two edges (GLSL's `smoothstep`).
+ * Hermite smoothing between two edges (WGSL's `smoothstep`).
  *
  * @param {number} e0 Where it starts rising.
  * @param {number} e1 Where it reaches 1.

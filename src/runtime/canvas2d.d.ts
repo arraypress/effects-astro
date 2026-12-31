@@ -14,7 +14,7 @@ export interface Canvas2D {
 
 /**
  * The element's canvas, ready for 2D drawing: its first canvas, or a fresh one in its place (with its attributes)
- * when that one is already claimed for WebGL, or a fresh one added when it has none. `release` puts the element's
+ * when that one is already claimed for WebGPU, or a fresh one added when it has none. `release` puts the element's
  * own canvas back (or takes the added one out).
  */
 export function claimCanvas(el: HTMLElement): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null; release(): void };

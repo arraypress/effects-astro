@@ -9,7 +9,6 @@
  */
 
 import { declarePI, rotation2, proceduralHash11, textureRandomizerR, valueNoise, colorBandingFix } from '../wgsl.js';
-import { declarePI, rotation2, textureRandomizerR, colorBandingFix, proceduralHash11 } from '../shader-utils.js';
 
 /** The most colours it takes. */
 const maxColorCount = 5;

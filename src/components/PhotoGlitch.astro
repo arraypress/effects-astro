@@ -9,7 +9,7 @@
  * picture the unsteady feed. No pointer. See src/runtime/photo-glitch.js.
  *
  * Fills its nearest positioned ancestor, or the viewport with `fixed`. The
- * element shows the photo until the shader starts and without WebGL.
+ * element shows the photo until the shader starts and without WebGPU.
  *
  * @example
  * <section class="hero" style="position: relative">
@@ -23,7 +23,7 @@ import { photoGlitchStill, type PhotoGlitchConfig } from '../runtime/photo-glitc
 interface Props extends PhotoGlitchConfig {
 	/** Fill the viewport (position: fixed). Default false. */
 	fixed?: boolean;
-	/** Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. */
+	/** Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. */
 	lazy?: boolean | string;
 	class?: string;
 }

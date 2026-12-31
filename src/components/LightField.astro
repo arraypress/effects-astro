@@ -6,7 +6,7 @@
  *
  * Fills its nearest positioned ancestor, or the viewport behind the page
  * with `fixed` (give `body` a transparent background so it shows through).
- * Without WebGL a still gradient in the same colours stands in.
+ * Without WebGPU a still gradient in the same colours stands in.
  *
  * @example
  * <LightField fixed colors={['#7c3aed', '#db2777', '#06b6d4']} quiet={{ y: 0.45 }} />
@@ -26,7 +26,7 @@ interface Props extends LightFieldConfig {
 
 const { fixed = false, background = '#08080a', class: className, ...config } = Astro.props;
 
-// The no-WebGL look: the palette as soft pools of light, still.
+// The no-WebGPU look: the palette as soft pools of light, still.
 const fallback = colorPools(pickColors(config, [...PALETTES.Lumetri.colors]), background);
 ---
 

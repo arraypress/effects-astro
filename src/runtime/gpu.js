@@ -2,8 +2,7 @@
  * @module @arraypress/effects-astro/gpu
  *
  * The page's one WebGPU device. Every effect draws with it, each straight
- * into its own canvas, so there is no limit on how many run (WebGL keeps
- * about sixteen contexts) and nothing to copy. It is asked for once, when
+ * into its own canvas, so any number can run and there is nothing to copy. It is asked for once, when
  * the first effect starts, and kept.
  *
  * `null` where there is no WebGPU: an effect then leaves its still showing.

@@ -175,8 +175,8 @@ const n = (/** @type {number} */ value) => value.toFixed(3);
 
 const SHADER = `
 // The photo is read after an early return, and where a row is torn its coordinate jumps, so the mipmap is picked from a
-// step between two neighbouring pixels: WGSL won't have it without being told. It is what the GLSL does too, and part of
-// the look: a blurred hairline along some torn edges, above or below by how the pixels pair up.
+// step between two neighbouring pixels: WGSL won't have it without being told. It is part of the
+// look: a blurred hairline along some torn edges, above or below by how the pixels pair up.
 diagnostic(off, derivative_uniformity);
 ${WGSL_COVER}
 ${WGSL_QUIET}

@@ -31,5 +31,5 @@ export interface IsoCamera {
 	ground(x: number, y: number, h?: number): Vec3;
 }
 
-/** Makes an orthographic isometric camera (y-up world, WebGL clip space). */
+/** Makes an orthographic isometric camera (y-up world, WebGPU clip space). */
 export function isoCamera(options?: IsoCameraOptions): IsoCamera;

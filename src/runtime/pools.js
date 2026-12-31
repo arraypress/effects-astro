@@ -1,7 +1,7 @@
 /**
  * @module @arraypress/effects-astro/pools
  *
- * The still stand-in for a light effect without WebGL: its colours as soft
+ * The still stand-in for a light effect without WebGPU: its colours as soft
  * pools of light on a ground, as a CSS `background`. A component sets it on
  * its element, so it shows before the canvas draws and wherever it cannot.
  */

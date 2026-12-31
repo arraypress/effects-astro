@@ -35,7 +35,7 @@ const MAX_PLATES = 4;
 /**
  * The defaults: three plates of clear glass with a green-blue edge, over the ground.
  *
- * @type {Readonly<Required<Omit<GlassPlatesConfig, 'src' | 'text' | 'font' | 'area' | 'backdrop'>>>}
+ * @type {Readonly<Required<Omit<import('./glass-plates.js').GlassPlatesConfig, 'src' | 'text' | 'font' | 'area' | 'backdrop'>>>}
  */
 const PLATE_DEFAULTS = Object.freeze({
 	colors: ['#E8F6FF', '#CFEAF7', '#B6DCF0'],
@@ -72,7 +72,7 @@ const PLATE_FIELD_SPREAD = FIELD_REACH / PLATE_FIELD;
  * Draws the logo's signed distance, one byte a pixel, rows from the top: 0.5 at its edge, more inside,
  * `PLATE_FIELD_SPREAD` of the box to either end.
  *
- * @param {GlassPlatesConfig} config The settings.
+ * @param {import('./glass-plates.js').GlassPlatesConfig} config The settings.
  * @returns {Promise<Uint8Array>} The field, `PLATE_FIELD` pixels square.
  * @throws {Error} When the logo's image cannot be loaded.
  */
@@ -267,7 +267,7 @@ fn height(g: f32) -> f32 {
  * Starts the glass plates on an element: an opaque canvas inside it, filling it.
  *
  * @param {HTMLElement} el The element (its first canvas is drawn into).
- * @param {GlassPlatesConfig} config The settings.
+ * @param {import('./glass-plates.js').GlassPlatesConfig} config The settings.
  * @returns {() => void} Stops it.
  */
 export function glassPlates(el, config) {

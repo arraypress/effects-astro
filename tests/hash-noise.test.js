@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GLSL_HASH33, GLSL_GRADIENT_NOISE, GLSL_NOISE_FIELD, hash33, grad, gnoise, noiseField } from '../src/runtime/hash-noise.js';
+import { WGSL_HASH33, WGSL_GRADIENT_NOISE, WGSL_NOISE_FIELD } from '../src/runtime/wgsl.js';
+import { hash33, grad, gnoise, noiseField } from '../src/runtime/hash-noise.js';
 
-test('the GLSL declares what its JS twins compute', () => {
-	assert.match(GLSL_HASH33, /vec3 hash33\(vec3 p3\)/);
-	assert.match(GLSL_GRADIENT_NOISE, /vec2 grad\(vec2 p\)[\s\S]*float gnoise\(vec2 p\)/);
-	assert.match(GLSL_NOISE_FIELD, /float noiseField\(vec2 p, float evo, float wt\)/);
+test('the WGSL declares what its JS twins compute', () => {
+	assert.match(WGSL_HASH33, /fn hash33\(p: vec3f\) -> vec3f/);
+	assert.match(WGSL_GRADIENT_NOISE, /fn grad\(p: vec2f\) -> vec2f[\s\S]*fn gnoise\(p: vec2f\) -> f32/);
+	assert.match(WGSL_NOISE_FIELD, /fn noiseField\(p: vec2f, evo: f32, wt: f32\) -> f32/);
 });
 
 test('hash33 and grad stay in range and spread, the same for the same input', () => {

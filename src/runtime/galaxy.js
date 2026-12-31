@@ -23,7 +23,7 @@
  * `blend: 'srgb'` that is its sky to the pixel.
  *
  * Canvas 2D, opaque. One still frame with prefers-reduced-motion. A host
- * canvas already claimed for WebGL is swapped for a 2D one (canvas2d.js).
+ * canvas already claimed for WebGPU is swapped for a 2D one (canvas2d.js).
  *
  * From the Logomarks studio's showcase.
  */
@@ -268,7 +268,7 @@ function starGlow(ctx, x, y, radius, tint) {
 
 /**
  * Starts the galaxy on an element (its first canvas is drawn into, or a
- * 2D one in its place when the host made it for WebGL).
+ * 2D one in its place when the host made it for WebGPU).
  *
  * @param {HTMLElement} el The element.
  * @param {GalaxyConfig} config The settings.

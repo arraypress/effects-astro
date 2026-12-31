@@ -9,7 +9,6 @@
  */
 
 import { declarePI, textureRandomizerG, textureRandomizerGB, valueNoise, colorBandingFix } from '../wgsl.js';
-import { declarePI, textureRandomizerGB, colorBandingFix } from '../shader-utils.js';
 
 /** The most colours it takes, and the most spots of each. */
 const maxColorCount = 5;

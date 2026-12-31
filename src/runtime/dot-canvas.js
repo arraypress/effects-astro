@@ -12,7 +12,7 @@ const STYLES = ['width', 'height', 'image-rendering'];
 /**
  * @typedef {object} DotCanvas
  * @property {number} scale The stage's `scale`: a pixel a dot.
- * @property {(stage: { canvas: HTMLCanvasElement, ratio: number }) => [number, number]} fit For the stage's `resize`:
+ * @property {(canvas: HTMLCanvasElement) => [number, number]} fit For the `resize` of a stage with `ownSize`:
  *   sizes its canvas to the element in whole dots, and returns the element's own size in dots, which may end part of
  *   the way through one.
  * @property {(canvas: HTMLCanvasElement | null) => void} clear Takes its styles off the canvas again.
@@ -31,8 +31,7 @@ export function dotCanvas(el, dot) {
 	const css = Math.max(1, Math.round(dot * native)) / native;
 	return {
 		scale: 1 / (css * Math.min(native, 2)),
-		fit(stage) {
-			const { canvas } = stage;
+		fit(canvas) {
 			// The element in dots; the canvas rounds up and runs past it (clipped), so every dot is whole.
 			const w = Math.max(1, el.clientWidth / css);
 			const h = Math.max(1, el.clientHeight / css);
@@ -41,9 +40,6 @@ export function dotCanvas(el, dot) {
 			canvas.style.imageRendering = 'pixelated';
 			canvas.style.width = `${canvas.width * css}px`;
 			canvas.style.height = `${canvas.height * css}px`;
-			// The stage skips a resize that leaves its ratio and the canvas's size (rounded, not up) as they were, but the
-			// element may have moved on within a dot or needed one more: with no ratio to match, it never skips.
-			stage.ratio = 0;
 			return [w, h];
 		},
 		clear(canvas) {

@@ -9,11 +9,10 @@
  * src/runtime/scene.js.
  *
  * Fills its nearest positioned ancestor, or the viewport with `fixed`.
- * Lazy by default: it holds a WebGL context only while near the screen
- * and gives it back four seconds after it leaves, so a page can carry
- * many. It draws at 30 frames a second, at a share of the screen's
+ * Lazy by default: it gets ready as it nears the screen, so a page can
+ * carry many. It draws at 30 frames a second, at a share of the screen's
  * resolution that drops on slow devices, pauses off screen, and draws one
- * still frame with reduced motion. Without WebGL 2, its colours show as
+ * still frame with reduced motion. Without WebGPU, its colours show as
  * soft blooms over its ground. `setColors` recolours it live.
  *
  * @example
@@ -60,11 +59,11 @@ interface Props {
 	fps?: number;
 	/** Share of CSS pixels drawn at, 0.1–1 (lowered while frames come late). Default the scene's own, 0.45–0.85. */
 	scale?: number;
-	/** Hold a WebGL context only while near the screen (true, or how near as a CSS length), giving it back four seconds after leaving; false holds one from the start. Default true. */
+	/** Get ready only as it nears the screen (true, or how near as a CSS length); false gets ready at once. It draws only near the screen either way. Default true. */
 	lazy?: boolean | string;
 	/** Fill the viewport, behind the page (position: fixed, z-index -1). Default false. */
 	fixed?: boolean;
-	/** What shows before it draws, and without WebGL 2 (a CSS background). Default the scene's colours as soft blooms over its ground. */
+	/** What shows before it draws, and without WebGPU (a CSS background). Default the scene's colours as soft blooms over its ground. */
 	background?: string;
 	/** Its opacity, 0–1, for backdrops under copy. Default 1. */
 	opacity?: number;
@@ -73,7 +72,7 @@ interface Props {
 
 const { fixed = false, background, opacity = 1, lazy = true, class: className, ...config } = Astro.props;
 if (!Object.hasOwn(SCENES, config.name)) throw new Error(`<Scene>: no scene "${config.name}" (there are ${Object.keys(SCENES).join(', ')})`);
-// `lazy` reaches the scene as `near`: under its own name, mount() would start and stop the scene itself, without the scene's own grace period and fresh canvas.
+// `lazy` reaches the scene as `near`: under its own name, mount() would start and stop the scene itself, compiling it anew each time.
 Object.assign(config, { near: lazy });
 const { options } = sceneSettings(config);
 validateOptions(config.name, options); // a bad param or colour fails the build, not the page

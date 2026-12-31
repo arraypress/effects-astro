@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fitScale, dropForce, waterMotion } from '../src/runtime/image-ripple.js';
 import { coverScale } from '../src/runtime/image.js';
-import { GLSL_HEIGHT_FIELD, MAX_PUSHES, stepClock } from '../src/runtime/height-field.js';
+import { WGSL_HEIGHT_FIELD, MAX_PUSHES, stepClock } from '../src/runtime/height-field.js';
 
 test('fitScale covers like coverScale, and contains with room to spare', () => {
 	assert.deepEqual(fitScale('cover', 1.5, 2), coverScale(1.5, 2));
@@ -34,9 +34,8 @@ test('waterMotion: thicker water keeps less speed and settles sooner', () => {
 	assert.ok(Number.isFinite(waterMotion(0).settle));
 });
 
-test('the height field sizes its pushes from MAX_PUSHES', () => {
-	assert.match(GLSL_HEIGHT_FIELD, new RegExp(`uPush\\[${MAX_PUSHES}\\]`));
-	for (const fn of ['waveState', 'waveForce', 'wavePushes', 'wavePack']) assert.match(GLSL_HEIGHT_FIELD, new RegExp(`\\b${fn}\\(`));
+test('the height field gives a step shader its four pieces', () => {
+	for (const fn of ['waveState', 'waveForce', 'wavePushes', 'wavePack']) assert.match(WGSL_HEIGHT_FIELD, new RegExp(`\\b${fn}\\(`));
 });
 
 test('stepClock keeps what is left over for the next frame, and lets a stall go', () => {

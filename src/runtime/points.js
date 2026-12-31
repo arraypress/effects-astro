@@ -15,7 +15,7 @@ import { createPass } from './pass.js';
 import { vertexBuffer } from './gpu.js';
 
 /**
- * GLSL_PROJECT's rotations and perspective in JavaScript, for placing
+ * WGSL_PROJECT's rotations and perspective in JavaScript, for placing
  * things over a point (a tracker box) where the shader draws it.
  *
  * @param {[number, number, number]} v The point in the scene.
@@ -36,19 +36,6 @@ export function projectPoint([x, y, z], turnY, turnX, aspect) {
 	const w = 1 + z2 * 0.45;
 	return { x: (x1 / aspect / w) * 0.5 + 0.5, y: 0.5 - (y2 / w) * 0.5 };
 }
-
-/**
- * @typedef {object} Points
- * @property {import('./gl.js').Program} program The points' program.
- * @property {(aberration: number, draw: () => void) => void} passes
- *   Draws the points: once, or with `aberration` > 0 three times, red,
- *   green and blue that many canvas pixels apart. `draw` sets the
- *   uniforms (the program is bound) before each pass.
- * @property {(data: Float32Array) => void} upload Replaces the particle data (four floats a particle);
- *   data the same size as before is written in place, so it can change every frame.
- * @property {() => number} count How many particles there are.
- * @property {() => void} bind Binds the buffer to attribute 0.
- */
 
 /**
  * WGSL: `rotateX(v, a)`, `rotateY(v, a)` and `project(v, aspect)`, rotations and a gentle perspective for points in a

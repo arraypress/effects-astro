@@ -7,7 +7,7 @@
  * src/runtime/planet.js.
  *
  * Fills its nearest positioned ancestor, or the viewport with `fixed`. Opaque: it paints space black; the element shows
- * a CSS still of it until the shader starts and without WebGL.
+ * a CSS still of it until the shader starts and without WebGPU.
  *
  * @example
  * <section class="hero" style="position: relative; background: #000">
@@ -21,7 +21,7 @@ import { planetStill, type PlanetConfig } from '../runtime/planet.js';
 interface Props extends PlanetConfig {
 	/** Fill the viewport (position: fixed). Default false. */
 	fixed?: boolean;
-	/** Run only while near the screen (true, or how near as a CSS length), giving its WebGL context back when away. Default false. */
+	/** Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. */
 	lazy?: boolean | string;
 	class?: string;
 }

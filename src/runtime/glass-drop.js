@@ -37,7 +37,7 @@ import { frameNow } from './loop.js';
 import { drawShape, distanceField, blurField } from './shape.js';
 
 /**
- * @typedef {GlassDropConfig} GlassDropConfig
+ * @typedef {import('./glass-drop.js').GlassDropConfig} GlassDropConfig
  */
 
 /**

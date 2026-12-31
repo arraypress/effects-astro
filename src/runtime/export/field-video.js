@@ -1,7 +1,7 @@
 /**
  * @module @arraypress/effects-astro/export/field-video
  *
- * A live effect (a WebGL or Canvas 2D field) and what sits on it, as a looping video: the effect is held
+ * A live effect (a WebGPU or Canvas 2D field) and what sits on it, as a looping video: the effect is held
  * (loop.js `holdFrames`) and started again so it runs from time 0, stepped by hand frame by frame at the video's
  * resolution, each frame read into a live snapshot of its element (the lockup, the words, everything over and under
  * the canvas, as the page shows them) and drawn. The same settings make the same frames every time.

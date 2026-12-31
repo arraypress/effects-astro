@@ -7,7 +7,7 @@
  * a space built so equal steps look equal, the middle stays as bright and
  * as saturated as the ends.
  *
- * The same blend is available to shaders as GLSL (`GLSL_OKLAB`), so a
+ * The same blend is available to shaders (`WGSL_OKLAB`, ./wgsl.js), so a
  * palette loops the same way on the CPU (ink colours) and on the GPU (the
  * light).
  */

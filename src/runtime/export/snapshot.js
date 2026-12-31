@@ -89,9 +89,8 @@ export const snapshotSvg = (body, width, height, scale) =>
 	`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(width * scale)}" height="${Math.round(height * scale)}" viewBox="0 0 ${width} ${height}"><foreignObject x="0" y="0" width="${width}" height="${height}">${body}</foreignObject></svg>`;
 
 /**
- * Whether a canvas reads back blank, testing a few pixels: a WebGL canvas
- * that was not kept (no `preserveDrawingBuffer`) does outside the frame
- * it was drawn in, and one from another origin cannot be read at all.
+ * Whether a canvas reads back blank, testing a few pixels: a WebGPU canvas
+ * does outside the frame it was drawn in (./repaint.js draws it again), and one from another origin cannot be read at all.
  *
  * @param {HTMLCanvasElement} c The canvas.
  * @returns {boolean} Whether it is blank (or cannot be read).
@@ -112,8 +111,8 @@ function blankCanvas(c) {
 
 /**
  * What each canvas shows, as a PNG `data:` URL, read inside an animation
- * frame after the page's own drawing in it, when a WebGL canvas that was
- * not kept still holds its picture. A blank canvas is left out.
+ * frame after the page's own drawing in it, when a WebGPU canvas
+ * still holds its picture. A blank canvas is left out.
  *
  * @param {HTMLCanvasElement[]} canvases The canvases.
  * @returns {Promise<Map<HTMLCanvasElement, string>>} Each canvas that shows something, and its picture.
@@ -283,8 +282,8 @@ export async function snapshot(el, { square = true, skip, live = false } = {}) {
 			await Promise.all(copy.pending.splice(0));
 		},
 		/**
-		 * Reads every canvas again into the copy, now: call it in the same task as the drawing (a WebGL canvas that
-		 * isn't kept reads blank later). For a `live` snapshot of effects stepped by hand (loop.js `holdFrames`).
+		 * Reads every canvas again into the copy, now: call it in the same task as the drawing (a WebGPU canvas
+		 * reads blank later). For a `live` snapshot of effects stepped by hand (loop.js `holdFrames`).
 		 *
 		 * @param {string} [type] The pictures' format; PNG keeps a canvas's transparency. Default PNG.
 		 * @returns {number} How many it read.

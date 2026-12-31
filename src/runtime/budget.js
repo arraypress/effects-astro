@@ -1,10 +1,9 @@
 /**
  * @module @arraypress/effects-astro/budget
  *
- * A cap on how many things run at once. Live effects share two scarce
- * things: WebGL contexts (a browser keeps about sixteen and drops the
- * oldest past that, which leaves an effect's canvas blank) and the main
- * thread (the costly ones). A budget lets only so many run together; the
+ * A cap on how many things run at once. Live effects share the
+ * page's one GPU and its main thread, and past some number of them every
+ * one of them runs slowly. A budget lets only so many run together; the
  * rest wait their turn, in the order they asked, and start as one stops.
  * It pairs with `whenNear`: an effect takes a turn as it nears the screen
  * and gives it back as it leaves.

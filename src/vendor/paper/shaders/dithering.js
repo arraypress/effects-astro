@@ -9,7 +9,6 @@
  */
 
 import { simplexNoise, declarePI, proceduralHash11, proceduralHash21, bayer, fragCoord } from '../wgsl.js';
-import { simplexNoise, declarePI, proceduralHash11, proceduralHash21 } from '../shader-utils.js';
 
 /**
  * Dithering: one of seven moving shapes in two colours, printed in square dots.

@@ -109,5 +109,5 @@ export function waterTime(config: WaterSurfaceConfig, elapsedMs: number): number
 /** Starts the water on an element (its first canvas is drawn into). Returns a function that stops it. */
 export function waterSurface(el: HTMLElement, config?: WaterSurfaceConfig): () => void;
 
-/** Each wave's phase at a moment in the loop, wrapped to a turn, written into every other slot of `out`: worked out once a frame for the shader. */
+/** Each wave's phase at a moment in the loop, wrapped to a turn, written into `out`: worked out once a frame for the shader. */
 export function wavePhases(waves: { omega: number; phase: number }[], time: number, loop: number, out?: Float32Array): Float32Array;

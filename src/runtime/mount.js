@@ -5,14 +5,14 @@
  * after an Astro view transition swaps the page in. Elements added to the
  * page later (by a script, a template, a client-side list) start too, and
  * elements taken out stop, so a page can bring effects in and out as it
- * scrolls and never hold more WebGL contexts than it shows. Each component renders
+ * scrolls and never hold more on the GPU than it shows. Each component renders
  * an element with its settings as JSON in `data-effect-config`; the setup
  * function is called once per element with those settings, and the
  * function it returns is called when the element leaves the page.
  *
  * An element marked lazy (`data-effect-lazy`, or `lazy` in its settings)
  * runs only while it is near the screen (./near.js): a page can carry many
- * effects and still hold only the WebGL contexts it shows.
+ * effects and still hold only what it shows.
  */
 
 import { whenNear, lazyMargin } from './near.js';
