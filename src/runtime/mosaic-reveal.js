@@ -290,7 +290,6 @@ function mosaicShow(el, config) {
 			run = { from: a, to: b, dir, start: frameNow(), seed: Math.random() * 100, done: () => done(undefined) };
 		});
 		if (painter !== by) return;
-		shown = b;
 		// a long gallery keeps three on the GPU: the one on show, the next and the one before
 		letGo(new Set([current, wrap(current + 1, slides.length), wrap(current - 1, slides.length)]));
 	};
@@ -300,7 +299,9 @@ function mosaicShow(el, config) {
 		if (!run) return;
 		painter?.redraw();
 		if (!run || frameNow() - run.start < duration) return;
-		const { done } = run;
+		const { to, done } = run;
+		// at once, not when the change is told of it: a frame drawn in between would show the old picture
+		shown = to;
 		run = null;
 		done();
 	};
