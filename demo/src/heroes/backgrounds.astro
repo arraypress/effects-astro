@@ -19,6 +19,7 @@ import RibbedWave from '@arraypress/effects-astro/RibbedWave.astro';
 import MoireLines from '@arraypress/effects-astro/MoireLines.astro';
 import LightProjection from '@arraypress/effects-astro/LightProjection.astro';
 import BlownWater from '@arraypress/effects-astro/BlownWater.astro';
+import RicochetSparks from '@arraypress/effects-astro/RicochetSparks.astro';
 import CascadeGrid from '@arraypress/effects-astro/CascadeGrid.astro';
 import FlowField from '@arraypress/effects-astro/FlowField.astro';
 import VoronoiMesh from '@arraypress/effects-astro/VoronoiMesh.astro';
@@ -454,4 +455,11 @@ const paleScenes = ['blob', 'ink-water'];
 	<span class="eyebrow">Squall · a club night</span>
 	<h2 class="headline">Nothing here<br />stays put.</h2>
 	<p class="lede">Every last Friday, two rooms by the harbour, doors at ten, whatever the weather is doing.</p>
+</Hero>
+
+<Hero id="ricochet-sparks" name="RicochetSparks" code={`<RicochetSparks color="#ff6a1a" hot="#fff1c8" background="#0b0705" seed={2} />`} align="left" style="--hero-ground: #0b0705">
+	<RicochetSparks slot="effect" color="#ff6a1a" hot="#fff1c8" background="#0b0705" seed={2} />
+	<span class="eyebrow">Grindline · metalwork</span>
+	<h2 class="headline">Cut, ground<br />and welded.</h2>
+	<p class="lede">Gates, stairs and one-off steel, made in a railway arch and fitted by the people who made it.</p>
 </Hero>

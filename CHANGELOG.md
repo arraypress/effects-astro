@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.21.0] — 2027-01-01
+
+### Added
+
+- **`<RicochetSparks>`** (`runtime/ricochet-sparks`: `ricochetSparks`, `sparksStill`, `sparksStillSvg`, `createSparks`, `streakOf`,
+  `sparksMesh`, `sparkColors`): sparks struck off the top and bottom edges, after a Processing sketch shared with the owner. Something
+  hits an edge, flashes, throws a cone of sparks forward and skips along to strike again. They take up the wind, fall, bounce, now
+  and then burst, and cool from white to `color`; at a high level they lie down into long flat streams. `energy` is how hard it plays
+  and `beat` strikes every edge at once. On a light `background` the sparks are ink instead of light. Nothing shows past `reach`, so
+  the middle is always clear for copy. Seeded, and by the second: the same settings give the same sparks.
+
 ## [0.20.0] — 2026-12-31
 
 Every effect that draws with a shader now draws with WebGPU, and there is no WebGL left: all 51 of this package's own, Paper's 30

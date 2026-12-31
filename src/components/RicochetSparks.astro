@@ -1,0 +1,41 @@
+---
+/**
+ * RicochetSparks: sparks struck off the top and bottom edges: a flash, a cone
+ * thrown forward at a grazing angle, and whatever struck it skipping along to
+ * strike again. They bounce, burst, cool from white to a colour, and lie down
+ * into long flat streams when it plays hard. The middle is always clear for
+ * copy; no pointer. See src/runtime/ricochet-sparks.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`.
+ * Opaque: it paints its `background` everywhere; the element shows a CSS
+ * still of it until the shader starts and without WebGPU.
+ *
+ * @example
+ * <section class="hero" style="position: relative; background: #000">
+ *   <RicochetSparks color="#ff4fcb" background="#000000" />
+ *   <h1>…</h1>
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { sparksStill, type RicochetSparksConfig } from '../runtime/ricochet-sparks.js';
+
+interface Props extends RicochetSparksConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = sparksStill(config);
+---
+
+<EffectCanvas name="ricochet-sparks" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { ricochetSparks } from '../runtime/ricochet-sparks.js';
+
+	mount('[data-effect-ricochet-sparks]', ricochetSparks);
+</script>

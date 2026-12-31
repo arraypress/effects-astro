@@ -1550,6 +1550,23 @@ RibbedWave: lit ribs, like ribbed glass, corrugated satin or a stack of fins, be
 | `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
+## `<RicochetSparks>`
+
+RicochetSparks: sparks struck off the top and bottom edges: a flash, a cone thrown forward at a grazing angle, and whatever struck it skipping along to strike again. They bounce, burst, cool from white to a colour, and lie down into long flat streams when it plays hard. The middle is always clear for copy; no pointer. See src/runtime/ricochet-sparks.js.
+
+```astro
+<section class="hero" style="position: relative; background: #000">
+  <RicochetSparks color="#ff4fcb" background="#000000" />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
+| `class` | `string` | Classes for the element. |
+
 ## `<Scene>`
 
 Scene: one of the scenes from `@logomarks/shaders` as a background: liquid marble, frosted glass, ribbed light, glossy tiles, a pastel blob, chrome liquid, a glitter galaxy, holographic foil, a neon ribbon, spiral trails, a glass swirl, arches, pastel spheres, glass strands, glass rings, ink in water and topographic lines. Any palette recolours it, and its own settings (`params`) reshape it. See src/runtime/scene.js.
