@@ -15,6 +15,7 @@
 import { declarations, pseudoShows, PSEUDOS } from './styles.js';
 import { fontFaceCss } from './fonts.js';
 import { hasOuterUrl, inlineCssUrls, toDataUrl } from './fetch.js';
+import { repaint } from '../repaint.js';
 
 const XHTML = 'http://www.w3.org/1999/xhtml';
 
@@ -123,7 +124,10 @@ async function canvasShots(canvases) {
 	if (!canvases.length) return shots;
 	await new Promise((done) =>
 		requestAnimationFrame(() => {
-			for (const cv of canvases) if (cv.width && cv.height && !blankCanvas(cv)) shots.set(cv, cv.toDataURL('image/png'));
+			for (const cv of canvases) {
+				repaint(cv);
+				if (cv.width && cv.height && !blankCanvas(cv)) shots.set(cv, cv.toDataURL('image/png'));
+			}
 			done(undefined);
 		}),
 	);
@@ -288,6 +292,7 @@ export async function snapshot(el, { square = true, skip, live = false } = {}) {
 		canvases(type = 'image/png') {
 			let n = 0;
 			for (const [cv, img] of copy.canvases) {
+				repaint(cv);
 				if (!cv.width || !cv.height) continue;
 				img.setAttribute('src', cv.toDataURL(type));
 				n++;

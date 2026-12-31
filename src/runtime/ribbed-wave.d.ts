@@ -72,6 +72,12 @@ export declare const RIB_DEFAULTS: {
 	seed: number;
 };
 
+/** How far the second wave's ridges lean across. */
+export declare const RIB_CROSS: number;
+
+/** The settings, filled with the defaults, with the mode's and profile's numbers and a fan's whole count. */
+export declare function ribSettings(config: RibbedWaveConfig): typeof RIB_DEFAULTS & { modeIndex: number; profileIndex: number; count: number; speed: number };
+
 /** The ridge coordinate at a point (heights from the middle, y down) and its gradient: a ridge runs between each whole number. */
 export declare function ridgeAt(config: RibbedWaveConfig, x: number, y: number, aspect: number, time?: number): { u: number; gx: number; gy: number };
 

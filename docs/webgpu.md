@@ -1,0 +1,134 @@
+# WebGPU: the shared stage, and porting an effect
+
+The effects are moving from WebGL to WebGPU, with no WebGL behind them in the end: a browser without WebGPU keeps the still every effect already has under its canvas. Each port sits beside the file it replaces as `<name>.gpu.js`, with the same function name, settings and picture, until all of them have moved. Three have: [blown-water](../src/runtime/blown-water.gpu.js) (geometry, added light, several passes), [ribbed-wave](../src/runtime/ribbed-wave.gpu.js) (one full-screen pass) and [photo-glitch](../src/runtime/photo-glitch.gpu.js) (a picture and its mipmaps). Read the nearest of them first.
+
+- [The parts](#the-parts)
+- [A stage](#a-stage)
+- [Passes, feedback, pictures, geometry](#passes-feedback-pictures-geometry)
+- [What changes from GLSL to WGSL](#what-changes-from-glsl-to-wgsl)
+- [What changes from WebGL](#what-changes-from-webgl)
+- [Porting one](#porting-one)
+- [Not built yet](#not-built-yet)
+
+## The parts
+
+| Module | What it is |
+|---|---|
+| `gpu` | The page's one device: `getGpu()` (a promise; null without WebGPU), kept shaders, pipelines and samplers, what happens when it is lost |
+| `gpu-stage` | `createGpuStage(el, options)`: the twin of `createStage` |
+| `gpu-pass` | `createPass(gpu, options)`: one drawing step, a shader with its settings and pictures; `onto(encoder, view)` opens a target |
+| `uniforms` | Named fields to the bytes WGSL reads. `createPass` uses it; you only write the types |
+| `gpu-texture` | `gpuImage(gpu, image, { mipmap })`: a picture on the GPU |
+| `gpu-feedback` | `createGpuFeedback(gpu, { scale, format })`: last frame faded with the new one added; with a fade of 0, a pair of targets for a blur |
+| `wgsl` | The shared shader pieces: `WGSL_OKLAB`, `WGSL_HASH33`, `WGSL_QUIET`, `WGSL_COVER` |
+| `pacing` | The frame rate cap and the resolution that steps down, shared with the WebGL stage |
+| `repaint` | `repaint(canvas)`: puts a WebGPU canvas's picture back before something reads it |
+
+## A stage
+
+```js
+const { stage, stop } = createGpuStage(el, {
+	shader: SHADER,                                  // WGSL with a fragment entry `fs`
+	uniforms: { time: 'f32', tint: 'vec3f' },        // read as u.time, u.tint; u.res is always there
+	textures: { photo: 'linear' },                   // read as photo, with photoSampler
+	alpha: false,
+	fps: SLOW_FPS,
+	async setup({ gpu, set, bind, keep }) {          // once a device: make what belongs to it
+		set({ tint: [1, 0.3, 0.8] });
+		bind({ photo: keep(await gpuImage(gpu, await loadImage(src), { mipmap: true })).view });
+	},
+	resize({ set, canvas }) {},                      // after each resize, and before the first frame
+	update({ encoder }, now, dt) {},                 // each frame, first: passes of your own
+	frame({ set }, now, dt) { set({ time: now / 1000 }); },
+	after(stage, now, dt, render) {},                // each frame, last: draw on top
+});
+if (!stage) return stop;                             // no WebGPU: the canvas is gone, the still stays
+```
+
+- **It returns before there is a device.** `stop` works at once and at any time. `stage` is only `{ canvas, still, redraw }`; everything that draws is handed to the callbacks.
+- **`setup` runs again on a new device** when one is lost. Whatever belongs to the device is made there, and given to `keep`, which destroys it at the end. Load a photo outside the device's life (`photo ??= loadImage(src)`), so it isn't fetched twice. Return a clean-up if there is something else to undo, or `false` when the effect can't run.
+- **The still shows until the first frame**, and comes back if anything fails. The canvas is not touched until there is a frame to draw, so an opaque one doesn't cover the still.
+- **`set` keeps values.** Set what never changes in `setup`, what depends on the size in `resize`, and only what moves in `frame`. A wrong name or the wrong number of values throws; something never set warns when it is first drawn.
+- **`dt` is 0 when a frame is drawn again** (after a resize, a colour, or before the canvas is read). Such a frame must not move anything on.
+- **An export holds it** like a WebGL stage: `holdFrames` waits for the device and the photo, and every frame asked for is drawn, whatever its `fps`.
+
+## Passes, feedback, pictures, geometry
+
+A pass draws into any texture. Make it in `setup`, draw it in `update`:
+
+```js
+const blur = keep(await createPass(gpu, { code: BLUR, uniforms: { tap: 'vec2f' }, textures: { last: 'linear' }, format: 'rg16float' }));
+// each frame
+blur.set({ tap: [1 / width, 0] });
+blur.bind({ last: from });
+const into = onto(encoder, to);
+blur.draw(into);
+into.end();
+```
+
+- **Drawing one pass twice in a frame is fine.** All the writes of a frame reach the GPU before any of its drawing, so two draws sharing a buffer would both see the second one's values. A pass keeps a buffer for each draw of a frame.
+- **Half floats need no asking.** `rgba16float` and `rg16float` can be drawn into, blended and read smoothly on every device, so there is no byte version to fall back to. Use `rg16float` when two channels are enough: half the memory.
+- **Geometry** is a pass with its own `vs`, `buffers` saying what it reads, and `draw(render, { vertices, buffers })`. `vertexBuffer(gpu)` holds data that changes size. Drawn on the canvas, it goes in `after`; with `antialias: true` its pass takes `samples: 4`.
+- **Compile in `setup`, never in a frame.** The same source is compiled once a page, so ten cards of one effect share it. Keep settings out of the source for that reason: a number written into the shader makes a new one for every value.
+
+## What changes from GLSL to WGSL
+
+Checked on Chrome 161 and WebKit 27.2.
+
+| GLSL here | WGSL | Mind |
+|---|---|---|
+| `gl_FragCoord.xy`, from the bottom | `@builtin(position) pos`, `pos.xy` from the **top** | Where the GLSL says `uRes.y - gl_FragCoord.y`, say `pos.y`. Where it uses `gl_FragCoord.y` as it is, say `u.res.y - pos.y` |
+| `vUv`, y up | `pos.xy / u.res`, y down | A texture's origin is the top left too, so a picture or a target is read the right way up with no flip: drop every `1.0 - uv.y` that was there for that |
+| Clip space y up | The same | Geometry keeps its positions |
+| A direction, a normal, a slope along y | Its sign turns with the coordinate | The easiest thing to miss: the picture is right and the light comes from below |
+| `quietUniform`, centred, **y up** | The same values | Hand `quietOpen` a point with y up: `vec2f(q.x, -q.y)` |
+| `mod(a, b)`, never negative | `a % b` takes the sign of `a`: `-5.5 % 2.0` is -1.5 | Where `a` can be negative: `a - b * floor(a / b)`. `mod` itself is a reserved word |
+| `texture2D(t, uv)` anywhere | `textureSample` only where every pixel takes the same path | Not in an `if` on something that varies, nor **after an early return**. There: `textureSampleLevel(…, 0.0)` for a picture without mipmaps; with them, `dpdx` and `dpdy` before the branch and `textureSampleGrad`; or, to match a GLSL picture that depends on it, `diagnostic(off, derivative_uniformity);` as photo-glitch does |
+| `texture2D(t, uv, bias)` | `textureSampleBias` | The same rule |
+| `pow(x, 3.0)` with `x` below 0 | Not defined | Multiply it out |
+| `atan(y, x)` | `atan2(y, x)` | |
+| `c ? a : b` | `select(b, a, c)` | **False first** |
+| `clamp(v, 0.0, 1.0)`, `max(v, 0.0)`, `step(0.5, v)` on a vector | Both sides vectors: `clamp(v, vec3f(0.0), vec3f(1.0))` | `mix(a, b, number)` is fine |
+| `float x = 1.0; x = …` | `var x = 1.0;` (`let` can't change) | A function can't write to its parameters: copy into a `var` |
+| `int i` times a float | `f32(i) * x` | A plain `2 * x` is fine |
+| Two functions of one name | Not allowed | Name them apart |
+| `const` arrays, `for` | The same; `for (var i = 0; i < 3; i++)` | |
+| `precision highp float;` | Gone | Everything is 32 bits |
+| `#define`, `#if` | Gone | A `const`, or the JavaScript that writes the source |
+| Names such as `ref`, `target`, `smooth`, `final` | Reserved | The compiler says so |
+| `v.xy = …` | Works here, but only lately (`swizzle_assignment`) | An older browser refuses the shader: set the components, or the whole vector |
+
+**Settings (uniforms).** A `vec3f` starts on a multiple of 16 bytes and takes 12, so an `f32` after it falls in the gap; items of an array are 16 bytes apart. The packer does this from the types, so order doesn't matter. `array<f32, n>` and `array<vec2f, n>` are refused: newer browsers take them and older ones don't, so pack them in `vec4f`s (`u.omega[i / 4][i % 4]`). The effects' `uniform float x[n]` and `vec2 x[n]` need this: moire-lines, water-surface, ocean, topography, halo-ring. A `vec3f` array is given as a list of lists.
+
+## What changes from WebGL
+
+- **A canvas holds its picture only for the task that drew it.** The screen keeps showing it, but `drawImage(canvas)`, `toDataURL` or `getImageData` a moment later read a blank. Call `repaint(canvas)` first, then read with no `await` between. The library's snapshot and recorder do; so must anything else that reads an effect's canvas.
+- **Colours.** The canvas is `bgra8unorm`, or whatever `gpu.format` says, and never an `-srgb` one: shaders give out the sRGB numbers CSS uses, as before. An `-srgb` target would brighten everything.
+- **Alpha.** Premultiplied, as before: return `vec4f(colour * a, a)`. `blend: 'over'` expects it too.
+- **Pictures** come in as the browser decoded them, unflipped and not premultiplied. There is no `generateMipmap`: `gpuImage` makes the smaller sizes by halving.
+- **Mipmaps by derivative** compare each pixel with its neighbour in a block of 2 × 2. WebGL counts those blocks from the bottom and WebGPU from the top, so with an odd number of rows they pair up differently, and where a coordinate jumps, the hairline along the jump can fall on its other side. It is no error in the port.
+- **No points with a size.** `gl.POINTS` draws one pixel. A particle is a quad: four vertices (`triangle-strip`), or six, and an instance each, its size worked out in `vs` and `gl_PointCoord` passed on as a corner.
+- **Nothing is shared but the device**, so the state one effect leaves behind can't reach another, `shareContexts` has no part in it, and there is no limit of sixteen.
+- **Errors come late**, in `uncapturederror`, not where they were made; the first few are written to the console.
+
+## Porting one
+
+1. **Read the WebGL file**: its shader, what it sets once, on a resize and each frame, and what else it draws.
+2. **Share what isn't drawing.** The simulation, the defaults, the settings worked out from the config and the still stay in the old file. If one isn't exported, export it, and its type. Never copy it.
+3. **Write the shader**, keeping the comments and the order of the lines, so the two can be read side by side. Shared pieces go in `wgsl.js`.
+4. **Write the function**: the same name, arguments and `dataset` marks, the same `alpha`, `scale`, `fps` and `still`. Export the still again from the new file, and write its `.gpu.d.ts`.
+5. **Add it to `PORTED`** in `tests/gpu-stage.test.js`, with settings that turn everything on. Without a GPU, that checks every setting is declared, set and read, every picture is bound, and stopping frees it all.
+6. **Compare the two pictures** on a real GPU: the same settings, seed and held time (`holdFrames(el, { ratio })`, `ready()`, `seek(ms)`), at 1x and 2x, at an even and an odd height, at the start and well into the motion. Take the largest and the mean difference, and look at them. One or two levels is rounding; anything along an edge or a row wants a reason.
+7. **Try it as it lives**: stopped before it has started; stopped and started on one element; its device lost (`(await getGpu()).device.destroy()`); `navigator.gpu` missing; reduced motion; a colour changed live; a snapshot and a recording.
+
+Headless Chromium uses the real GPU with `--use-angle=metal --enable-gpu --ignore-gpu-blocklist --enable-unsafe-webgpu` (on a Mac). Playwright's WebKit has WebGPU as well: try both, their compilers refuse different things.
+
+## Not built yet
+
+What the rest need that these three did not:
+
+- **Pictures from bytes** (`queue.writeTexture`): the distance fields, masks and gradients of the logo and glass effects, waves, topography, rain-on-glass. A one-channel `LUMINANCE` picture becomes `r8unorm`, read as `.r`.
+- **Points**: a pass that draws soft particles as quads, for dot-surface, nebula-logo, neon-swarm, particle-logo and point-cloud.
+- **Depth**: a depth option on `createPass` and the stage, and geometry by instance, for iso-city.
+- **A sampler that repeats and is not smoothed**, for topography's lattice.
+- **Simulations**: the fluid (ink, light-field), ink-field's own and the height field (image-ripple, liquid-metal). `createPass` and `createGpuFeedback` with a fade of 0 cover what they do; each wants its module ported once.

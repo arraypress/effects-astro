@@ -35,6 +35,9 @@ export interface PhotoGlitchConfig {
 /** The settings' defaults, shared by the shader and the JS twin. */
 export declare const GLITCH_DEFAULTS: Required<Omit<PhotoGlitchConfig, 'src' | 'speed' | 'quiet'>>;
 
+/** The settings, filled with the defaults. */
+export declare function glitchSettings(config: Partial<PhotoGlitchConfig>): typeof GLITCH_DEFAULTS & Partial<PhotoGlitchConfig> & { speed: number };
+
 /** The cycle's moments, as shares of it: when it starts to break up, is gone, starts to return, and is whole again. */
 export declare const SIGNAL: { breaks: number; gone: number; returns: number; back: number };
 

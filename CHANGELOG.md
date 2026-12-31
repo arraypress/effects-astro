@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+
+### Added
+
+- **WebGPU, the first stage** ([docs/webgpu.md](docs/webgpu.md)). `runtime/gpu-stage` (`createGpuStage`) is the twin of `createStage`: one
+  device for the page, every canvas drawn straight into, and the same life (resizes, the frame rate cap, resolution that steps
+  down, reduced motion, recordings). Beside it `gpu`, `gpu-pass`, `gpu-texture`, `gpu-feedback`, `uniforms`, `wgsl` and `repaint`.
+  Without WebGPU the canvas is removed and the still stays; a lost device is replaced.
+- **Three effects on it**, beside their WebGL files and with the same settings: `runtime/blown-water.gpu`,
+  `runtime/ribbed-wave.gpu` and `runtime/photo-glitch.gpu`. Imported by path; the components still use WebGL.
+- What the ports share with the WebGL files: `waterSettings` and `WATER_DRAWING` (`blown-water`), `ribSettings` and `RIB_CROSS`
+  (`ribbed-wave`), `glitchSettings` (`photo-glitch`).
+
+### Changed
+
+- The frame rate cap and the resolution that steps down moved from `stage` to `runtime/pacing`, for both stages. `stage` still
+  exports `frameGate` and `SLOW_FPS`.
+- `holdFrames`' `ready()` gives an effect that is still loading as long again before it says none started.
+- Snapshots and recordings have a WebGPU canvas drawn again before reading it.
+
 ## [0.19.0] — 2026-12-31
 
 ### Added

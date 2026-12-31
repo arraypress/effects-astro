@@ -11,5 +11,6 @@ Every prop of every component is in **[COMPONENTS.md](../COMPONENTS.md)**, gener
 - [Your own logo](logos.md): `text` or `src` for the logo effects
 - [Palettes and colours](colours.md): the named palettes, `setColors`
 - [Runtime](runtime.md): every effect as a function, without Astro
+- [WebGPU](webgpu.md): the WebGPU stage, and how an effect is ported to it
 - [Demo](demo.md)
 - [Credits](credits.md)

@@ -86,7 +86,7 @@ export const RIB_DEFAULTS = {
 const COPPER = ['#4a1a0c', '#c2643a', '#ffd2a8'];
 
 /** How far the second wave's ridges lean across (it must stay under 1 / (0.45 × amplitude) so ridges never cross). */
-const CROSS = 2.1;
+export const RIB_CROSS = 2.1;
 /** How far the light swings either way, in radians. */
 const SWING = 0.3;
 
@@ -111,10 +111,10 @@ void ridge(vec2 q, float t, out float u, out vec2 g, out vec2 tilt) {
 		vec2 nrm = vec2(-uDir.y, uDir.x);
 		float a = dot(q, uDir);
 		float c = dot(q, nrm);
-		float a2 = k * 0.57 * a + ${CROSS.toFixed(2)} * c - ph * 0.7 + uSeed * 1.7;
+		float a2 = k * 0.57 * a + ${RIB_CROSS.toFixed(2)} * c - ph * 0.7 + uSeed * 1.7;
 		float d = uAmp * (sin(k * a + ph) + 0.45 * sin(a2));
 		float da = uAmp * (k * cos(k * a + ph) + 0.45 * k * 0.57 * cos(a2));
-		float dc = uAmp * 0.45 * ${CROSS.toFixed(2)} * cos(a2);
+		float dc = uAmp * 0.45 * ${RIB_CROSS.toFixed(2)} * cos(a2);
 		u = (c + d) * uRidges;
 		g = (uDir * da + nrm * (1.0 + dc)) * uRidges;
 		tilt = -(uDir * da + nrm * dc) * 0.35;
@@ -216,7 +216,7 @@ void main() {
  * @param {RibbedWaveConfig} config The settings.
  * @returns {typeof RIB_DEFAULTS & { modeIndex: number, profileIndex: number, count: number, speed: number }} The settings.
  */
-function settings(config) {
+export function ribSettings(config) {
 	const o = { ...RIB_DEFAULTS, speed: 1, ...config };
 	const modeIndex = Math.max(0, RIB_MODES.indexOf(o.mode));
 	// a fan's ridges must close up round the turn: a whole number of them
@@ -235,7 +235,7 @@ function settings(config) {
  * @returns {{ u: number, gx: number, gy: number }} The coordinate and its gradient, per height.
  */
 export function ridgeAt(config, x, y, aspect, time = 0) {
-	const o = settings(config);
+	const o = ribSettings(config);
 	const ph = 2 * Math.PI * o.rate * time + o.seed;
 	const k = 2 * Math.PI * o.waves;
 	if (o.modeIndex === 0) {
@@ -244,10 +244,10 @@ export function ridgeAt(config, x, y, aspect, time = 0) {
 		const nrm = [-dir[1], dir[0]];
 		const a = x * dir[0] + y * dir[1];
 		const c = x * nrm[0] + y * nrm[1];
-		const a2 = k * 0.57 * a + CROSS * c - ph * 0.7 + o.seed * 1.7;
+		const a2 = k * 0.57 * a + RIB_CROSS * c - ph * 0.7 + o.seed * 1.7;
 		const d = o.amplitude * (Math.sin(k * a + ph) + 0.45 * Math.sin(a2));
 		const da = o.amplitude * (k * Math.cos(k * a + ph) + 0.45 * k * 0.57 * Math.cos(a2));
-		const dc = o.amplitude * 0.45 * CROSS * Math.cos(a2);
+		const dc = o.amplitude * 0.45 * RIB_CROSS * Math.cos(a2);
 		return {
 			u: (c + d) * o.count,
 			gx: (dir[0] * da + nrm[0] * (1 + dc)) * o.count,
@@ -277,7 +277,7 @@ export function ridgeAt(config, x, y, aspect, time = 0) {
  * @returns {[number, number, number]} The light's direction.
  */
 export function lightAt(config, time = 0) {
-	const o = settings(config);
+	const o = ribSettings(config);
 	const ph = 2 * Math.PI * o.rate * time + o.seed;
 	const a = (o.light * Math.PI) / 180 + SWING * Math.sin(ph * 0.5);
 	const el = 0.12 + Math.min(1, Math.max(0, o.height)) * 1.2;
@@ -303,7 +303,7 @@ export function ribColors(config) {
  * @returns {string} The CSS background.
  */
 export function ribbedStill(config) {
-	const o = settings(config);
+	const o = ribSettings(config);
 	const [deep, mid, hot] = ribColors(config).map((c) => toHex(parseColor(c)));
 	const ground = o.background;
 	const shade = toHex(mixOklab(parseColor(ground), parseColor(deep), 0.6));
@@ -328,7 +328,7 @@ export function ribbedStill(config) {
  * @returns {() => void} Stops it.
  */
 export function ribbedWave(el, config) {
-	const o = settings(config);
+	const o = ribSettings(config);
 	const lab = (/** @type {string} */ c) => toOklab(parseColor(c));
 	let ramp = ribColors(config).map(lab);
 	const ground = lab(o.background);

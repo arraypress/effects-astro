@@ -88,7 +88,7 @@ export const CHROMA = { from: 0.12, to: 0.3 };
  * @param {Partial<PhotoGlitchConfig>} config The settings.
  * @returns {typeof GLITCH_DEFAULTS & { speed: number }} The settings.
  */
-const settings = (config) => ({ ...GLITCH_DEFAULTS, speed: 1, ...config });
+export const glitchSettings = (config) => ({ ...GLITCH_DEFAULTS, speed: 1, ...config });
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const smooth = (a, b, x) => {
@@ -122,7 +122,7 @@ export function burstAt(p) {
  *   before it starts, above 1 once it has left).
  */
 export function signalAt(config, t) {
-	const o = settings(config);
+	const o = glitchSettings(config);
 	const x = t / Math.max(0.5, o.loop) + o.seed * 0.618034;
 	const phase = x - Math.floor(x);
 	const sweep = (phase - SIGNAL.returns) / (SIGNAL.back - SIGNAL.returns);
@@ -309,7 +309,7 @@ export function photoGlitchStill(config) {
  * @returns {() => void} Stops it.
  */
 export function photoGlitch(el, config) {
-	const o = settings(config);
+	const o = glitchSettings(config);
 	const loop = Math.max(0.5, o.loop);
 	const frozen = o.speed <= 0 || prefersReducedMotion();
 	const start = frameNow();

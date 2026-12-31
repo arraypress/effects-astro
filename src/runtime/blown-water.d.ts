@@ -88,6 +88,20 @@ export declare const WATER_HEIGHT: number;
 /** The most drops at once. */
 export declare const WATER_DROPS: number;
 
+/** What the shaders are told, whichever GPU API draws: the mesh's floats a corner, the field's scale and threshold, the fillet and the glint. */
+export declare const WATER_DRAWING: {
+	floats: number;
+	fieldScale: number;
+	threshold: number;
+	fillet: number;
+	glintWidth: number;
+	glintInset: number;
+	glintSoft: number;
+	glintSpread: number;
+};
+/** The settings, filled with the defaults and held to their ranges. */
+export declare function waterSettings(config: BlownWaterConfig): typeof WATER_DEFAULTS & { speed: number };
+
 /** Makes the water for a frame of a shape (width over height), already running. */
 export declare function createWater(config: BlownWaterConfig, aspect: number): Water;
 

@@ -162,7 +162,7 @@ const ease = (/** @type {number} */ dt, /** @type {number} */ rate) => 1 - Math.
  * @param {BlownWaterConfig} config The settings.
  * @returns {typeof WATER_DEFAULTS & { speed: number }} The settings.
  */
-function settings(config) {
+export function waterSettings(config) {
 	const o = { ...WATER_DEFAULTS, speed: 1, ...config };
 	return { ...o, flow: clamp(o.flow, 0, 1), wind: clamp(o.wind, 0, 1), reach: clamp(o.reach, 0.08, 0.45), scale: clamp(o.scale, 0.25, 4) };
 }
@@ -178,7 +178,7 @@ function settings(config) {
  * @returns {Water} The water.
  */
 export function createWater(config, aspect) {
-	const o = settings(config);
+	const o = waterSettings(config);
 	const random = seededRandom(o.seed * 9973 + 254);
 	const between = (/** @type {number} */ lo, /** @type {number} */ hi) => lo + (hi - lo) * random();
 	const height = WATER_HEIGHT / o.scale;
@@ -443,6 +443,13 @@ const headOf = (/** @type {Drop} */ p) => 1 + STRETCH * Math.min(1, Math.hypot(p
 const FLOATS = 5;
 
 /**
+ * What the shaders are told, whichever GPU API draws (./blown-water.gpu.js): the floats a corner of `waterMesh` carries,
+ * the field's share of the canvas and its value at the water's edge, the fillet where shapes meet, and the glint's width, its
+ * depth inside the edge, the blur that depth is read from (lengths in the simulation's units) and how squarely an edge has to face the light.
+ */
+export const WATER_DRAWING = { floats: FLOATS, fieldScale: FIELD_SCALE, threshold: THRESHOLD, fillet: FILLET, glintWidth: GLINT_WIDTH, glintInset: GLINT_INSET, glintSoft: GLINT_SOFT, glintSpread: GLINT_SPREAD };
+
+/**
  * Writes the water's geometry: triangles whose corners say where on the
  * soft sprite they are, so the shader can add each body into the field.
  *
@@ -634,7 +641,7 @@ void main() {
  * @returns {string} The CSS background.
  */
 export function blownStill(config) {
-	const o = settings(config);
+	const o = waterSettings(config);
 	const [color, ground] = [o.color, o.background].map((c) => toHex(parseColor(c)));
 	const deep = Math.round(((30 * o.scale) / WATER_HEIGHT) * 1000) / 10;
 	const band = (/** @type {string} */ side) => `linear-gradient(to ${side}, ${color} ${deep}%, transparent ${deep}%)`;
@@ -655,7 +662,7 @@ const STILL_UNIT = 2;
  * @returns {string} An `<svg>`, sized to fill its box.
  */
 export function blownStillSvg(config, aspect, most = 22) {
-	const o = settings(config);
+	const o = waterSettings(config);
 	const water = createWater(config, aspect);
 	const { width, height } = water;
 	/** @typedef {[number, number]} Point */
@@ -719,7 +726,7 @@ export function blownStillSvg(config, aspect, most = 22) {
  * @returns {() => void} Stops it.
  */
 export function blownWater(el, config) {
-	const o = settings(config);
+	const o = waterSettings(config);
 	const rgb = (/** @type {string} */ c) => parseColor(c).slice(0, 3);
 	let color = rgb(o.color);
 	const ground = rgb(o.background);

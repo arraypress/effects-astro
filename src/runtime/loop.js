@@ -228,7 +228,8 @@ export function holdFrames(root, { ratio = typeof devicePixelRatio === 'number' 
 			await new Promise((resolve, reject) => {
 				(function wait() {
 					if (hold.times.size) resolve(hold.times.size);
-					else if (performance.now() > until) reject(new Error('holdFrames: no effect started under the element'));
+					// one still loading what it starts with (a device, a photo) is given as long again
+					else if (performance.now() > until + (loads.size ? timeout : 0)) reject(new Error('holdFrames: no effect started under the element'));
 					else setTimeout(wait, 30);
 				})();
 			});

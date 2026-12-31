@@ -17,18 +17,9 @@ import { getContext, createProgram, bindTriangle } from './gl.js';
 import { sharingContexts, sharedPlace } from './shared-gl.js';
 import { pixelRatio, prefersReducedMotion } from './device.js';
 import { animate, frameNow } from './loop.js';
+import { stageGate, adaptiveShare } from './pacing.js';
 
-/** Frames between looks at the frame rate, the smoothed frame time counted slow (about 45 fps), each step down, and the lowest share of the pixel ratio a step may reach. */
-const ADAPT_WINDOW = 60;
-const ADAPT_SLOW = 1 / 45;
-const ADAPT_STEP = 0.8;
-const ADAPT_FLOOR = 0.5;
-/** The frame rate a slow effect asks for (drifting light, slow water): half a 60 Hz screen's work, nothing to see for it. */
-export const SLOW_FPS = 30;
-/** A capped stage draws a frame that comes this share of a frame early (screens tick a little unevenly). */
-const SLACK = 0.25;
-/** How many capped stages have started: every other one starts half a gap ahead, so they take turns. */
-let gates = 0;
+export { frameGate, SLOW_FPS } from './pacing.js';
 
 /** The vertex shader for a full-screen pass that works in `gl_FragCoord`. */
 const CLIP = `
@@ -71,29 +62,6 @@ void main() { gl_Position = vec4(p, 0.0, 1.0); }
  */
 
 /**
- * A frame-rate cap: tell it each frame's time and it says whether to draw, and how much time that drawn frame covers
- * (the passed-over frames' time with its own, so nothing is lost and the effect moves at its own speed). A frame that
- * comes up to a quarter of a frame early still draws (screens tick a little unevenly), so 30 on a 60 Hz screen is every
- * other frame, never every third; a screen slower than the cap draws every frame.
- *
- * @param {number} fps The most frames a second.
- * @param {number} [lead=0] Seconds it starts ahead by: half a gap for every other capped effect on a page, so they take
- *   turns on a 60 Hz screen (half draw on each frame) and the work is spread evenly.
- * @returns {(dt: number) => number} Given the seconds since the last frame: the seconds to draw, or 0 to pass it over.
- */
-export function frameGate(fps, lead = 0) {
-	const gap = 1 / fps;
-	let owed = lead;
-	return (dt) => {
-		owed += dt;
-		if (owed < gap - SLACK * Math.min(dt, gap)) return 0;
-		const whole = owed;
-		owed = 0;
-		return whole;
-	};
-}
-
-/**
  * Starts a full-canvas effect on an element (its first canvas is drawn into).
  *
  * @param {HTMLElement} el The element.
@@ -104,7 +72,7 @@ export function frameGate(fps, lead = 0) {
 export function createStage(el, options) {
 	const { fragment, alpha = true, scale = 1, webgl1 = true, adaptive = true, antialias = false } = options;
 	/** Passes frames over when capped (`fps`); null draws every frame. */
-	const gate = options.fps && options.fps > 0 ? frameGate(options.fps, (gates++ % 2) * (0.5 / options.fps)) : null;
+	const gate = stageGate(options.fps);
 	const canvas = el.querySelector('canvas');
 	// with shareContexts() on (./shared-gl.js), the effect draws in the one shared context and copies each frame into
 	// its own canvas; a multisampled effect keeps a context of its own (the shared one isn't)
@@ -119,43 +87,10 @@ export function createStage(el, options) {
 		return { stage: null, stop: () => {} };
 	}
 	const triangle = bindTriangle(gl);
-	/**
-	 * How the frame rate is going: the share of the pixel ratio drawn at
-	 * now, the smoothed frame time, frames since the last look, the frame
-	 * time before the last step down (0 when there was none), and whether
-	 * it has stopped adjusting.
-	 */
-	const quality = { share: 1, ema: 0, frames: 0, before: 0, settled: false };
+	/** The share of the pixel ratio drawn at, stepped down while frames run slow. */
+	const quality = adaptiveShare();
 	/** An export's hold (loop.js `holdFrames`): the pixel ratio it draws at while held (0: not held). */
 	let exportRatio = 0;
-
-	/**
-	 * Lowers the resolution while frames run slow, a step at a time. A step
-	 * that buys nothing means the slowness is not this canvas's (a 30 Hz
-	 * screen, a busy page): it is taken back, and adjusting stops.
-	 *
-	 * @param {number} dt Seconds since the last frame.
-	 */
-	const adapt = (dt) => {
-		quality.ema = quality.ema ? quality.ema * 0.9 + dt * 0.1 : dt;
-		if (quality.settled || ++quality.frames < ADAPT_WINDOW) return;
-		quality.frames = 0;
-		if (quality.before) {
-			const helped = quality.ema < quality.before * 0.9;
-			quality.before = 0;
-			if (!helped) {
-				quality.share = Math.min(1, quality.share / ADAPT_STEP);
-				quality.settled = true;
-				size();
-				return;
-			}
-		}
-		if (quality.ema > ADAPT_SLOW && quality.share > ADAPT_FLOOR) {
-			quality.before = quality.ema;
-			quality.share = Math.max(ADAPT_FLOOR, quality.share * ADAPT_STEP);
-			size();
-		}
-	};
 
 	/**
 	 * Draws one frame.
@@ -198,7 +133,7 @@ export function createStage(el, options) {
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
 		options.after?.(stage, now, dt);
 		place?.end(canvas.width, canvas.height);
-		if (adaptive && tick > 0 && !exportRatio) adapt(tick);
+		if (adaptive && tick > 0 && !exportRatio && quality.note(tick)) size();
 	};
 
 	/** @type {Stage} */
@@ -226,7 +161,7 @@ export function createStage(el, options) {
 	/** Sizes the canvas to the element, at the capped pixel ratio (lowered while frames run slow). */
 	const size = () => {
 		// held for an export, it draws at the export's resolution (its share of it, for an effect drawn at a lower one)
-		stage.ratio = exportRatio ? exportRatio * scale : pixelRatio(scale) * quality.share;
+		stage.ratio = exportRatio ? exportRatio * scale : pixelRatio(scale) * quality.share();
 		canvas.width = Math.max(1, Math.round(el.clientWidth * stage.ratio));
 		canvas.height = Math.max(1, Math.round(el.clientHeight * stage.ratio));
 		place?.begin(canvas.width, canvas.height);
