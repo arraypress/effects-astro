@@ -50,6 +50,10 @@ if (!stage) return stop;                             // no WebGPU: the canvas is
 - **The still shows until the first frame**, and comes back if anything fails. The canvas is not touched until there is a frame to draw, so an opaque one doesn't cover the still.
 - **`set` keeps values.** Set what never changes in `setup`, what depends on the size in `resize`, and only what moves in `frame`. A wrong name or the wrong number of values throws; something never set warns when it is first drawn.
 - **`dt` is 0 when a frame is drawn again** (after a resize, a colour, or before the canvas is read). Such a frame must not move anything on.
+- **`setup` may wait** for a font or a picture: return the clean-up as usual, from an `async` one.
+- **An effect that sizes its own canvas** (`resize`) uses `dotCanvas` from `dot-canvas.js` where it draws in square dots. The
+  stage skips a resize that leaves its ratio and the canvas's size alone, so such an effect has to clear `stage.ratio`, as
+  `dotCanvas().fit` does.
 - **An export holds it** like a WebGL stage: `holdFrames` waits for the device and the photo, and every frame asked for is drawn, whatever its `fps`.
 
 ## Passes, feedback, pictures, geometry
@@ -95,7 +99,7 @@ Checked on Chrome 161 and WebKit 27.2.
 | `const` arrays, `for` | The same; `for (var i = 0; i < 3; i++)` | |
 | `precision highp float;` | Gone | Everything is 32 bits |
 | `#define`, `#if` | Gone | A `const`, or the JavaScript that writes the source |
-| Names such as `ref`, `target`, `smooth`, `final` | Reserved | The compiler says so |
+| Names such as `ref`, `target`, `smooth`, `final`, `macro`, `active` | Reserved | The compiler says so. A local called `u` would hide the uniforms |
 | `v.xy = …` | Works here, but only lately (`swizzle_assignment`) | An older browser refuses the shader: set the components, or the whole vector |
 
 **Settings (uniforms).** A `vec3f` starts on a multiple of 16 bytes and takes 12, so an `f32` after it falls in the gap; items of an array are 16 bytes apart. The packer does this from the types, so order doesn't matter. `array<f32, n>` and `array<vec2f, n>` are refused: newer browsers take them and older ones don't, so pack them in `vec4f`s (`u.omega[i / 4][i % 4]`). The effects' `uniform float x[n]` and `vec2 x[n]` need this: moire-lines, water-surface, ocean, topography, halo-ring. A `vec3f` array is given as a list of lists.
