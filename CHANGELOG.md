@@ -8,23 +8,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **WebGPU, the first stage** ([docs/webgpu.md](docs/webgpu.md)). `runtime/gpu-stage` (`createGpuStage`) is the twin of `createStage`: one
-  device for the page, every canvas drawn straight into, and the same life (resizes, the frame rate cap, resolution that steps
-  down, reduced motion, recordings). Beside it `gpu`, `gpu-pass`, `gpu-texture`, `gpu-feedback`, `uniforms`, `wgsl` and `repaint`.
-  Without WebGPU the canvas is removed and the still stays; a lost device is replaced.
-- **Three effects on it**, beside their WebGL files and with the same settings: `runtime/blown-water.gpu`,
-  `runtime/ribbed-wave.gpu` and `runtime/photo-glitch.gpu`. Imported by path; the components still use WebGL.
-- What the ports share with the WebGL files: `waterSettings` and `WATER_DRAWING` (`blown-water`), `ribSettings` and `RIB_CROSS`
-  (`ribbed-wave`), `glitchSettings` (`photo-glitch`).
+Every effect that draws with a shader now draws with WebGPU, and there is no WebGL left: all 51 of this package's own, Paper's 30
+and the 20 scenes of `@logomarks/shaders`. The components, their settings and their pictures are the same. A browser without
+WebGPU keeps the still each effect has under its canvas.
 
 ### Changed
 
-- The frame rate cap and the resolution that steps down moved from `stage` to `runtime/pacing`, for both stages. `stage` still
-  exports `frameGate` and `SLOW_FPS`.
+- **One device for the page** (`runtime/gpu`), each effect drawn straight into its own canvas: no limit of about sixteen on a page,
+  nothing copied, and a lost device is replaced by the next. How to write an effect: [docs/webgpu.md](docs/webgpu.md).
+- **An effect starts a moment later than its function returns**, once its shader is compiled: until then, and if anything fails,
+  the still shows. The function that stops it works at any time.
+- **Breaking: a canvas holds its picture only while it is being drawn.** Call `repaint(canvas)` (`runtime/repaint`) before reading one
+  with `drawImage` or `toDataURL`. Snapshots and recordings do.
+- **Breaking: `createStage`, `createPoints`, `createFluid`, `createHeightField`** take WGSL and the page's device in place of GLSL and a
+  WebGL context.
+- **Breaking: the shared shader pieces are WGSL**, all from `runtime/wgsl` (`WGSL_OKLAB`, `WGSL_PALETTE`, `WGSL_NOISE`, `WGSL_QUIET`,
+  `WGSL_COVER`, `WGSL_HASH33`, `WGSL_GRADIENT_NOISE`, `WGSL_NOISE_FIELD`, `WGSL_BAYER`), with `quietUniform` and `paletteUniform`; and
+  `WGSL_STUDIO`, `WGSL_PROJECT`, `WGSL_GLYPHS`, `WGSL_RAMP` and `WGSL_HEIGHT_FIELD` beside what they belong to.
+- **Breaking: `paperUniforms` is `paperValues`**, by the settings' own names with no `u_` before them.
+- **Breaking: `wavePhases`** (`runtime/water-surface`) gives one number a wave, not every other slot.
+- **Breaking: `isoCamera`'s depth** runs from 0, nearest, to 1.
+- **A picture set still can be recorded** (`speed: 0`, and Paper's shaders that don't move): an export holds it like any other.
+  Those of Paper's shaders are drawn once, not every frame.
+- The grain of `<ShaderBackground preset="grain-gradient">` steps in whole pixels, so every browser draws the same specks.
 - `holdFrames`' `ready()` gives an effect that is still loading as long again before it says none started.
-- Snapshots and recordings have a WebGPU canvas drawn again before reading it.
+- `<Scene>` needs `@logomarks/shaders` 0.2, and draws with the page's device. `lazy` is when it gets ready.
+
+### Added
+
+- `runtime/pass` (`createPass`, `onto`), `runtime/texture` (`gpuImage`, `gpuBytes`), `runtime/feedback` (`createFeedback`), `runtime/gpu`
+  (`getGpu`, `hasGpu`, `vertexBuffer`), `runtime/uniforms`, `runtime/pacing` and `runtime/repaint`: what the effects are built from.
+- `createStage`: `depth`, `antialias`, `ownSize` and `giveUp`.
+
+### Removed
+
+- Everything WebGL: `runtime/gl`, `runtime/glsl`, `runtime/shared-gl` (`shareContexts`), `runtime/ping-pong`, `runtime/instancing`,
+  `getContext`, `createProgram`, `bindTriangle`, `VERTEX`, `imageTexture`, `createGlyphs` (now `gpuGlyphs`), and every `GLSL_*` piece.
+
+### Fixed
+
+- `<MosaicReveal>` notes its new picture as a change ends, so a frame drawn just then can't show the old one.
 
 ## [0.19.0] — 2026-12-31
 
