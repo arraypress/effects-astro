@@ -67,7 +67,8 @@ export async function gpuImage(gpu, source, { mipmap = false } = {}) {
  * @typedef {object} Bytes
  * @property {GPUTextureView} view What a pass binds now: bind it again after a `write` that changed the size.
  * @property {(data: Uint8Array | Uint8ClampedArray, width: number, height: number) => boolean} write
- *   Replaces what it holds, rows from the top; true when it had to be made again (a new size, so a new `view`).
+ *   Replaces what it holds, rows from the top; true when it had to be made again (a new size, so a new `view`). Once
+ *   it is freed this does nothing, so an effect stopped while it was still getting ready makes nothing more.
  * @property {() => void} destroy Frees it.
  */
 
@@ -83,11 +84,13 @@ export function gpuBytes(gpu, { channels = 4 } = {}) {
 	const { device } = gpu;
 	/** @type {GPUTexture | undefined} */
 	let texture;
+	let freed = false;
 	/** @type {Bytes} */
 	const bytes = {
 		view: /** @type {any} */ (null),
 		write(data, width, height) {
 			if (data.length !== width * height * channels) throw new Error(`${data.length} bytes for ${width} x ${height} x ${channels}`);
+			if (freed) return false;
 			const fresh = texture?.width !== width || texture.height !== height;
 			if (fresh) {
 				texture?.destroy();
@@ -97,7 +100,10 @@ export function gpuBytes(gpu, { channels = 4 } = {}) {
 			device.queue.writeTexture({ texture: /** @type {GPUTexture} */ (texture) }, /** @type {BufferSource} */ (data), { bytesPerRow: width * channels }, [width, height]);
 			return fresh;
 		},
-		destroy: () => texture?.destroy(),
+		destroy() {
+			freed = true;
+			texture?.destroy();
+		},
 	};
 	bytes.write(new Uint8Array(channels), 1, 1);
 	return bytes;

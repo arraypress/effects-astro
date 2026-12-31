@@ -173,4 +173,7 @@ test('a picture of bytes: empty to begin with, made again only when its size cha
 	assert.equal(seen.live.size, before + 1);
 	field.destroy();
 	assert.equal(seen.live.size, before);
+	// an effect stopped while it was getting ready may still write
+	assert.equal(field.write(new Uint8Array(20), 5, 4), false);
+	assert.equal(seen.live.size, before, 'nothing is made once it is freed');
 });
