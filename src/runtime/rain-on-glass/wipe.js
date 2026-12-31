@@ -17,7 +17,7 @@ const RETURN = 0.36;
  * @property {number} height Cells up.
  * @property {(x: number, y: number, radius: number) => void} stamp Wipes a soft spot at x, y (0–1, y up), `radius` a share of the height.
  * @property {(dt: number) => boolean} settle Lets the fog return for `dt` seconds; true when `bytes` changed (upload them), false while the glass stays all fogged.
- * @property {Uint8Array} bytes Clearness per cell, 0–255, bottom row first: for a LUMINANCE texture.
+ * @property {Uint8Array} bytes Clearness per cell, 0–255, bottom row first: a one-channel picture.
  */
 
 /**

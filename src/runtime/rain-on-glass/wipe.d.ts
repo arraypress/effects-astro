@@ -8,7 +8,7 @@ export interface Wipe {
 	stamp(x: number, y: number, radius: number): void;
 	/** Lets the fog return for `dt` seconds; true when `bytes` changed (upload them), false while the glass stays all fogged. */
 	settle(dt: number): boolean;
-	/** Clearness per cell, 0–255, bottom row first: for a LUMINANCE texture. */
+	/** Clearness per cell, 0–255, bottom row first: a one-channel picture. */
 	bytes: Uint8Array;
 }
 

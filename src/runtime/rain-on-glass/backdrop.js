@@ -97,7 +97,7 @@ function around(data, width, height, x, y) {
  * @param {CanvasImageSource & { width: number, height: number }} img The photo.
  * @param {{ blur: number, bokeh: number, colors: string[] }} options `blur` and `bokeh` 0–1;
  *   `colors` for the discs (empty: each light's own colour).
- * @returns {HTMLCanvasElement} The copy, `LARGE` pixels across.
+ * @returns {ImageData} The copy's pixels, `LARGE` across.
  * @throws {Error} When the browser gives no 2D canvas.
  */
 export function backdrop(img, { blur, bokeh, colors }) {
@@ -146,7 +146,7 @@ export function backdrop(img, { blur, bokeh, colors }) {
 		ctx.arc(x, y, r, 0, Math.PI * 2);
 		ctx.fill();
 	});
-	return out;
+	return ctx.getImageData(0, 0, out.width, out.height);
 }
 
 /**

@@ -51,6 +51,12 @@ export declare const PROJECTION_DEFAULTS: {
 /** The stutter's moments, as shares of the cycle: [off, on] pairs. */
 export declare const STUTTER: readonly [number, number][];
 
+/** The settings, filled with the defaults. */
+export declare function projectionSettings(config: Partial<LightProjectionConfig>): typeof PROJECTION_DEFAULTS & Partial<LightProjectionConfig> & { speed: number };
+
+/** Draws one cell of the projected grid, the shape in its middle (opaque, the rest clear). Rejects when the shape can't be loaded. */
+export declare function projectionCell(config: Pick<LightProjectionConfig, 'mark'> & Partial<LightProjectionConfig>): Promise<HTMLCanvasElement>;
+
 /** Where the projector is in its cycle at a time: the moment (also how far the grid has drifted, in rows) and how bright the light is. */
 export declare function beamAt(config: Partial<LightProjectionConfig>, t: number): { phase: number; on: number };
 

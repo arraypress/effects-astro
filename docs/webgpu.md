@@ -8,7 +8,7 @@ The effects are moving from WebGL to WebGPU, with no WebGL behind them in the en
 - [What changes from GLSL to WGSL](#what-changes-from-glsl-to-wgsl)
 - [What changes from WebGL](#what-changes-from-webgl)
 - [Porting one](#porting-one)
-- [Not built yet](#not-built-yet)
+- [At the switch-over](#at-the-switch-over)
 
 ## The parts
 
@@ -78,9 +78,18 @@ into.end();
 - **Depth.** `depth: true` on the stage gives the canvas a depth buffer, and each pass drawn in `after` says what it does with it
   (`depth: 'write'`, `'test'` or `'ignore'`), and which faces it leaves out (`cull`). An effect that is all geometry gives the
   stage no `shader`. Clip z runs from 0 to 1 here, not −1 to 1.
+- **Photos go through `gpuImage`, always.** Safari reads an `<img>` some time after it is asked to, and by then its pixels may be
+  another picture's: `gpuImage` decodes a copy and keeps it until the GPU is done. Never hand an `<img>` to
+  `copyExternalImageToTexture`.
+- **Work that comes back late** (a logo drawn at the canvas's size, the next slide) goes through `latest()` (`latest.js`): only
+  the newest is used, and none after a stop. Set every setting in `setup`, as a frame may be drawn before a picture arrives.
+- **Shared by the glass logos** are `glass-optics.gpu.js` (the studio they mirror, the photo behind them) and `ramp.gpu.js` (a
+  gradient of up to five colours). `withDefaults` (`settings.js`) fills an effect's settings in from its defaults.
 - **`giveUp`** on the stage is called when the effect can't run or go on, for one with more to put away than its canvas.
 - **A late upload** (a picture or a shape that comes after a device is lost) is dropped by counting: the clean-up `setup` returns
   moves the count on, and what comes back with an old one is thrown away.
+- **Samplers repeat both ways or neither.** The planet, whose map wraps across and not up, reads through two; topography's
+  lattice, which repeats unsmoothed, is read with `textureLoad` and `& 63`. Pictures and samplers can be passed to functions.
 - **Simulations.** `createFluid` (`fluid.gpu.js`) is the fluid behind ink and light-field, and `height-field.gpu.js` the water behind
   image-ripple and liquid-metal. Never call `gpu.run` inside a frame; to warm a simulation up, call it once a step in `setup`.
 - **Numbers finer than a half float** go in `fine.gpu.js`: two halves each, blended in the shader. A 32-bit float texture can't be
@@ -130,7 +139,7 @@ Checked on Chrome 161 and WebKit 27.2.
 - **Two differences that aren't mistakes** when comparing: antialiased edges, as WebGL keeps its canvas bottom row first and its
   four samples a pixel come out mirrored; and soft dots by a level or few, as WebGL steps `gl_PointCoord` in sixteenths of a
   pixel. Compare a see-through canvas over black and over white: the colour of an almost clear pixel means nothing.
-- **Mipmaps by derivative** compare each pixel with its neighbour in a block of 2 × 2. WebGL counts those blocks from the bottom and WebGPU from the top, so with an odd number of rows they pair up differently, and where a coordinate jumps, the hairline along the jump can fall on its other side. It is no error in the port.
+- **Mipmaps by derivative** compare each pixel with its neighbour in a block of 2 × 2. WebGL counts those blocks from the bottom and WebGPU from the top, so with an odd number of rows they pair up differently, and where a coordinate jumps, the hairline along the jump can fall on its other side. It is no error in the port. To prove one, compare again with the mipmaps off in both versions: what is left is the port's.
 - **No points with a size.** `gl.POINTS` draws one pixel. A particle is a quad: four vertices (`triangle-strip`), or six, and an instance each, its size worked out in `vs` and `gl_PointCoord` passed on as a corner.
 - **Nothing is shared but the device**, so the state one effect leaves behind can't reach another, `shareContexts` has no part in it, and there is no limit of sixteen.
 - **Errors come late**, in `uncapturederror`, not where they were made; the first few are written to the console.
@@ -165,9 +174,3 @@ When every effect has moved, each `<name>.gpu.js` becomes `<name>.js` and the We
 - `isoCamera` gives z from 0 to 1 itself, and the city's shader stops converting it. Which of its windows are lit is taken `flat`,
   so every device lights the same ones.
 - The stage gets an option for an effect that sizes its own canvas, in place of `dotCanvas().fit` clearing its ratio.
-
-## Not built yet
-
-What the rest need that these three did not:
-
-- **A sampler that repeats and is not smoothed**, for topography's lattice.

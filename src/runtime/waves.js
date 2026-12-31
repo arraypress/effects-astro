@@ -91,21 +91,28 @@ import { frameNow } from './loop.js';
  *   the top left), radius (a share of the height) and depth (0 none, 1 dark).
  */
 
+/** SignalLines' settings when none are given, its colours aside. */
+export const LINE_DEFAULTS = Object.freeze({ pulse: '#fafafa', lines: 7, amplitude: 1, speed: 1, pulses: 1, glow: 1, grain: 0.5, depth: 1, bend: 1 });
+/** WaveBars' settings when none are given, its colours aside. */
+export const BAR_DEFAULTS = Object.freeze({ step: 8, bar: 3, height: 0.34, every: 2, sweep: true, grain: 0.4, peaks: true, glow: 1, scrub: 1 });
 /** SignalLines' default colours: sea-glass, ice and pale gold. */
 const LINE_COLORS = ['#4fd1c5', '#d6ecff', '#f2c58a'];
 /** WaveBars' default colours: teal, ice and apricot. */
 const BAR_COLORS = ['#2dd4bf', '#d6ecff', '#f6b26b'];
 /** Most pulses running at once. */
-const PULSES = 4;
-/** The gradient texture's width: plenty for a smooth blend across any screen. */
-const GRADIENT = 256;
+export const PULSES = 4;
+/** Texels across the colour gradient: plenty for a smooth blend across any screen. */
+export const GRADIENT = 256;
 /** Texture unit of the colour gradient. */
 const INK_UNIT = 0;
 /** Texture unit of the bars' heights. */
 const BARS_UNIT = 1;
-/** Texture unit of the sound's waveform, for the lines, and its width: the trace smoothed onto this many points has no visible corners. */
+/** Texture unit of the sound's waveform, for the lines. */
 const WAVE_UNIT = 1;
-const WAVE_POINTS = 256;
+/** Points across the sound's waveform: the trace smoothed onto this many has no visible corners. */
+export const WAVE_POINTS = 256;
+/** How much of the light full grain moves. */
+const GRAIN = 0.45;
 
 /**
  * GLSL shared by both: the colour gradient (`ink(u)`, linear light, u 0–1
@@ -363,7 +370,7 @@ void main() {
  * @returns {Uint8Array} GRADIENT RGBA texels.
  * @throws {TypeError} When a colour is not hex.
  */
-function gradient(colors) {
+export function gradient(colors) {
 	const rgb = colors.map(parseColor);
 	const bytes = new Uint8Array(GRADIENT * 4);
 	for (let i = 0; i < GRADIENT; i++) {
@@ -406,18 +413,6 @@ function pack16(value, data, at) {
 	const v = Math.round(Math.min(1, Math.max(0, value)) * 65535);
 	data[at] = v >> 8;
 	data[at + 1] = v & 255;
-}
-
-/**
- * The sound an effect follows, if it has `audio` and moves: started with
- * the stage, stopped with it.
- *
- * @param {import('./stage.js').Stage} stage The stage.
- * @param {string | undefined} source The `audio` setting.
- * @returns {import('./audio.js').AudioSignal | null} The signal, or null.
- */
-function listen(stage, source) {
-	return source && !stage.still ? audioSignal(source) : null;
 }
 
 /**
@@ -502,6 +497,16 @@ function follower(el, enabled) {
 }
 
 /**
+ * Clamps a number.
+ *
+ * @param {number} n The number.
+ * @param {number} low The least it may be.
+ * @param {number} high The most.
+ * @returns {number} It, clamped.
+ */
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+
+/**
  * The colours an effect starts with: its `colors`, or its one `color`, or
  * its `palette`, or its defaults.
  *
@@ -515,67 +520,147 @@ function startColors(config, fallback) {
 }
 
 /**
- * Starts signal lines on an element (its first canvas is drawn into).
+ * SignalLines' settings as they are drawn: the defaults in, each in its range.
+ *
+ * @typedef {object} LineSettings
+ * @property {string[]} colors The colours to start with, at least one.
+ * @property {number[]} pulse The pulses' colour, linear light.
+ * @property {number} lines How many lines, 2–12.
+ * @property {number} amplitude How tall the waves are.
+ * @property {number} speed How fast they move.
+ * @property {number} pulses How often pulses run.
+ * @property {number} glow How much light the lines and pulses give off, 0–2.
+ * @property {number} grain How much of the light the grain moves.
+ * @property {number} depth How far out of focus the back lines are.
+ * @property {number} bend How far the lines part round the pointer.
+ */
+
+/**
+ * Fills SignalLines' settings in.
+ *
+ * @param {SignalLinesConfig} config The settings given.
+ * @returns {LineSettings} The settings to draw with.
+ */
+export function lineSettings(config) {
+	const d = LINE_DEFAULTS;
+	return {
+		colors: startColors(config, LINE_COLORS),
+		pulse: parseColor(config.pulse ?? d.pulse).map((c) => c ** 2.2),
+		lines: Math.round(clamp(config.lines ?? d.lines, 2, 12)),
+		amplitude: config.amplitude ?? d.amplitude,
+		speed: config.speed ?? d.speed,
+		pulses: Math.max(0, config.pulses ?? d.pulses),
+		glow: clamp(config.glow ?? d.glow, 0, 2),
+		grain: clamp(config.grain ?? d.grain, 0, 1) * GRAIN,
+		depth: Math.max(0, config.depth ?? d.depth),
+		bend: Math.max(0, config.bend ?? d.bend),
+	};
+}
+
+/**
+ * WaveBars' settings as they are drawn: the defaults in, each in its range.
+ *
+ * @typedef {object} BarSettings
+ * @property {string[]} colors The colours to start with, at least one.
+ * @property {number} step Space between bars, CSS px.
+ * @property {number} bar A bar's width, CSS px.
+ * @property {number} height The tallest bar, a share of the height either side of the middle.
+ * @property {number} every Seconds between retunes.
+ * @property {boolean} sweep Whether the playhead sweeps across.
+ * @property {number} grain How much of the light the grain moves.
+ * @property {boolean} peaks Whether the bars have peak marks.
+ * @property {number} glow How much light the bars and playhead give off, 0–2.
+ * @property {number} scrub How much the bars under the pointer rise and light.
+ */
+
+/**
+ * Fills WaveBars' settings in.
+ *
+ * @param {WaveBarsConfig} config The settings given.
+ * @returns {BarSettings} The settings to draw with.
+ */
+export function barSettings(config) {
+	const d = BAR_DEFAULTS;
+	const step = Math.max(2, config.step ?? d.step);
+	return {
+		colors: startColors(config, BAR_COLORS),
+		step,
+		bar: Math.min(step, Math.max(1, config.bar ?? d.bar)),
+		height: config.height ?? d.height,
+		every: Math.max(0.2, config.every ?? d.every),
+		sweep: config.sweep ?? d.sweep,
+		grain: clamp(config.grain ?? d.grain, 0, 1) * GRAIN,
+		peaks: config.peaks ?? d.peaks,
+		glow: clamp(config.glow ?? d.glow, 0, 2),
+		scrub: Math.max(0, config.scrub ?? d.scrub),
+	};
+}
+
+/**
+ * The size of what is drawn on, and whether it moves.
+ *
+ * @typedef {object} Box
+ * @property {number} width Its width, CSS px.
+ * @property {number} height Its height, CSS px.
+ * @property {boolean} still One still frame: nothing moves, and the pointer and the sound are not followed.
+ */
+
+/**
+ * What the lines' shader reads for one frame.
+ *
+ * @typedef {object} LineFrame
+ * @property {number} time The lines' clock, seconds.
+ * @property {number} seed Where this frame's grain is taken from.
+ * @property {[number, number, number]} pointer The pointer: x, y (CSS px, from the bottom left) and presence 0–1.
+ * @property {Float32Array} pulses Each pulse, four numbers a pulse: its line, its head's x and its tail's length (CSS px), and its strength (0: none).
+ * @property {number} live How far the lines follow the sound, 0–1.
+ * @property {number} level How loud it is, 0–1.
+ * @property {Uint8Array | null} wave Its waveform, WAVE_POINTS texels of four bytes, the first two the height's 16 bits (0.5 is silence); null while nothing plays.
+ */
+
+/**
+ * What moves in the signal lines: their clock, the pulses, the pointer and
+ * the sound.
  *
  * @param {HTMLElement} el The element.
- * @param {SignalLinesConfig} config The settings.
- * @returns {() => void} Stops it.
+ * @param {LineSettings} settings The settings, filled in.
+ * @param {string} [source] The `audio` setting.
+ * @returns {{ listen: (still: boolean) => () => void, read: (box: Box, now: number, dt: number) => LineFrame }}
+ *   `listen` starts following the sound (not for a still frame) and returns what stops it; `read` moves everything on by
+ *   `dt` seconds to the time `now` (ms).
  */
-export function signalLines(el, config) {
-	const lines = Math.round(Math.min(12, Math.max(2, config.lines ?? 7)));
-	const rate = Math.max(0, config.pulses ?? 1);
-	const speed = config.speed ?? 1;
+export function lineMotion(el, { lines, speed, pulses: rate, bend }, source) {
 	/** @type {{ line: number, x: number, speed: number, len: number, strength: number }[]} */
 	const pulses = [];
-	const pulseData = new Float32Array(PULSES * 4);
-	const pointer = follower(el, (config.bend ?? 1) > 0);
+	const pointer = follower(el, bend > 0);
 	// Started a little way in, so the still frame and the first are a good moment.
 	const start = frameNow() - 7_300 / Math.max(speed, 0.01);
 	/** @type {import('./audio.js').AudioSignal | null} */
 	let sound = null;
-	/** The sound's waveform: its texture, the smoothed trace and the bytes it is filled from; and the kicks already answered with a pulse. */
-	/** @type {WebGLTexture | null} */
-	let waveTexture = null;
-	const wave = new Float32Array(WAVE_POINTS);
-	const waveData = new Uint8Array(WAVE_POINTS * 4);
+	/** The kicks already answered with a pulse. */
 	let beats = 0;
+	/** The sound's waveform, smoothed, and the bytes it is packed into. */
+	const trace = new Float32Array(WAVE_POINTS);
+	const wave = new Uint8Array(WAVE_POINTS * 4);
+	/** @type {LineFrame} */
+	const frame = { time: 0, seed: 0, pointer: [0, 0, 0], pulses: new Float32Array(PULSES * 4), live: 0, level: 0, wave: null };
 
 	/** Sets a pulse off along a random line, from the left edge. */
 	const launch = () => {
 		if (pulses.length < PULSES) pulses.push({ line: (Math.random() * lines) | 0, x: -40, speed: 240 + Math.random() * 260, len: 90 + Math.random() * 110, strength: 0.75 + Math.random() * 0.35 });
 	};
 
-	const { stop } = createStage(el, {
-		fragment: linesFragment(lines),
-		scale: isMobileGpu() ? 0.75 : 1,
-		setup(stage) {
-			const { gl, uniform } = stage;
-			gl.uniform1f(uniform('uAmp'), config.amplitude ?? 1);
-			gl.uniform1f(uniform('uGlow'), Math.min(2, Math.max(0, config.glow ?? 1)));
-			gl.uniform1f(uniform('uGrain'), Math.min(1, Math.max(0, config.grain ?? 0.5)) * 0.45);
-			gl.uniform1f(uniform('uDepth'), Math.max(0, config.depth ?? 1));
-			gl.uniform1f(uniform('uBend'), Math.max(0, config.bend ?? 1));
-			gl.uniform3fv(uniform('uPulseInk'), parseColor(config.pulse ?? '#fafafa').map((c) => c ** 2.2));
-			// The still frame keeps one pulse, part way along the second line.
-			if (stage.still && rate > 0) pulses.push({ line: 1, x: 0, speed: 0, len: 150, strength: 1 });
-			const freeInk = inkGradient(stage, el, startColors(config, LINE_COLORS));
-			sound = listen(stage, config.audio);
-			if (!sound) return freeInk;
-			const texture = makeTexture(gl, WAVE_UNIT, gl.LINEAR);
-			waveTexture = texture;
-			gl.uniform1i(uniform('uWave'), WAVE_UNIT);
+	return {
+		listen(still) {
+			sound = source && !still ? audioSignal(source) : null;
 			return () => {
 				sound?.stop();
-				freeInk();
-				gl.deleteTexture(texture);
+				sound = null;
 			};
 		},
-		resize({ gl, uniform, canvas }) {
-			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
-		},
-		uniforms({ gl, uniform, canvas, ratio, still }, now, dt) {
-			const w = canvas.width / ratio;
-			if (still && pulses[0]) pulses[0].x = w * 0.64;
+		read({ width, height, still }, now, dt) {
+			// The still frame keeps one pulse, part way along the second line.
+			if (still) pulses.splice(0, PULSES, ...(rate > 0 ? [{ line: 1, x: width * 0.64, speed: 0, len: 150, strength: 1 }] : []));
 			// Pulses: now and then one sets off along a line, and on each kick of the sound.
 			const heard = sound?.read(now, dt) ?? null;
 			if (dt && Math.random() < rate * 0.9 * dt) launch();
@@ -583,101 +668,84 @@ export function signalLines(el, config) {
 				beats = heard.beats;
 				if (rate > 0 && heard.on > 0.5) launch();
 			}
-			gl.uniform1f(uniform('uLive'), heard ? heard.on : 0);
+			frame.live = heard ? heard.on : 0;
+			frame.wave = null;
 			if (heard) {
-				smoothInto(heard.waveform, wave);
-				for (let i = 0; i < WAVE_POINTS; i++) pack16(wave[i] * 0.5 + 0.5, waveData, i * 4);
-				gl.activeTexture(gl.TEXTURE0 + WAVE_UNIT);
-				gl.bindTexture(gl.TEXTURE_2D, waveTexture);
-				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, WAVE_POINTS, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, waveData);
-				gl.uniform1f(uniform('uLevel'), heard.level);
+				smoothInto(heard.waveform, trace);
+				for (let i = 0; i < WAVE_POINTS; i++) pack16(trace[i] * 0.5 + 0.5, wave, i * 4);
+				frame.wave = wave;
+				frame.level = heard.level;
 			}
 			for (let i = pulses.length - 1; i >= 0; i--) {
 				pulses[i].x += pulses[i].speed * speed * dt;
-				if (pulses[i].x - pulses[i].len > w) pulses.splice(i, 1);
+				if (pulses[i].x - pulses[i].len > width) pulses.splice(i, 1);
 			}
-			pulseData.fill(0);
-			pulses.forEach((p, i) => pulseData.set([p.line, p.x, p.len, p.strength], i * 4));
-			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform1f(uniform('uTime'), ((now - start) / 1000) * speed);
-			gl.uniform1f(uniform('uSeed'), still ? 0 : Math.random() * 100);
-			gl.uniform3fv(uniform('uPointer'), still ? [0, 0, 0] : pointer(dt, w, canvas.height / ratio));
-			gl.uniform4fv(uniform('uPulse'), pulseData);
+			frame.pulses.fill(0);
+			pulses.forEach((p, i) => frame.pulses.set([p.line, p.x, p.len, p.strength], i * 4));
+			frame.time = ((now - start) / 1000) * speed;
+			frame.seed = still ? 0 : Math.random() * 100;
+			if (!still) frame.pointer = pointer(dt, width, height);
+			return frame;
 		},
-	});
-	return stop;
+	};
+}
+
+/** The resting take's phases: what a still frame shows. */
+const REST = [0.6, 2.1, 1, 0.3, 0];
+
+/**
+ * A take: heights that rise and fall together over a few bars, under a
+ * broad envelope, as a real recording's do, 0.12–1.
+ *
+ * @param {number} i The bar.
+ * @param {number[]} seed Five phases for this take.
+ * @returns {number} Its height.
+ */
+function take(i, seed) {
+	const env = 0.5 + 0.5 * Math.sin(i * 0.045 + seed[0]) * Math.sin(i * 0.021 + seed[1]);
+	const detail = Math.abs(Math.sin(i * 0.5 + seed[2]) * 0.6 + Math.sin(i * 0.17 + seed[3]) * 0.4);
+	const v = env * (0.45 + 0.55 * detail) * (0.8 + 0.2 * Math.sin(i * 1.7 + seed[4]));
+	return Math.max(0.12, Math.min(1, 0.12 + v * 1.05));
 }
 
 /**
- * Starts tuning wave bars on an element (its first canvas is drawn into).
+ * What the bars' shader reads for one frame.
+ *
+ * @typedef {object} BarFrame
+ * @property {number} seed Where this frame's grain is taken from.
+ * @property {[number, number, number]} pointer The pointer: x, y (CSS px, from the bottom left) and presence 0–1.
+ * @property {number} play The playhead, CSS px across; far off the left edge when it does not sweep.
+ * @property {Uint8Array} bars Each bar, a texel of four bytes: its height's 16 bits, then its peak mark's.
+ */
+
+/**
+ * What moves in the wave bars: their heights and peak marks, the playhead,
+ * the pointer and the sound.
  *
  * @param {HTMLElement} el The element.
- * @param {WaveBarsConfig} config The settings.
- * @returns {() => void} Stops it.
+ * @param {BarSettings} settings The settings, filled in.
+ * @param {string} [source] The `audio` setting.
+ * @returns {{ listen: (still: boolean) => () => void, resize: (width: number) => number, read: (box: Box, now: number, dt: number) => BarFrame }}
+ *   `listen` starts following the sound (not for a still frame) and returns what stops it; `resize` fits the bars to a
+ *   width (CSS px) and gives how many there are; `read` moves everything on by `dt` seconds to the time `now` (ms).
  */
-export function waveBars(el, config) {
-	const step = Math.max(2, config.step ?? 8);
-	const every = Math.max(0.2, config.every ?? 2) * 1000;
-	const scrub = Math.max(0, config.scrub ?? 1);
+export function barMotion(el, { step, every, sweep, scrub }, source) {
 	const pointer = follower(el, scrub > 0);
-	/** The resting take's phases: what a still frame shows. */
-	const REST = [0.6, 2.1, 1, 0.3, 0];
 	/**
 	 * Each bar's shown height, the take it heads for, its peak mark, how long the mark still holds, and how fast it falls.
 	 *
 	 * @type {{ cur: Float32Array, tgt: Float32Array, peak: Float32Array, hold: Float32Array, fall: Float32Array }}
 	 */
 	let bars = { cur: new Float32Array(0), tgt: new Float32Array(0), peak: new Float32Array(0), hold: new Float32Array(0), fall: new Float32Array(0) };
-	let data = new Uint8Array(0);
 	let lastTune = 0;
 	let start = frameNow();
-	/** @type {WebGLTexture | null} */
-	let heights = null;
 	/** @type {import('./audio.js').AudioSignal | null} */
 	let sound = null;
 	/** The playhead (CSS px across), and whether it followed a track last frame. */
 	let head = 0;
 	let following = false;
-
-	/**
-	 * A take: heights that rise and fall together over a few bars, under a
-	 * broad envelope, as a real recording's do, 0.12–1.
-	 *
-	 * @param {number} i The bar.
-	 * @param {number[]} seed Five phases for this take.
-	 * @returns {number} Its height.
-	 */
-	const take = (i, seed) => {
-		const env = 0.5 + 0.5 * Math.sin(i * 0.045 + seed[0]) * Math.sin(i * 0.021 + seed[1]);
-		const detail = Math.abs(Math.sin(i * 0.5 + seed[2]) * 0.6 + Math.sin(i * 0.17 + seed[3]) * 0.4);
-		const v = env * (0.45 + 0.55 * detail) * (0.8 + 0.2 * Math.sin(i * 1.7 + seed[4]));
-		return Math.max(0.12, Math.min(1, 0.12 + v * 1.05));
-	};
-
-	/**
-	 * Sizes the bars to a count, keeping those already there; new ones take
-	 * the resting take.
-	 *
-	 * @param {number} count How many bars.
-	 */
-	const resizeBars = (count) => {
-		/**
-		 * One of the bars' arrays at the new length.
-		 *
-		 * @param {Float32Array} from The old values.
-		 * @param {(i: number) => number} fill A new bar's value.
-		 * @returns {Float32Array} The new values.
-		 */
-		const grow = (from, fill) => Float32Array.from({ length: count }, (_, i) => (i < from.length ? from[i] : fill(i)));
-		bars = {
-			cur: grow(bars.cur, (i) => take(i, REST)),
-			tgt: grow(bars.tgt, (i) => take(i, REST)),
-			peak: grow(bars.peak, (i) => Math.min(1, take(i, REST) + 0.06)),
-			hold: grow(bars.hold, () => 0),
-			fall: grow(bars.fall, () => 0),
-		};
-		data = new Uint8Array(count * 4);
-	};
+	/** @type {BarFrame} */
+	const frame = { seed: 0, pointer: [0, 0, 0], play: 0, bars: new Uint8Array(0) };
 
 	/**
 	 * Moves the bars on by a frame: a new take every so often, each bar quick
@@ -693,7 +761,7 @@ export function waveBars(el, config) {
 	 */
 	const stepBars = (now, dt, offset, play, at, heard) => {
 		const { cur, tgt, peak, hold, fall } = bars;
-		if (now - lastTune > every) {
+		if (now - lastTune > every * 1000) {
 			lastTune = now;
 			const seed = Array.from({ length: 5 }, () => Math.random() * 100);
 			for (let i = 0; i < tgt.length; i++) tgt[i] = take(i, seed);
@@ -728,72 +796,162 @@ export function waveBars(el, config) {
 		}
 	};
 
-	/**
-	 * Packs the heights and peak marks into the texture, 16 bits each.
-	 *
-	 * @param {WebGLRenderingContext | WebGL2RenderingContext} gl The context.
-	 */
-	const upload = (gl) => {
-		const { cur, peak } = bars;
-		for (let i = 0; i < cur.length; i++) {
-			pack16(cur[i], data, i * 4);
-			pack16(peak[i], data, i * 4 + 2);
-		}
-		gl.activeTexture(gl.TEXTURE0 + BARS_UNIT);
-		gl.bindTexture(gl.TEXTURE_2D, heights);
-		gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cur.length, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+	return {
+		listen(still) {
+			sound = source && !still ? audioSignal(source) : null;
+			return () => {
+				sound?.stop();
+				sound = null;
+			};
+		},
+		resize(width) {
+			const count = Math.max(8, Math.floor(width / step));
+			/**
+			 * One of the bars' arrays at the new length: those already there keep their values.
+			 *
+			 * @param {Float32Array} old The old values.
+			 * @param {(i: number) => number} fill A new bar's value.
+			 * @returns {Float32Array} The new values.
+			 */
+			const grow = (old, fill) => Float32Array.from({ length: count }, (_, i) => (i < old.length ? old[i] : fill(i)));
+			bars = {
+				cur: grow(bars.cur, (i) => take(i, REST)),
+				tgt: grow(bars.tgt, (i) => take(i, REST)),
+				peak: grow(bars.peak, (i) => Math.min(1, take(i, REST) + 0.06)),
+				hold: grow(bars.hold, () => 0),
+				fall: grow(bars.fall, () => 0),
+			};
+			frame.bars = new Uint8Array(count * 4);
+			return count;
+		},
+		read({ width, height, still }, now, dt) {
+			if (!still) frame.pointer = pointer(dt, width, height);
+			// The playhead: across in about ten seconds, then a pause off the edge;
+			// following a track, where the track is, and from there when it stops.
+			const heard = sound?.read(now, dt) ?? null;
+			const track = heard && heard.progress >= 0 ? heard.progress * width : null;
+			if (track === null && following) start = now - ((head + width * 0.2) / width / 0.1) * 1000;
+			following = track !== null;
+			const sweepAt = (((now - start) / 1000) * 0.1 % 1.4) * width - width * 0.2;
+			head = track === null ? sweepAt : head + (track - head) * (1 - Math.exp(-dt / 0.12));
+			frame.play = !sweep ? -1e5 : still ? width * 0.62 : head;
+			if (!still) stepBars(now, dt, (width - bars.cur.length * step) / 2, frame.play, frame.pointer, heard);
+			for (let i = 0; i < bars.cur.length; i++) {
+				pack16(bars.cur[i], frame.bars, i * 4);
+				pack16(bars.peak[i], frame.bars, i * 4 + 2);
+			}
+			frame.seed = still ? 0 : Math.random() * 100;
+			return frame;
+		},
 	};
+}
+
+/**
+ * Starts signal lines on an element (its first canvas is drawn into).
+ *
+ * @param {HTMLElement} el The element.
+ * @param {SignalLinesConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function signalLines(el, config) {
+	const c = lineSettings(config);
+	const motion = lineMotion(el, c, config.audio);
+	/** @type {WebGLTexture | null} */
+	let waveTexture = null;
+	const { stop } = createStage(el, {
+		fragment: linesFragment(c.lines),
+		scale: isMobileGpu() ? 0.75 : 1,
+		setup(stage) {
+			const { gl, uniform } = stage;
+			gl.uniform1f(uniform('uAmp'), c.amplitude);
+			gl.uniform1f(uniform('uGlow'), c.glow);
+			gl.uniform1f(uniform('uGrain'), c.grain);
+			gl.uniform1f(uniform('uDepth'), c.depth);
+			gl.uniform1f(uniform('uBend'), c.bend);
+			gl.uniform3fv(uniform('uPulseInk'), c.pulse);
+			const freeInk = inkGradient(stage, el, c.colors);
+			const unhear = motion.listen(stage.still);
+			waveTexture = makeTexture(gl, WAVE_UNIT, gl.LINEAR);
+			gl.uniform1i(uniform('uWave'), WAVE_UNIT);
+			return () => {
+				unhear();
+				freeInk();
+				gl.deleteTexture(waveTexture);
+			};
+		},
+		resize({ gl, uniform, canvas }) {
+			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
+		},
+		uniforms({ gl, uniform, canvas, ratio, still }, now, dt) {
+			const f = motion.read({ width: canvas.width / ratio, height: canvas.height / ratio, still }, now, dt);
+			if (f.wave) {
+				gl.activeTexture(gl.TEXTURE0 + WAVE_UNIT);
+				gl.bindTexture(gl.TEXTURE_2D, waveTexture);
+				gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, WAVE_POINTS, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.wave);
+			}
+			gl.uniform1f(uniform('uLive'), f.live);
+			gl.uniform1f(uniform('uLevel'), f.level);
+			gl.uniform1f(uniform('uRatio'), ratio);
+			gl.uniform1f(uniform('uTime'), f.time);
+			gl.uniform1f(uniform('uSeed'), f.seed);
+			gl.uniform3fv(uniform('uPointer'), f.pointer);
+			gl.uniform4fv(uniform('uPulse'), f.pulses);
+		},
+	});
+	return stop;
+}
+
+/**
+ * Starts tuning wave bars on an element (its first canvas is drawn into).
+ *
+ * @param {HTMLElement} el The element.
+ * @param {WaveBarsConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function waveBars(el, config) {
+	const c = barSettings(config);
+	const motion = barMotion(el, c, config.audio);
+	let count = 0;
+	/** @type {WebGLTexture | null} */
+	let heights = null;
 
 	const { stop } = createStage(el, {
 		fragment: BARS_FRAG,
 		setup(stage) {
 			const { gl, uniform } = stage;
-			gl.uniform1f(uniform('uStep'), step);
-			gl.uniform1f(uniform('uBar'), Math.min(step, Math.max(1, config.bar ?? 3)));
-			gl.uniform1f(uniform('uGlow'), Math.min(2, Math.max(0, config.glow ?? 1)));
-			gl.uniform1f(uniform('uGrain'), Math.min(1, Math.max(0, config.grain ?? 0.4)) * 0.45);
-			gl.uniform1f(uniform('uPeaks'), config.peaks === false ? 0 : 1);
+			gl.uniform1f(uniform('uStep'), c.step);
+			gl.uniform1f(uniform('uBar'), c.bar);
+			gl.uniform1f(uniform('uGlow'), c.glow);
+			gl.uniform1f(uniform('uGrain'), c.grain);
+			gl.uniform1f(uniform('uPeaks'), c.peaks ? 1 : 0);
 			gl.uniform1i(uniform('uBars'), BARS_UNIT);
-			const texture = makeTexture(gl, BARS_UNIT, gl.NEAREST);
-			heights = texture;
-			const freeInk = inkGradient(stage, el, startColors(config, BAR_COLORS));
-			sound = listen(stage, config.audio);
+			heights = makeTexture(gl, BARS_UNIT, gl.NEAREST);
+			const freeInk = inkGradient(stage, el, c.colors);
+			const unhear = motion.listen(stage.still);
 			return () => {
-				sound?.stop();
+				unhear();
 				freeInk();
-				gl.deleteTexture(texture);
+				gl.deleteTexture(heights);
 			};
 		},
 		resize({ gl, uniform, canvas, ratio }) {
-			const count = Math.max(8, Math.floor(canvas.width / ratio / step));
-			resizeBars(count);
-			gl.activeTexture(gl.TEXTURE0 + BARS_UNIT);
-			gl.bindTexture(gl.TEXTURE_2D, heights);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, count, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+			count = motion.resize(canvas.width / ratio);
 			gl.uniform1f(uniform('uCount'), count);
 			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, canvas.width / canvas.height));
 		},
 		uniforms({ gl, uniform, canvas, ratio, still }, now, dt) {
-			const w = canvas.width / ratio;
-			const h = canvas.height / ratio;
-			const at = still ? /** @type {[number, number, number]} */ ([0, 0, 0]) : pointer(dt, w, h);
-			// The playhead: across in about ten seconds, then a pause off the edge;
-			// following a track, where the track is, and from there when it stops.
-			const heard = sound?.read(now, dt) ?? null;
-			const track = heard && heard.progress >= 0 ? heard.progress * w : null;
-			if (track === null && following) start = now - ((head + w * 0.2) / w / 0.1) * 1000;
-			following = track !== null;
-			const sweepAt = (((now - start) / 1000) * 0.1 % 1.4) * w - w * 0.2;
-			head = track === null ? sweepAt : head + (track - head) * (1 - Math.exp(-dt / 0.12));
-			const play = config.sweep === false ? -1e5 : still ? w * 0.62 : head;
-			if (!still) stepBars(now, dt, (w - bars.cur.length * step) / 2, play, at, heard);
-			upload(gl);
+			const width = canvas.width / ratio;
+			const height = canvas.height / ratio;
+			const f = motion.read({ width, height, still }, now, dt);
+			gl.activeTexture(gl.TEXTURE0 + BARS_UNIT);
+			gl.bindTexture(gl.TEXTURE_2D, heights);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, count, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.bars);
 			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform1f(uniform('uMax'), h * (config.height ?? 0.34));
-			gl.uniform1f(uniform('uPlay'), play);
-			gl.uniform1f(uniform('uTrail'), w * 0.22);
-			gl.uniform2f(uniform('uScrub'), at[0], at[2] * scrub);
-			gl.uniform1f(uniform('uSeed'), still ? 0 : Math.random() * 100);
+			gl.uniform1f(uniform('uMax'), height * c.height);
+			gl.uniform1f(uniform('uPlay'), f.play);
+			gl.uniform1f(uniform('uTrail'), width * 0.22);
+			gl.uniform2f(uniform('uScrub'), f.pointer[0], f.pointer[2] * c.scrub);
+			gl.uniform1f(uniform('uSeed'), f.seed);
 		},
 	});
 	return stop;

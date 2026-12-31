@@ -30,9 +30,11 @@ import { drawShape, distanceField, blurField } from './shape.js';
 import { parseColor, toOklab, fromOklab } from './color.js';
 import { canHover } from './device.js';
 import { pointerIn } from './pointer.js';
+import { lightVector } from './glass-optics.js';
 import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
 import { frameNow } from './loop.js';
+import { withDefaults } from './settings.js';
 
 /**
  * @typedef {object} GlassGlyphConfig
@@ -220,11 +222,27 @@ void main() {
 }
 `;
 
-/** The default light and tint: acid green, and clear glass. */
-const COLORS = ['#c6ff00', '#ffffff'];
+/** The defaults: clear glass in the right half, lit acid green, on near black. */
+export const GLYPH_DEFAULTS = Object.freeze({
+	area: { x: 0.45, y: 0.05, width: 0.55, height: 0.9 },
+	background: '#050505',
+	refraction: 1,
+	thickness: 0.035,
+	zoom: 1.04,
+	aberration: 0.6,
+	frost: 0,
+	tint: 0.1,
+	highlight: 0.8,
+	fresnel: 0.5,
+	lightAngle: 135,
+	glow: 1,
+	ambient: 0.1,
+	halftone: false,
+	sway: 1,
+});
 
-/** Where the shape sits by default: the right half. */
-const AREA = { x: 0.45, y: 0.05, width: 0.55, height: 0.9 };
+/** The light and the tint when none are given: acid green, and clear glass. */
+const COLORS = ['#c6ff00', '#ffffff'];
 
 /** How far the slab turns on its own, and how much further the pointer can turn it. */
 const SWAY = 0.07;
@@ -236,17 +254,99 @@ const PARALLAX = 0.012;
 /** How much of the light's colour the smoked glass keeps. */
 const SMOKE = 0.8;
 
+/** The finest the shape's field is drawn, in pixels across: it is smooth, so the GPU's filtering does the rest. */
+const FIELD_WIDTH = 640;
+
 /**
- * The light's colour and the colour it takes in the smoked glass: the same
- * lightness, its chroma muted in Oklab.
+ * The colours as the shader takes them, RGB 0–1.
  *
- * @param {string} color The light's colour.
- * @returns {{ glow: import('./color.js').Rgb, glass: import('./color.js').Rgb }} Both, as RGB 0–1.
+ * @typedef {object} GlyphColors
+ * @property {import('./color.js').Rgb} glow The light's.
+ * @property {import('./color.js').Rgb} glass The light's in the smoked glass: the same lightness, its chroma muted in Oklab.
+ * @property {import('./color.js').Rgb} tint The glass's own.
  */
-function lightColors(color) {
-	const glow = parseColor(color);
+
+/**
+ * Works out the colours.
+ *
+ * @param {string[]} colors The light's colour, then the glass's tint (the light's again without one).
+ * @returns {GlyphColors} What the shader takes.
+ */
+export function glyphColors([light, tint = light]) {
+	const glow = parseColor(light);
 	const [L, a, b] = toOklab(glow);
-	return { glow, glass: fromOklab([L, a * SMOKE, b * SMOKE]) };
+	return { glow, glass: fromOklab([L, a * SMOKE, b * SMOKE]), tint: parseColor(tint) };
+}
+
+/**
+ * The colours an effect starts with: its own, its palette's (the first lights the glass, its glint is the tint), or the
+ * defaults.
+ *
+ * @param {GlassGlyphConfig} config The settings.
+ * @returns {GlyphColors} What the shader takes.
+ */
+export function startColors(config) {
+	return glyphColors(pickColors(config, COLORS, (p) => [p.colors[0], p.glint]));
+}
+
+/**
+ * How finely the shape's field is drawn for a canvas.
+ *
+ * @param {{ width: number, height: number }} canvas The canvas, pixels.
+ * @returns {{ width: number, height: number, reach: number }} The field's size in pixels, and how far from the shape's
+ *   edge it reaches in them: well past the bevel.
+ */
+export function glyphFieldSize(canvas) {
+	const width = Math.min(FIELD_WIDTH, canvas.width);
+	return { width, height: Math.max(1, Math.round((width * canvas.height) / canvas.width)), reach: Math.round(width / 12) };
+}
+
+/**
+ * Draws the shape's signed distance, one byte a pixel, rows from the top: 0.5 at its edge, more inside. It is blurred a
+ * little, so the edges' slope is smooth.
+ *
+ * @param {GlassGlyphConfig} config The settings.
+ * @param {ReturnType<typeof glyphFieldSize>} size How finely.
+ * @returns {Promise<Uint8Array>} The field.
+ * @throws {Error} When the shape's image cannot be loaded.
+ */
+export async function glyphField(config, { width, height, reach }) {
+	const { text, font, src, area = GLYPH_DEFAULTS.area } = config;
+	const mask = await drawShape({ text, font, src, area, padding: 0.06 }, width, height);
+	return blurField(distanceField(mask, reach), width, height, width / 200);
+}
+
+/**
+ * How the slab turns: slowly on its own, and away from the pointer, showing the wall on its side; the light behind it
+ * shifts a touch with the pointer.
+ *
+ * @param {HTMLElement} el The element the pointer is followed over.
+ * @param {GlassGlyphConfig} config The settings.
+ * @returns {(seconds: number | null) => { tilt: [number, number], cross: [number, number] }} Moves it on a frame, given the
+ *   seconds since it started (null for a still frame, held where the slab is turned a little so its walls show): the
+ *   slab's lean, right and up, and where the beams cross, 0–1 from the bottom left.
+ */
+export function glyphMotion(el, config) {
+	const area = config.area ?? GLYPH_DEFAULTS.area;
+	const sway = config.sway ?? GLYPH_DEFAULTS.sway;
+	const cross = { x: config.light?.x ?? area.x + area.width * 0.42, y: 1 - (config.light?.y ?? area.y + area.height * 0.6) };
+	const tilt = { x: 0, y: 0 };
+	const shift = { x: 0, y: 0 };
+	return (seconds) => {
+		const p = seconds !== null && canHover() ? pointerIn(el) : null;
+		const t = seconds ?? 7;
+		const lean = p?.inside ? { x: (0.5 - p.x) * 2, y: (0.5 - p.y) * 2 } : { x: 0, y: 0 };
+		const goal = {
+			x: (Math.sin(t * 0.31) * 0.7 + Math.sin(t * 0.13 + 2) * 0.3) * SWAY + lean.x * LEAN,
+			y: (Math.sin(t * 0.23 + 1.3) * 0.7 + Math.sin(t * 0.11) * 0.3) * SWAY * 0.7 + lean.y * LEAN * 0.6,
+		};
+		const ease = seconds === null ? 1 : 0.04;
+		tilt.x += (goal.x * sway - tilt.x) * ease;
+		tilt.y += (goal.y * sway - tilt.y) * ease;
+		shift.x += (-lean.x * PARALLAX - shift.x) * ease;
+		shift.y += (-lean.y * PARALLAX - shift.y) * ease;
+		return { tilt: [tilt.x, tilt.y], cross: [cross.x + shift.x, cross.y + shift.y] };
+	};
 }
 
 /**
@@ -257,15 +357,10 @@ function lightColors(color) {
  * @returns {() => void} Stops it.
  */
 export function glassGlyph(el, config) {
-	let colors = pickColors(config, COLORS, (p) => [p.colors[0], p.glint]);
-	let lit = lightColors(colors[0]);
+	const c = withDefaults(GLYPH_DEFAULTS, config);
+	let colors = startColors(config);
 	const start = frameNow();
-	const area = config.area ?? AREA;
-	// The light's crossing, 0–1 with y up as the shader has it.
-	const cross = { x: config.light?.x ?? area.x + area.width * 0.42, y: 1 - (config.light?.y ?? area.y + area.height * 0.6) };
-	const sway = config.sway ?? 1;
-	const tilt = { x: 0, y: 0 };
-	const shift = { x: 0, y: 0 };
+	const motion = glyphMotion(el, config);
 	/** Bumped on each resize, so a slow shape drawn for an old size is dropped. */
 	let generation = 0;
 
@@ -274,20 +369,19 @@ export function glassGlyph(el, config) {
 		alpha: false,
 		setup({ gl, uniform }) {
 			gl.uniform1i(uniform('uSdf'), 0);
-			gl.uniform1f(uniform('uRefraction'), config.refraction ?? 1);
-			gl.uniform1f(uniform('uBevel'), config.thickness ?? 0.035);
-			gl.uniform1f(uniform('uZoom'), config.zoom ?? 1.04);
-			gl.uniform1f(uniform('uAberration'), config.aberration ?? 0.6);
-			gl.uniform1f(uniform('uFrost'), config.frost ?? 0);
-			gl.uniform1f(uniform('uTintAmount'), config.tint ?? 0.1);
-			gl.uniform1f(uniform('uHighlight'), config.highlight ?? 0.8);
-			gl.uniform1f(uniform('uFresnel'), config.fresnel ?? 0.5);
-			gl.uniform1f(uniform('uGlowAmount'), config.glow ?? 1);
-			gl.uniform1f(uniform('uAmbient'), config.ambient ?? 0.1);
-			gl.uniform1f(uniform('uHalftone'), config.halftone ? 1 : 0);
-			const angle = ((config.lightAngle ?? 135) * Math.PI) / 180;
-			gl.uniform2f(uniform('uLightDir'), Math.cos(angle), Math.sin(angle));
-			gl.uniform3fv(uniform('uGround'), parseColor(config.background ?? '#050505'));
+			gl.uniform1f(uniform('uRefraction'), c.refraction);
+			gl.uniform1f(uniform('uBevel'), c.thickness);
+			gl.uniform1f(uniform('uZoom'), c.zoom);
+			gl.uniform1f(uniform('uAberration'), c.aberration);
+			gl.uniform1f(uniform('uFrost'), c.frost);
+			gl.uniform1f(uniform('uTintAmount'), c.tint);
+			gl.uniform1f(uniform('uHighlight'), c.highlight);
+			gl.uniform1f(uniform('uFresnel'), c.fresnel);
+			gl.uniform1f(uniform('uGlowAmount'), c.glow);
+			gl.uniform1f(uniform('uAmbient'), c.ambient);
+			gl.uniform1f(uniform('uHalftone'), c.halftone ? 1 : 0);
+			gl.uniform2fv(uniform('uLightDir'), lightVector(c.lightAngle));
+			gl.uniform3fv(uniform('uGround'), parseColor(c.background));
 			const texture = gl.createTexture();
 			gl.activeTexture(gl.TEXTURE0);
 			gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -299,54 +393,36 @@ export function glassGlyph(el, config) {
 			gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 1, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array([0]));
 		},
 		resize({ gl, uniform, canvas }) {
-			// The field at up to 640 px across: it is smooth, so the GPU's filtering does the rest.
-			const width = Math.min(640, canvas.width);
-			const height = Math.max(1, Math.round((width * canvas.height) / canvas.width));
+			const size = glyphFieldSize(canvas);
+			const { width, height, reach } = size;
 			const mine = ++generation;
-			drawShape({ text: config.text, font: config.font, src: config.src, area, padding: 0.06 }, width, height)
-				.then((mask) => {
+			glyphField(config, size)
+				.then((sdf) => {
 					if (mine !== generation) return;
-					// Reaching well past the bevel, blurred a little so the edges' slope is smooth.
-					const spread = Math.round(width / 12);
-					const sdf = blurField(distanceField(mask, spread), width, height, width / 200);
 					gl.activeTexture(gl.TEXTURE0);
 					gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 					gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, width, height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, sdf);
 					gl.useProgram(stage?.program ?? null);
 					gl.uniform2f(uniform('uSdfTexel'), 1 / width, 1 / height);
 					// The field's reach, in heights of the canvas.
-					gl.uniform1f(uniform('uSpread'), spread / height);
+					gl.uniform1f(uniform('uSpread'), reach / height);
 					if (stage?.still) stage.redraw();
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
 		},
 		uniforms({ gl, uniform, still }, now) {
-			const p = !still && canHover() ? pointerIn(el) : null;
-			// A still frame is held at a moment where the slab is turned a little, so its walls show.
-			const t = still ? 7 : (now - start) / 1000;
-			// The slab turns slowly on its own, and leans away from the pointer, showing the wall on its side.
-			const lean = p?.inside ? { x: (0.5 - p.x) * 2, y: (0.5 - p.y) * 2 } : { x: 0, y: 0 };
-			const goal = {
-				x: (Math.sin(t * 0.31) * 0.7 + Math.sin(t * 0.13 + 2) * 0.3) * SWAY + lean.x * LEAN,
-				y: (Math.sin(t * 0.23 + 1.3) * 0.7 + Math.sin(t * 0.11) * 0.3) * SWAY * 0.7 + lean.y * LEAN * 0.6,
-			};
-			const ease = still ? 1 : 0.04;
-			tilt.x += (goal.x * sway - tilt.x) * ease;
-			tilt.y += (goal.y * sway - tilt.y) * ease;
-			shift.x += (-lean.x * PARALLAX - shift.x) * ease;
-			shift.y += (-lean.y * PARALLAX - shift.y) * ease;
-			gl.uniform2f(uniform('uTilt'), tilt.x, tilt.y);
-			gl.uniform2f(uniform('uCross'), cross.x + shift.x, cross.y + shift.y);
-			gl.uniform3fv(uniform('uGlow'), lit.glow);
-			gl.uniform3fv(uniform('uGlass'), lit.glass);
-			gl.uniform3fv(uniform('uTint'), parseColor(colors[1] ?? colors[0]));
+			const { tilt, cross } = motion(still ? null : (now - start) / 1000);
+			gl.uniform2fv(uniform('uTilt'), tilt);
+			gl.uniform2fv(uniform('uCross'), cross);
+			gl.uniform3fv(uniform('uGlow'), colors.glow);
+			gl.uniform3fv(uniform('uGlass'), colors.glass);
+			gl.uniform3fv(uniform('uTint'), colors.tint);
 		},
 	});
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		colors = next.colors;
-		lit = lightColors(colors[0]);
+		colors = glyphColors(next.colors);
 		if (stage.still) stage.redraw();
 	});
 	return () => {

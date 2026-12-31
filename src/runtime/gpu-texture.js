@@ -35,7 +35,7 @@ const HALVE = `
  * Puts a picture on the GPU.
  *
  * @param {import('./gpu.js').Gpu} gpu The device.
- * @param {HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | ImageBitmap | OffscreenCanvas} source The picture, loaded.
+ * @param {HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | ImageBitmap | OffscreenCanvas} source The picture, loaded (an SVG with a width and height of its own).
  * @param {{ mipmap?: boolean }} [options] `mipmap` for a picture drawn much smaller than it is, or read with a bias.
  * @returns {Promise<Picture>} It.
  */
@@ -43,16 +43,23 @@ export async function gpuImage(gpu, source, { mipmap = false } = {}) {
 	const { device } = gpu;
 	const width = 'naturalWidth' in source ? source.naturalWidth : 'videoWidth' in source ? source.videoWidth : source.width;
 	const height = 'naturalHeight' in source ? source.naturalHeight : 'videoHeight' in source ? source.videoHeight : source.height;
+	// Safari copies a picture some time after it is asked to, and by then an image element's pixels may have made way for
+	// another picture's. So an element is decoded into a copy of its own, kept until the GPU has done its work.
+	const bitmap = 'naturalWidth' in source ? await createImageBitmap(source, { premultiplyAlpha: 'none' }) : null;
 	const levels = mipmap ? 1 + Math.floor(Math.log2(Math.max(width, height))) : 1;
+	const halve = levels > 1 ? await halver(gpu) : null;
+	// made only now that nothing slow is left to wait for: an effect stopped meanwhile has nothing to free
 	const texture = device.createTexture({
 		size: [width, height],
 		format: FORMAT,
 		mipLevelCount: levels,
 		usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
 	});
-	// straight (not premultiplied) colour, as WebGL's texImage2D gives by default
-	device.queue.copyExternalImageToTexture({ source }, { texture }, [width, height]);
-	if (levels > 1) await halve(gpu, texture, levels);
+	// straight (not premultiplied) colour
+	device.queue.copyExternalImageToTexture({ source: bitmap ?? source }, { texture }, [width, height]);
+	halve?.(texture, levels);
+	await device.queue.onSubmittedWorkDone();
+	bitmap?.close();
 	return { view: texture.createView(), width, height, destroy: () => texture.destroy() };
 }
 
@@ -97,26 +104,28 @@ export function gpuBytes(gpu, { channels = 4 } = {}) {
 }
 
 /**
- * Fills a texture's mipmaps from its full size.
+ * Gets ready to fill a texture's mipmaps from its full size.
  *
  * @param {import('./gpu.js').Gpu} gpu The device.
- * @param {GPUTexture} texture The texture, its first level drawn.
- * @param {number} levels How many levels it has.
+ * @returns {Promise<(texture: GPUTexture, levels: number) => void>} Fills them, once: the texture, its first level
+ *   drawn, and how many levels it has.
  */
-async function halve(gpu, texture, levels) {
+async function halver(gpu) {
 	const pass = await createPass(gpu, { code: HALVE, uniforms: { share: 'vec2f' }, textures: { last: 'linear' }, format: FORMAT });
-	/** One level by itself. */
-	const level = (/** @type {number} */ i) => texture.createView({ baseMipLevel: i, mipLevelCount: 1 });
-	gpu.run((encoder) => {
-		for (let i = 1; i < levels; i++) {
-			/** A side's length at a level over its length at the one before. */
-			const share = (/** @type {number} */ side) => Math.max(1, side >> i) / Math.max(1, side >> (i - 1));
-			pass.set({ share: [share(texture.width), share(texture.height)] });
-			pass.bind({ last: level(i - 1) });
-			const render = onto(encoder, level(i));
-			pass.draw(render);
-			render.end();
-		}
-	});
-	pass.destroy();
+	return (texture, levels) => {
+		/** One level by itself. */
+		const level = (/** @type {number} */ i) => texture.createView({ baseMipLevel: i, mipLevelCount: 1 });
+		gpu.run((encoder) => {
+			for (let i = 1; i < levels; i++) {
+				/** A side's length at a level over its length at the one before. */
+				const share = (/** @type {number} */ side) => Math.max(1, side >> i) / Math.max(1, side >> (i - 1));
+				pass.set({ share: [share(texture.width), share(texture.height)] });
+				pass.bind({ last: level(i - 1) });
+				const render = onto(encoder, level(i));
+				pass.draw(render);
+				render.end();
+			}
+		});
+		pass.destroy();
+	};
 }

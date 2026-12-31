@@ -65,6 +65,27 @@ export interface GlassStackConfig {
 	dispersion?: number;
 }
 
+/** The settings when none are given. */
+export declare const STACK_DEFAULTS: Readonly<Required<Omit<GlassStackConfig, 'src' | 'text' | 'font' | 'area' | 'form' | 'backdrop'>>>;
+
+/** The most slices. */
+export declare const MAX_SLICES: number;
+
+/** The settings, filled in: the defaults, a whole number of slices in range, and at least two colours. */
+export type StackSettings = typeof STACK_DEFAULTS & GlassStackConfig;
+
+/** Fills the settings in. */
+export declare function stackSettings(config: GlassStackConfig): StackSettings;
+
+/** Slices the logo for a box `edge` pixels across: how many columns, and the bytes of the shader's texture, a row a slice (`runsTexture`). */
+export declare function stackRuns(settings: StackSettings, edge: number): Promise<{ width: number; bytes: Uint8Array }>;
+
+/** How far each disc has grown `seconds` in (null for a still frame), the top one first: 0 none to 1 whole, a little over while it settles. */
+export declare function stackGrowth(settings: StackSettings, seconds: number | null): number[];
+
+/** How the stack leans, on its own and toward the pointer over `el`: a function that moves it on a frame, given the seconds in (null for a still frame), and gives the lean, right and up. */
+export declare function stackLean(el: HTMLElement, settings: Pick<StackSettings, 'sway' | 'tilt'>): (seconds: number | null) => { x: number; y: number };
+
 /** The tint of each slice: the colours as a gradient from the top slice to the bottom one, blended in Oklab (RGB 0–1). */
 export declare function sliceTints(colors: string[], slices: number): Array<[number, number, number]>;
 

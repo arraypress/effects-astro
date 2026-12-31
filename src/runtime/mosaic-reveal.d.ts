@@ -24,11 +24,62 @@ export interface MosaicRevealConfig {
 	reducedMotion?: 'fade' | 'swap';
 }
 
+/** The settings when none are given, the glow's colours aside. */
+export declare const MOSAIC_DEFAULTS: Readonly<Required<Omit<MosaicRevealConfig, 'colors' | 'palette'>>>;
+
+/** The shader's number for each transition. */
+export declare const MODES: Readonly<Record<MosaicTransition, number>>;
+
 /** The tile grid for a box: `tiles` across its longer side, square tiles along the shorter, at least one. */
 export function tileGrid(tiles: number, aspect: number): [number, number];
 
-/** The dissolve's outer and core colours in Oklab, six channels for `uGlow`; one colour serves as both. */
+/** The dissolve's outer and core colours in Oklab, six channels; one colour serves as both. */
 export function glowUniform(colors: string[]): Float32Array;
+
+/** What draws a change: the pictures on the GPU, kept as `P`, and the canvas. */
+export interface Painter<P> {
+	/** Puts a picture on the GPU. */
+	load(img: HTMLImageElement): P | Promise<P>;
+	/** Lets go of one. */
+	free(picture: P): void;
+	/** Draws what `change()` gives now. */
+	redraw(): void;
+	/** Puts the canvas away for good. */
+	retire(): void;
+}
+
+/** What there is to draw at a moment: a change part way, or the picture on show (as both `from` and `to`, at progress 0). */
+export interface Change<P> {
+	/** The picture going. */
+	from: P;
+	/** The picture coming in. */
+	to: P;
+	/** The first's width over its height. */
+	fromAspect: number;
+	/** The second's. */
+	toAspect: number;
+	/** How far through, 0–1. */
+	progress: number;
+	/** Which way it goes. */
+	dir: 1 | -1;
+	/** What this change's chances are taken from. */
+	seed: number;
+	/** The dissolve's glow (`glowUniform`). */
+	glow: Float32Array;
+}
+
+/** The slideshow behind the effect: which picture is on show, its `<img>` elements, the pictures on the GPU and how far a change has got. */
+export declare function mosaicShow<P>(
+	el: HTMLElement,
+	config: MosaicRevealConfig,
+): {
+	/** Hands over what draws, or null when it has gone: the image elements crossfade until there is one again. */
+	paint(next: Painter<P> | null): void;
+	/** What to draw now; null while there is nothing. */
+	change(): Change<P> | null;
+	/** Ends it all. */
+	stop(): void;
+};
 
 /** Starts a mosaic slideshow on `el`'s `img[data-slide]` pictures. Returns a function that stops it. */
 export function mosaicReveal(el: HTMLElement, config: MosaicRevealConfig): () => void;

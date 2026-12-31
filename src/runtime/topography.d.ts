@@ -27,6 +27,15 @@ export interface TopographyConfig {
 	quiet?: { x?: number; y?: number; radius?: number; depth?: number } | null;
 }
 
+/** The settings when none are given. */
+export declare const TOPOGRAPHY_DEFAULTS: Readonly<Required<Omit<TopographyConfig, 'colors' | 'palette' | 'quiet'>>>;
+
+/** The lines' colour when none is given. */
+export declare const COLORS: string[];
+
+/** Index lines' width over the fine lines'. */
+export declare const MAJOR_WIDTH: number;
+
 /** The lattice's size: random values on a square this many cells a side, repeating. */
 export const LATTICE: number;
 
@@ -66,6 +75,60 @@ export function digitsOf(value: number): [number, number, number, number];
 
 /** Point `i` (from 1) of the Halton sequence in bases 2 and 3, in a 0–1 square. */
 export function halton(i: number): [number, number];
+
+/** The digits 0–9 side by side, for the shader to cut the numbers from. */
+export interface DigitStrip {
+	/** The strip's width, px. */
+	width: number;
+	/** Its height, px. */
+	height: number;
+	/** Its coverage, one byte a pixel, rows from the top. */
+	ink: Uint8Array;
+	/** One digit's cell, px. */
+	cell: [number, number];
+}
+
+/** Draws the digits for a pixel ratio. */
+export function digitStrip(ratio: number): DigitStrip;
+
+/** A number on the map, as the shader takes it. */
+export interface Elevation {
+	/** Its middle, device px from the bottom left, and the way the type runs, a unit vector. */
+	at: number[];
+	/** Its digits (`digitsOf`). */
+	digits: number[];
+	/** How far it has faded in, 0–1. */
+	alpha: number;
+	/** How many digits it has. */
+	count: number;
+}
+
+/** The land on one element: what stays as it is, and what moves. */
+export interface Survey {
+	/** Lattice cells a uv unit for the largest octave. */
+	zoom: number;
+	/** Lines a unit of height. */
+	levels: number;
+	/** Every how many lines an index line comes; 0 for none. */
+	major: number;
+	/** How high the pointer's mound is, units of height. */
+	rise: number;
+	/** Whether nothing in it ever moves. */
+	still: boolean;
+	/** The land's random values (`latticeData`). */
+	lattice: Uint8Array;
+	/** How far each octave has drifted (`driftAt`). */
+	drift(): Float32Array;
+	/** The pointer's mound: where it is (uv), how strong (0–1) and how wide. */
+	pointer(): [number, number, number, number];
+	/** Moves the land on by `dt` seconds, and the mound after the pointer. */
+	step(aspect: number, dt: number): void;
+	/** Moves the numbers with their lines on a canvas this wide over its height and `px` device px high, a digit's cell given; `dt` 0 settles them at once. */
+	place(aspect: number, px: number, cell: [number, number], dt: number): Elevation[];
+}
+
+/** Surveys the land for an element: its clock, the mound under the pointer and the numbers on its lines. */
+export function survey(el: HTMLElement, config: TopographyConfig): Survey;
 
 /** Starts the topography in `el`'s canvas. Returns a function that stops it. */
 export function topography(el: HTMLElement, config: TopographyConfig): () => void;

@@ -38,8 +38,14 @@ import { frameNow } from './loop.js';
  * @property {string} [palette] A shared palette by name (PALETTES; any case), when there are no `colors`.
  */
 
+/**
+ * The settings when none are given.
+ *
+ * @type {Readonly<Required<Omit<RainOnGlassConfig, 'src' | 'colors' | 'palette'>>>}
+ */
+export const RAIN_DEFAULTS = Object.freeze({ rain: 0.6, blur: 0.6, fog: 0.5, speed: 1, interactive: true, tint: '#a3b8cc', bokeh: 0.6 });
 /** CSS pixels to a unit of glass, the scale the drops are sized in. */
-const UNIT = 720;
+export const UNIT = 720;
 /** Seconds into the rain the first frame is, so it opens mid-shower; and the moment the still frame shows. */
 const OPENING = 40;
 /** The wiping brush's radius, CSS pixels. */
@@ -52,6 +58,71 @@ const WIPE_CELLS = 96;
 const LARGEST = 2560;
 
 /**
+ * The settings with the defaults in, the shares held to 0–1.
+ *
+ * @param {RainOnGlassConfig} config The settings given.
+ * @returns {typeof RAIN_DEFAULTS & RainOnGlassConfig} The settings to draw with.
+ */
+export function rainSettings(config) {
+	const d = RAIN_DEFAULTS;
+	return {
+		...config,
+		rain: clamp01(config.rain ?? d.rain),
+		blur: clamp01(config.blur ?? d.blur),
+		fog: clamp01(config.fog ?? d.fog),
+		speed: config.speed ?? d.speed,
+		interactive: config.interactive ?? d.interactive,
+		tint: config.tint ?? d.tint,
+		bokeh: clamp01(config.bokeh ?? d.bokeh),
+	};
+}
+
+/**
+ * What moves on the glass, apart from the drops themselves.
+ *
+ * @typedef {object} Pane
+ * @property {(canvas: { width: number, height: number }) => import('./rain-on-glass/wipe.js').Wipe} refog Fogs all of
+ *   it, for a canvas of a new size; gives the new grid of where it is wiped.
+ * @property {(dt: number, still: boolean) => boolean} step Wipes it where the pointer has been and lets the fog back over
+ *   `dt` seconds; true when the grid changed.
+ * @property {(dt: number, still: boolean) => number} fade Fades the picture in over `dt` seconds (at once for a still
+ *   frame); gives how far in it is, 0–1, eased.
+ * @property {(now: number, still: boolean) => number} time The rain's clock at a frame's time (ms), seconds.
+ */
+
+/**
+ * Watches the glass in an element.
+ *
+ * @param {HTMLElement} el The element.
+ * @param {ReturnType<typeof rainSettings>} settings The settings, filled in.
+ * @returns {Pane} The glass.
+ */
+export function rainPane(el, { interactive, speed }) {
+	const strokes = trail(el, { step: 0.01, max: 24 });
+	const start = frameNow();
+	let wipe = createWipe(1, 1);
+	let shown = 0;
+	return {
+		refog({ width, height }) {
+			wipe = createWipe(WIPE_CELLS, Math.min(240, Math.max(12, Math.round((WIPE_CELLS * height) / width))));
+			return wipe;
+		},
+		step(dt, still) {
+			if (interactive && !still) {
+				const radius = BRUSH / Math.max(1, el.clientHeight);
+				for (const p of strokes.read(dt)) wipe.stamp(p.x, p.y, radius);
+			}
+			return wipe.settle(dt);
+		},
+		fade(dt, still) {
+			shown = still ? 1 : Math.min(1, shown + dt / FADE);
+			return shown * shown * (3 - 2 * shown);
+		},
+		time: (now, still) => OPENING + (still ? 0 : ((now - start) / 1000) * speed),
+	};
+}
+
+/**
  * Starts rain on glass on an element: a canvas inside it, filling it.
  *
  * @param {HTMLElement} el The element (its first canvas is drawn into).
@@ -59,13 +130,9 @@ const LARGEST = 2560;
  * @returns {() => void} Stops it.
  */
 export function rainOnGlass(el, config) {
-	const speed = config.speed ?? 1;
-	const blur = clamp01(config.blur ?? 0.6);
-	const bokeh = clamp01(config.bokeh ?? 0.6);
-	const interactive = config.interactive ?? true;
+	const c = rainSettings(config);
+	const pane = rainPane(el, c);
 	let colors = pickColors(config, []);
-	const strokes = trail(el, { step: 0.01, max: 24 });
-	const start = frameNow();
 	/** @type {HTMLImageElement | null} */
 	let photo = null;
 	/** @type {WebGLTexture | null} */
@@ -74,8 +141,8 @@ export function rainOnGlass(el, config) {
 	let photoTexture = null;
 	/** @type {WebGLTexture | null} */
 	let wipeTexture = null;
+	/** Where the glass is wiped. */
 	let wipe = createWipe(1, 1);
-	let shown = 0;
 	let stopped = false;
 
 	const { stage, stop } = createStage(el, {
@@ -84,10 +151,10 @@ export function rainOnGlass(el, config) {
 			gl.uniform1i(uniform('uPhoto'), 0);
 			gl.uniform1i(uniform('uSoft'), 1);
 			gl.uniform1i(uniform('uWipe'), 2);
-			gl.uniform1f(uniform('uRain'), clamp01(config.rain ?? 0.6));
-			gl.uniform1f(uniform('uFog'), clamp01(config.fog ?? 0.5));
-			gl.uniform1f(uniform('uClearBias'), 0.5 + blur * 1.5);
-			gl.uniform3fv(uniform('uTint'), parseColor(config.tint ?? '#a3b8cc'));
+			gl.uniform1f(uniform('uRain'), c.rain);
+			gl.uniform1f(uniform('uFog'), c.fog);
+			gl.uniform1f(uniform('uClearBias'), 0.5 + c.blur * 1.5);
+			gl.uniform3fv(uniform('uTint'), parseColor(c.tint));
 			gl.activeTexture(gl.TEXTURE2);
 			wipeTexture = gl.createTexture();
 			gl.bindTexture(gl.TEXTURE_2D, wipeTexture);
@@ -100,22 +167,15 @@ export function rainOnGlass(el, config) {
 		resize(s) {
 			s.gl.uniform1f(s.uniform('uUnit'), s.ratio * UNIT);
 			fit(s);
-			// A fresh, fogged wipe grid in the canvas's proportions.
-			wipe = createWipe(WIPE_CELLS, Math.min(240, Math.max(12, Math.round((WIPE_CELLS * s.canvas.height) / s.canvas.width))));
+			wipe = pane.refog(s.canvas);
 			upload(s.gl, true);
 		},
 		uniforms({ gl, uniform, still }, now, dt) {
-			if (photo && shown < 1) {
-				shown = still ? 1 : Math.min(1, shown + dt / FADE);
-				if (shown === 1) el.dataset.drawn = '';
-			}
-			if (interactive && !still) {
-				const radius = BRUSH / Math.max(1, el.clientHeight);
-				for (const p of strokes.read(dt)) wipe.stamp(p.x, p.y, radius);
-			}
-			if (wipe.settle(dt)) upload(gl, false);
-			gl.uniform1f(uniform('uTime'), OPENING + (still ? 0 : ((now - start) / 1000) * speed));
-			gl.uniform1f(uniform('uShow'), shown * shown * (3 - 2 * shown));
+			const show = photo ? pane.fade(dt, still) : 0;
+			if (show === 1) el.dataset.drawn = '';
+			if (pane.step(dt, still)) upload(gl, false);
+			gl.uniform1f(uniform('uTime'), pane.time(now, still));
+			gl.uniform1f(uniform('uShow'), show);
 		},
 	});
 	if (!stage) return stop;
@@ -151,7 +211,7 @@ export function rainOnGlass(el, config) {
 		if (!photo) return;
 		gl.activeTexture(gl.TEXTURE1);
 		gl.deleteTexture(softTexture);
-		softTexture = imageTexture(gl, backdrop(photo, { blur, bokeh, colors }));
+		softTexture = imageTexture(gl, backdrop(photo, { ...c, colors }));
 	}
 
 	loadImage(config.src)
@@ -159,7 +219,7 @@ export function rainOnGlass(el, config) {
 			if (stopped) return;
 			photo = img;
 			gl.activeTexture(gl.TEXTURE0);
-			photoTexture = imageTexture(gl, within(img, Math.min(LARGEST, gl.getParameter(gl.MAX_TEXTURE_SIZE))), { mipmap: true });
+			photoTexture = imageTexture(gl, photoCopy(img), { mipmap: true });
 			soften();
 			fit(stage);
 			if (stage.still) stage.redraw();
@@ -183,20 +243,18 @@ export function rainOnGlass(el, config) {
 }
 
 /**
- * A picture no larger than `largest` on either side: itself, or a copy
- * scaled down on a canvas.
+ * The photo as it is put on the GPU: itself, or a copy scaled down on a canvas when it is larger than any screen needs.
  *
- * @param {HTMLImageElement} img The picture.
- * @param {number} largest The most pixels a side may have.
+ * @param {HTMLImageElement} photo The photo.
  * @returns {HTMLImageElement | HTMLCanvasElement} It, or its smaller copy.
  */
-function within(img, largest) {
-	const scale = largest / Math.max(img.width, img.height);
-	if (scale >= 1) return img;
+export function photoCopy(photo) {
+	const scale = LARGEST / Math.max(photo.width, photo.height);
+	if (scale >= 1) return photo;
 	const canvas = document.createElement('canvas');
-	canvas.width = Math.round(img.width * scale);
-	canvas.height = Math.round(img.height * scale);
-	canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+	canvas.width = Math.round(photo.width * scale);
+	canvas.height = Math.round(photo.height * scale);
+	canvas.getContext('2d')?.drawImage(photo, 0, 0, canvas.width, canvas.height);
 	return canvas;
 }
 

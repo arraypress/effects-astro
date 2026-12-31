@@ -28,7 +28,7 @@ import { loadImage, imageTexture, coverScale } from './image.js';
 import { frameNow } from './loop.js';
 
 /** The most plates. */
-const MAX_PLATES = 4;
+export const MAX_PLATES = 4;
 
 const FRAG = `
 precision highp float;
@@ -139,8 +139,12 @@ void main() {
 }
 `;
 
-/** The defaults: three plates of clear glass with a green-blue edge, over the ground. */
-const DEFAULTS = Object.freeze({
+/**
+ * The defaults: three plates of clear glass with a green-blue edge, over the ground.
+ *
+ * @type {Readonly<Required<Omit<import('./glass-plates.js').GlassPlatesConfig, 'src' | 'text' | 'font' | 'area' | 'backdrop'>>>}
+ */
+export const PLATE_DEFAULTS = Object.freeze({
 	colors: ['#E8F6FF', '#CFEAF7', '#B6DCF0'],
 	edge: '#5FD6B8',
 	background: '#0b0b0b',
@@ -165,13 +169,55 @@ const DEFAULTS = Object.freeze({
 });
 
 /** The logo's field, in pixels across. */
-const FIELD = 360;
+export const PLATE_FIELD = 360;
 
-/** Hermite ease, 0–1. */
+/** How far from the logo's edge its field reaches, in the field's pixels, and as a share of its box. */
+const FIELD_REACH = Math.round(PLATE_FIELD / 9);
+export const PLATE_FIELD_SPREAD = FIELD_REACH / PLATE_FIELD;
+
+/**
+ * Draws the logo's signed distance, one byte a pixel, rows from the top: 0.5 at its edge, more inside,
+ * `PLATE_FIELD_SPREAD` of the box to either end.
+ *
+ * @param {import('./glass-plates.js').GlassPlatesConfig} config The settings.
+ * @returns {Promise<Uint8Array>} The field, `PLATE_FIELD` pixels square.
+ * @throws {Error} When the logo's image cannot be loaded.
+ */
+export async function plateField(config) {
+	const mask = await drawShape({ text: config.text, font: config.font, src: config.src, padding: 0 }, PLATE_FIELD, PLATE_FIELD);
+	return blurField(distanceField(mask, FIELD_REACH), PLATE_FIELD, PLATE_FIELD, PLATE_FIELD / 200);
+}
+
+/**
+ * Hermite ease.
+ *
+ * @param {number} x How far along, clamped to 0–1.
+ * @returns {number} It, eased, 0–1.
+ */
 const ease = (x) => {
 	const t = Math.min(1, Math.max(0, x));
 	return t * t * (3 - 2 * t);
 };
+
+/**
+ * Where the plates and the light are at a moment: the plates slide apart from one, then both drift slowly, so the
+ * refraction shifts.
+ *
+ * @param {typeof PLATE_DEFAULTS} settings The settings, filled with the defaults.
+ * @param {number | null} seconds Seconds since it started; null for a still frame, the plates apart.
+ * @returns {{ step: [number, number], light: [number, number] }} The step from each plate to the one before it, in shares
+ *   of the box, and where the light comes from, a unit vector; both y up.
+ */
+export function plateMotion(settings, seconds) {
+	const { spread, drift, lightAngle, intro, introDuration, delay } = settings;
+	const apart = seconds === null || !intro ? 1 : ease((seconds - delay) / introDuration);
+	const t = seconds ?? 0;
+	const sway = seconds === null ? 0 : Math.sin(t * 0.31) * 0.35 + Math.sin(t * 0.17 + 1.2) * 0.2;
+	const k = spread * apart * (1 + sway * 0.25 * drift);
+	// each plate down and across from the one behind
+	const turn = -0.785 + Math.sin(t * 0.23) * 0.18 * drift;
+	return { step: [k * Math.cos(turn), k * Math.sin(turn)], light: lightVector(lightAngle + Math.sin(t * 0.2) * 14 * drift) };
+}
 
 /**
  * The plates' tints: the colours as a gradient from the back plate to the front one, blended in Oklab.
@@ -181,7 +227,7 @@ const ease = (x) => {
  * @returns {Array<[number, number, number]>} RGB 0–1, a plate each.
  */
 export function plateTints(colors, plates) {
-	const rgb = (colors?.length ? colors : DEFAULTS.colors).map(parseColor);
+	const rgb = (colors?.length ? colors : PLATE_DEFAULTS.colors).map(parseColor);
 	return Array.from({ length: plates }, (_, i) => {
 		const x = (plates > 1 ? i / (plates - 1) : 0) * (rgb.length - 1);
 		const a = Math.min(Math.floor(x), rgb.length - 1);
@@ -212,7 +258,7 @@ export function plateOffset(k, n, spread) {
  * @returns {() => void} Stops it.
  */
 export function glassPlates(el, config) {
-	const c = { ...DEFAULTS, ...config };
+	const c = { ...PLATE_DEFAULTS, ...config };
 	const plates = Math.max(2, Math.min(MAX_PLATES, Math.round(c.plates)));
 	const tints = plateTints(c.colors, plates);
 	const tintArray = new Float32Array(MAX_PLATES * 3);
@@ -273,31 +319,23 @@ export function glassPlates(el, config) {
 			// the edge shows down and across from each face, as glass seen from a little above and to the left
 			gl.uniform2f(uniform('uSide'), -c.thickness * box * 0.55, c.thickness * box);
 			const mine = ++generation;
-			drawShape({ text: c.text, font: c.font, src: c.src, padding: 0 }, FIELD, FIELD)
-				.then((mask) => {
+			plateField(c)
+				.then((field) => {
 					if (mine !== generation || !stage) return;
-					const spread = Math.round(FIELD / 9);
 					gl.activeTexture(gl.TEXTURE0);
 					gl.bindTexture(gl.TEXTURE_2D, sdf);
 					gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-					gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, FIELD, FIELD, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, blurField(distanceField(mask, spread), FIELD, FIELD, FIELD / 200));
+					gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, PLATE_FIELD, PLATE_FIELD, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, field);
 					gl.useProgram(stage.program);
-					gl.uniform1f(uniform('uSpread'), spread / FIELD);
+					gl.uniform1f(uniform('uSpread'), PLATE_FIELD_SPREAD);
 					stage.redraw();
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
 		},
 		uniforms({ gl, uniform, still }, now) {
-			const seconds = (now - start) / 1000;
-			const t = seconds - c.delay;
-			// the plates slide apart from one, then drift slowly so the refraction shifts
-			const apart = still || !c.intro ? 1 : ease(t / c.introDuration);
-			const sway = still ? 0 : Math.sin(seconds * 0.31) * 0.35 + Math.sin(seconds * 0.17 + 1.2) * 0.2;
-			const k = c.spread * box * apart * (1 + sway * 0.25 * c.drift);
-			const turn = still ? 0 : Math.sin(seconds * 0.23) * 0.18 * c.drift;
-			// each plate down and across from the one behind (y is up in the shader)
-			gl.uniform2f(uniform('uStep'), k * Math.cos(-0.785 + turn), k * Math.sin(-0.785 + turn));
-			gl.uniform2fv(uniform('uLightDir'), lightVector(c.lightAngle + (still ? 0 : Math.sin(seconds * 0.2) * 14 * c.drift)));
+			const { step, light } = plateMotion(c, still ? null : (now - start) / 1000);
+			gl.uniform2f(uniform('uStep'), step[0] * box, step[1] * box);
+			gl.uniform2fv(uniform('uLightDir'), light);
 			gl.activeTexture(gl.TEXTURE0);
 			gl.bindTexture(gl.TEXTURE_2D, sdf);
 			if (photo) {

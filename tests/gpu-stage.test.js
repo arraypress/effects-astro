@@ -125,7 +125,7 @@ test('a photo that cannot be loaded: the canvas goes, the still stays, everythin
 	assert.match(seen.warnings.join(), /missing\.webp/);
 });
 
-test('a picture from an image element is decoded first and the copy let go of; a canvas is copied as it is', async () => {
+test('a picture from an image element is decoded first, and the copy let go of once the GPU has read it; a canvas is copied as it is', async () => {
 	const gpu = await getGpu();
 	const image = new Image();
 	const canvas = document.createElement('canvas');

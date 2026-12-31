@@ -50,6 +50,12 @@ export declare function discAt(config: Partial<PhotoBokehConfig>, i: number, t: 
 /** The photo's brightest, most coloured pixels (from RGBA 0–255), lightened, for the lights' tints. */
 export declare function highlightTints(rgba: ArrayLike<number>): [number, number, number][];
 
+/** The settings, filled with the defaults. */
+export declare function bokehSettings(config: Partial<PhotoBokehConfig>): typeof BOKEH_DEFAULTS & { speed: number } & Partial<PhotoBokehConfig>;
+
+/** The lights' tints for a loaded photo, from a small copy of it: four colours, 0–1. */
+export declare function photoTints(image: CanvasImageSource): [number, number, number][];
+
 /** A CSS `background` that stands in before the shader starts and without WebGL: the photo, covering. */
 export declare function photoBokehStill(config: Pick<PhotoBokehConfig, 'src'>): string;
 

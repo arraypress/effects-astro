@@ -168,8 +168,12 @@ void main() {
 }
 `;
 
-/** The defaults: our "lagoon" glass, aqua to deep blue, on white. */
-const DEFAULTS = Object.freeze({
+/**
+ * The defaults: our "lagoon" glass, aqua to deep blue, on white.
+ *
+ * @type {Readonly<Required<Omit<GlassStackConfig, 'src' | 'text' | 'font' | 'area' | 'form' | 'backdrop'>>>}
+ */
+export const STACK_DEFAULTS = Object.freeze({
 	colors: ['#bff3ff', '#5ad1f0', '#1f8fe0', '#2140c8'],
 	background: '#ffffff',
 	light: '#ffffff',
@@ -198,8 +202,73 @@ const DEFAULTS = Object.freeze({
 	soften: 0,
 });
 
+/** The most slices. */
+export const MAX_SLICES = 64;
+
 /** The finest the logo is sliced, in columns. */
 const COLUMNS = 1024;
+
+/**
+ * Fills the settings in: the defaults, a whole number of slices in range, and at least two colours.
+ *
+ * @param {GlassStackConfig} config The settings given.
+ * @returns {typeof STACK_DEFAULTS & GlassStackConfig} The settings to draw with.
+ */
+export function stackSettings(config) {
+	const c = { ...STACK_DEFAULTS, ...config };
+	const colors = c.colors?.length ? c.colors : STACK_DEFAULTS.colors;
+	return { ...c, slabs: Math.max(4, Math.min(MAX_SLICES, Math.round(c.slabs))), colors: colors.length > 1 ? colors : [colors[0], colors[0]] };
+}
+
+/**
+ * Slices the logo for a box this many pixels across, as the shader reads it (`runsTexture`).
+ *
+ * @param {ReturnType<typeof stackSettings>} settings The settings, filled in.
+ * @param {number} edge The logo's box, pixels.
+ * @returns {Promise<{ width: number, bytes: Uint8Array }>} How many columns, and the texture's bytes, a row a slice.
+ * @throws {Error} When the logo's image cannot be loaded.
+ */
+export async function stackRuns(settings, edge) {
+	const { text, font, src, slabs, phase, band } = settings;
+	const width = Math.max(64, Math.min(COLUMNS, Math.round(edge)));
+	const mask = await drawShape({ text, font, src, padding: 0 }, width, width);
+	return { width, bytes: runsTexture(sliceRuns(mask, slabs, { phase, band, min: Math.max(2, Math.round(width * 0.025)) }), width) };
+}
+
+/**
+ * How far each disc has grown at a moment.
+ *
+ * @param {ReturnType<typeof stackSettings>} settings The settings, filled in.
+ * @param {number | null} seconds Seconds since the stack started; null for a still frame, every disc grown.
+ * @returns {number[]} A size for each slice, the top one first: 0 none to 1 whole (a little over while it settles).
+ */
+export function stackGrowth(settings, seconds) {
+	const { slabs, intro, introDuration, delay, speed } = settings;
+	const t = ((seconds ?? 0) - delay) * speed;
+	const whole = seconds === null || !intro || t >= introDuration + 0.1;
+	return Array.from({ length: slabs }, (_, i) => (whole ? 1 : slabGrowth(i, slabs, t, introDuration)));
+}
+
+/**
+ * How the stack leans: slowly on its own, and toward the pointer, easing after both.
+ *
+ * @param {HTMLElement} el The element the pointer is followed over.
+ * @param {ReturnType<typeof stackSettings>} settings The settings, filled in.
+ * @returns {(seconds: number | null) => { x: number, y: number }} Moves it on a frame, given the seconds since the stack
+ *   started (null for a still frame, leaning a little), and gives the lean, right and up.
+ */
+export function stackLean(el, { sway, tilt }) {
+	const lean = { x: 0, y: 0 };
+	return (seconds) => {
+		const p = seconds !== null && canHover() ? pointerIn(el) : null;
+		const toward = p?.inside ? { x: (p.x - 0.5) * 2, y: (p.y - 0.5) * 2 } : { x: 0, y: 0 };
+		const drift = seconds === null ? { x: 0.35, y: 0 } : { x: Math.sin(seconds * 0.37) * 0.8 + Math.sin(seconds * 0.17 + 1) * 0.2, y: Math.sin(seconds * 0.29 + 2) };
+		const ease = seconds === null ? 1 : 0.05;
+		lean.x += ((drift.x * sway + toward.x * tilt) * 0.12 - lean.x) * ease;
+		lean.y += ((drift.y * sway + toward.y * tilt) * 0.12 - lean.y) * ease;
+		return lean;
+	};
+}
 
 /**
  * The tint of each slice: the colours as a gradient from the top slice to the bottom one, blended in Oklab.
@@ -231,7 +300,7 @@ export function stackLayout(config, aspect) {
 	const area = config.area ?? { x: 0, y: 0, width: 1, height: 1 };
 	return {
 		centre: { x: area.x + area.width / 2, y: area.y + area.height / 2 },
-		edge: Math.min(area.width * aspect, area.height) * (config.logoScale ?? DEFAULTS.logoScale),
+		edge: Math.min(area.width * aspect, area.height) * (config.logoScale ?? STACK_DEFAULTS.logoScale),
 	};
 }
 
@@ -245,14 +314,13 @@ export function stackLayout(config, aspect) {
 export function glassStack(el, config) {
 	// `form: 'plates'`: the logo cut from sheets of thick glass laid one over another (./glass-plates.js)
 	if (config.form === 'plates') return glassPlates(el, config);
-	const c = { ...DEFAULTS, ...config };
-	const slices = Math.max(4, Math.min(64, Math.round(c.slabs)));
-	const colors = c.colors?.length >= 2 ? c.colors : c.colors?.length === 1 ? [c.colors[0], c.colors[0]] : DEFAULTS.colors;
-	const tints = sliceTints(colors, slices);
+	const c = stackSettings(config);
+	const slices = c.slabs;
+	const tints = sliceTints(c.colors, slices);
 	const tintBytes = new Uint8Array(slices * 4);
 	tints.forEach((t, i) => tintBytes.set([t[0] * 255, t[1] * 255, t[2] * 255, 0], i * 4));
 	const start = frameNow();
-	const tilt = { x: 0, y: 0 };
+	const lean = stackLean(el, c);
 	let generation = 0;
 	let runsTex = /** @type {WebGLTexture | null} */ (null);
 	let tintTex = /** @type {WebGLTexture | null} */ (null);
@@ -321,41 +389,32 @@ export function glassStack(el, config) {
 			const layout = stackLayout(c, aspect);
 			gl.uniform2f(uniform('uCentre'), layout.centre.x * aspect, 1 - layout.centre.y);
 			gl.uniform1f(uniform('uEdge'), layout.edge);
-			const size = Math.max(64, Math.min(COLUMNS, Math.round(layout.edge * canvas.height)));
 			const mine = ++generation;
-			drawShape({ text: c.text, font: c.font, src: c.src, padding: 0 }, size, size)
-				.then((mask) => {
+			stackRuns(c, layout.edge * canvas.height)
+				.then((runs) => {
 					if (mine !== generation) return;
-					const runs = sliceRuns(mask, slices, { phase: c.phase, band: c.band, min: Math.max(2, Math.round(size * 0.025)) });
 					gl.activeTexture(gl.TEXTURE0);
 					gl.bindTexture(gl.TEXTURE_2D, runsTex);
 					gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-					gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, slices, 0, gl.RGBA, gl.UNSIGNED_BYTE, runsTexture(runs, size));
+					gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, runs.width, slices, 0, gl.RGBA, gl.UNSIGNED_BYTE, runs.bytes);
 					if (stage?.still) stage.redraw();
 				})
 				.catch((error) => console.warn('[effects-astro]', error));
 		},
 		uniforms({ gl, uniform, still }, now) {
-			const seconds = (now - start) / 1000;
-			const t = (seconds - c.delay) * c.speed;
+			const seconds = still ? null : (now - start) / 1000;
 			// The discs grow from the bottom up; the tints texture carries each one's size.
-			const done = still || !c.intro || t >= c.introDuration + 0.1;
+			const growth = stackGrowth(c, seconds);
+			const done = growth.every((size) => size === 1);
 			if (!(done && grown === 1)) {
-				for (let i = 0; i < slices; i++) tintBytes[i * 4 + 3] = Math.round((done ? 1 : Math.max(0, Math.min(1.25, slabGrowth(i, slices, t, c.introDuration)))) * 204);
+				growth.forEach((size, i) => (tintBytes[i * 4 + 3] = Math.round(Math.max(0, Math.min(1.25, size)) * 204)));
 				gl.activeTexture(gl.TEXTURE1);
 				gl.bindTexture(gl.TEXTURE_2D, tintTex);
 				gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, slices, 1, gl.RGBA, gl.UNSIGNED_BYTE, tintBytes);
 				grown = done ? 1 : 0;
 			}
-			// It leans on its own, slowly, and toward the pointer.
-			const p = !still && canHover() ? pointerIn(el) : null;
-			const lean = p?.inside ? { x: (p.x - 0.5) * 2, y: (p.y - 0.5) * 2 } : { x: 0, y: 0 };
-			const drift = still ? { x: 0.35, y: 0 } : { x: Math.sin(seconds * 0.37) * 0.8 + Math.sin(seconds * 0.17 + 1) * 0.2, y: Math.sin(seconds * 0.29 + 2) };
-			const goal = { x: (drift.x * c.sway + lean.x * c.tilt) * 0.12, y: (drift.y * c.sway + lean.y * c.tilt) * 0.12 };
-			const ease = still ? 1 : 0.05;
-			tilt.x += (goal.x - tilt.x) * ease;
-			tilt.y += (goal.y - tilt.y) * ease;
-			gl.uniform2f(uniform('uTilt'), tilt.x, tilt.y);
+			const { x, y } = lean(seconds);
+			gl.uniform2f(uniform('uTilt'), x, y);
 			if (photo) {
 				gl.activeTexture(gl.TEXTURE2);
 				gl.bindTexture(gl.TEXTURE_2D, photo);

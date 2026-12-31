@@ -95,7 +95,7 @@ export const PLANET_DEFAULTS = {
 };
 
 /** The kinds, in the shader's numbering. */
-const KINDS = { earth: 0, mars: 1, moon: 2, giant: 3 };
+export const PLANET_KINDS = { earth: 0, mars: 1, moon: 2, giant: 3 };
 
 /**
  * The flare's ghosts: where each lies on the line from the sun through the lens's optical centre (0 the sun, 1 that
@@ -103,7 +103,7 @@ const KINDS = { earth: 0, mars: 1, moon: 2, giant: 3 };
  * beside the lockup: the optical centre (`uGhostC`) sits high to one side, the ghosts climbing from the sun past the
  * lockup to the space above it (one small ghost stays by the horizon), and any in the lockup's band fade out there.
  */
-const GHOSTS = [
+export const PLANET_GHOSTS = [
 	[0.82, 0.04, 0.03, 0],
 	[0.95, 0.07, 0.025, 1],
 	[0.12, 0.016, 0.12, 2],
@@ -358,8 +358,31 @@ export function ghostCentre(o, aspect, sun) {
  * @param {PlanetConfig} config The settings.
  * @returns {typeof PLANET_DEFAULTS & PlanetConfig & { speed: number }} The settings.
  */
-function settings(config) {
+export function planetSettings(config) {
 	return { ...PLANET_DEFAULTS, speed: 1, ...config };
+}
+
+/**
+ * How thick the air along the limb is: the moon has none, so its limb is a hard edge; a gas giant's haze is thick.
+ *
+ * @param {PlanetKind} kind Which planet.
+ * @returns {number} Its strength, 1 the Earth's.
+ */
+export function planetAir(kind) {
+	return kind === 'moon' ? 0 : kind === 'giant' ? 1.3 : kind === 'mars' ? 0.55 : 1;
+}
+
+/**
+ * The planet's own clock. A still one (reduced motion, `speed: 0`) holds the moment the sun has just cleared the limb
+ * (0.5 of its cycle: the sun at its highest, the flare at full).
+ *
+ * @param {PlanetConfig} config The settings.
+ * @param {number} seconds Seconds since it started.
+ * @returns {number} Seconds, at its speed.
+ */
+export function planetTime(config, seconds) {
+	const o = planetSettings(config);
+	return o.speed <= 0 ? ((0.5 - o.phase + 1) % 1) * (o.period / Math.max(1, Math.round(o.rises))) : seconds * o.speed;
 }
 
 /**
@@ -369,7 +392,7 @@ function settings(config) {
  * @returns {number} Seconds.
  */
 export function planetPeriod(config) {
-	return settings(config).period;
+	return planetSettings(config).period;
 }
 
 /**
@@ -380,7 +403,7 @@ export function planetPeriod(config) {
  * @returns {number} Heights.
  */
 export function sunLift(config, time = 0) {
-	const o = settings(config);
+	const o = planetSettings(config);
 	const c = ((((time * o.rises) / o.period + o.phase) % 1) + 1) % 1;
 	const ss = (/** @type {number} */ a, /** @type {number} */ b, /** @type {number} */ x) => {
 		const k = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -400,7 +423,7 @@ export function sunLift(config, time = 0) {
  * @returns {{ x: number, y: number, lift: number }} The sun's place and lift.
  */
 export function sunPlace(config, aspect, time = 0) {
-	const o = settings(config);
+	const o = planetSettings(config);
 	const alt = 0.035 * o.curve * o.curve;
 	const ro = [0, 1 + alt, 0];
 	const dip = Math.acos(1 / (1 + alt));
@@ -444,7 +467,7 @@ export function sunPlace(config, aspect, time = 0) {
  * @returns {string} The CSS background.
  */
 export function planetStill(config) {
-	const o = settings(config);
+	const o = planetSettings(config);
 	const y = Math.round(o.horizon * 1000) / 10;
 	const x = Math.round(o.sunX * 1000) / 10;
 	const ground = o.kind === 'giant' ? '#140e0a' : o.kind === 'mars' ? '#0e0706' : o.kind === 'moon' ? '#070707' : '#03060c';
@@ -467,11 +490,11 @@ export function planetStill(config) {
  * @returns {() => void} Stops it.
  */
 export function planet(el, config) {
-	const o = settings(config);
+	const o = planetSettings(config);
 	const now = /** @type {() => number} */ (/** @type {any} */ (loop).frameNow ?? (() => performance.now()));
 	const start = now();
 	const rgb = (/** @type {string} */ c) => parseColor(c);
-	const kind = KINDS[o.kind] ?? 0;
+	const kind = PLANET_KINDS[o.kind] ?? 0;
 	/** @type {WebGLTexture | null} */
 	let day = null;
 	/** @type {WebGLTexture | null} */
@@ -507,9 +530,8 @@ export function planet(el, config) {
 			gl.uniform1f(uniform('uSeed'), o.seed);
 			gl.uniform1f(uniform('uRise'), o.rise);
 			gl.uniform1f(uniform('uPhase'), o.phase);
-			// the moon has no air: its limb is a hard edge; a gas giant's haze is thick
-			gl.uniform1f(uniform('uAirK'), o.kind === 'moon' ? 0 : o.kind === 'giant' ? 1.3 : o.kind === 'mars' ? 0.55 : 1);
-			gl.uniform4fv(uniform('uGhost[0]'), new Float32Array(GHOSTS.flat()));
+			gl.uniform1f(uniform('uAirK'), planetAir(o.kind));
+			gl.uniform4fv(uniform('uGhost[0]'), new Float32Array(PLANET_GHOSTS.flat()));
 			return () => {
 				if (day) gl.deleteTexture(day);
 				if (aux) gl.deleteTexture(aux);
@@ -520,9 +542,7 @@ export function planet(el, config) {
 			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, aspect));
 		},
 		uniforms({ gl, uniform }, t) {
-			// a still stage (reduced motion, `speed: 0`) holds the moment the sun has just cleared the limb
-			// (c = 0.5: the sun at its highest, the flare at full)
-			const time = o.speed <= 0 ? ((0.5 - o.phase + 1) % 1) * (o.period / Math.max(1, Math.round(o.rises))) : ((t - start) / 1000) * o.speed;
+			const time = planetTime(o, (t - start) / 1000);
 			gl.uniform1f(uniform('uTime'), time);
 			const sun = sunPlace(o, aspect, time);
 			gl.uniform2f(uniform('uSunQ'), sun.x, sun.y);

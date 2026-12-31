@@ -251,8 +251,13 @@ void main() {
 }
 `;
 
-/** The defaults: a white logo under dark navy glass on black, lit from the top left. */
-const DEFAULTS = Object.freeze({
+/**
+ * The defaults: a white logo under dark navy glass on black, lit from the top left. The glass's size and timing have
+ * theirs in glass-drop-plan.
+ *
+ * @type {Readonly<Required<Omit<GlassDropConfig, 'src' | 'text' | 'font' | 'area' | 'form' | 'size' | 'markScale' | 'restScale' | 'speed' | 'delay' | 'hold' | 'loop' | 'loopDelay' | 'backdrop' | 'rest'>>>}
+ */
+export const DROP_DEFAULTS = Object.freeze({
 	background: '#000000',
 	color: '#ffffff',
 	plate: '#0a1020',
@@ -278,6 +283,51 @@ const DEFAULTS = Object.freeze({
 /** The finest the logo's mask and field are drawn, in pixels across. */
 const MASK_MAX = 1024;
 const FIELD_MAX = 360;
+
+/** How far from the logo's edge its field reaches, in the field's pixels, and as a share of its box. */
+const FIELD_REACH = Math.round(FIELD_MAX / 9);
+export const FIELD_SPREAD = FIELD_REACH / FIELD_MAX;
+
+/**
+ * The logo as the shader reads it, one byte a pixel, rows from the top.
+ *
+ * @typedef {object} DropShapes
+ * @property {{ size: number, bytes: Uint8ClampedArray }} mask Its coverage, and the mask's edge in pixels (square).
+ * @property {{ size: number, bytes: Uint8Array } | null} field Its signed distance (0.5 at the edge, more inside,
+ *   `FIELD_SPREAD` of the box to either end), with `form: 'mark'`.
+ */
+
+/**
+ * Draws the logo for a canvas: its mask at the larger of its two sizes, so it is never magnified, and its field when
+ * the glass takes its shape.
+ *
+ * @param {GlassDropConfig} config The settings.
+ * @param {import('./glass-drop-plan.js').DropLayout} layout Where the glass and the logo sit.
+ * @param {number} height The canvas's height, pixels.
+ * @returns {Promise<DropShapes>} The logo.
+ * @throws {Error} When its image cannot be loaded.
+ */
+export async function dropShapes(config, layout, height) {
+	const size = Math.max(64, Math.min(MASK_MAX, Math.round(Math.max(layout.mark, layout.rest) * height)));
+	const source = { text: config.text, font: config.font, src: config.src, padding: 0 };
+	const [full, small] = await Promise.all([drawShape(source, size, size), config.form === 'mark' ? drawShape(source, FIELD_MAX, FIELD_MAX) : null]);
+	return {
+		mask: { size, bytes: full.alpha },
+		field: small && { size: FIELD_MAX, bytes: blurField(distanceField(small, FIELD_REACH), FIELD_MAX, FIELD_MAX, FIELD_MAX / 160) },
+	};
+}
+
+/**
+ * Where the light comes from at a moment: it drifts slowly about its angle, so the glass's rims and reflections move.
+ *
+ * @param {{ lightAngle: number, lightDrift: number }} settings Its angle and how far it swings, degrees.
+ * @param {number} seconds Seconds since it started; 0 for a still frame.
+ * @returns {[number, number]} A unit vector on the screen, y up.
+ */
+export function dropLight({ lightAngle, lightDrift }, seconds) {
+	const swing = seconds ? Math.sin(seconds * 0.23) * lightDrift * 0.7 + Math.sin(seconds * 0.11 + 1.3) * lightDrift * 0.3 : 0;
+	return lightVector(lightAngle + swing);
+}
 
 /**
  * Uploads a one-byte-a-pixel picture to a texture unit.
@@ -322,7 +372,7 @@ function texture(gl, unit) {
  * @returns {() => void} Stops it.
  */
 export function glassDrop(el, config) {
-	const c = { ...DEFAULTS, ...config };
+	const c = { ...DROP_DEFAULTS, ...config };
 	const form = c.form === 'mark' ? 1 : 0;
 	const start = frameNow();
 	let generation = 0;
@@ -379,22 +429,15 @@ export function glassDrop(el, config) {
 			tile = layout.tile;
 			gl.uniform1f(uniform('uEdge'), tile);
 			gl.uniform1f(uniform('uMarkBox'), layout.mark);
-			// The mask at the larger of the logo's two sizes, so it is never magnified.
-			const big = Math.max(layout.mark, layout.rest) * canvas.height;
-			const size = Math.max(64, Math.min(MASK_MAX, Math.round(big)));
 			const mine = ++generation;
-			const source = { text: c.text, font: c.font, src: c.src, padding: 0 };
-			const shapes = [drawShape(source, size, size)];
-			if (form) shapes.push(drawShape(source, FIELD_MAX, FIELD_MAX));
-			Promise.all(shapes)
-				.then(([full, small]) => {
+			dropShapes(c, layout, canvas.height)
+				.then((shapes) => {
 					if (mine !== generation) return;
-					upload(gl, 0, mask, size, full.alpha);
-					if (small) {
-						const spread = Math.round(FIELD_MAX / 9);
-						upload(gl, 1, sdf, FIELD_MAX, blurField(distanceField(small, spread), FIELD_MAX, FIELD_MAX, FIELD_MAX / 160));
+					upload(gl, 0, mask, shapes.mask.size, shapes.mask.bytes);
+					if (shapes.field) {
+						upload(gl, 1, sdf, shapes.field.size, shapes.field.bytes);
 						gl.useProgram(stage?.program ?? null);
-						gl.uniform1f(uniform('uSpread'), spread / FIELD_MAX);
+						gl.uniform1f(uniform('uSpread'), FIELD_SPREAD);
 					}
 					if (stage?.still) stage.redraw();
 				})
@@ -411,9 +454,7 @@ export function glassDrop(el, config) {
 			gl.uniform1f(uniform('uMarkIn'), s.markIn);
 			gl.uniform1f(uniform('uGlass'), s.glass);
 			gl.uniform1f(uniform('uScale'), s.scale);
-			// the light drifts slowly about its angle, so the glass's rims and reflections move
-			const drift = still || !c.lightDrift ? 0 : Math.sin(seconds * 0.23) * c.lightDrift * 0.7 + Math.sin(seconds * 0.11 + 1.3) * c.lightDrift * 0.3;
-			gl.uniform2fv(uniform('uLightDir'), lightVector(c.lightAngle + drift));
+			gl.uniform2fv(uniform('uLightDir'), dropLight(c, still ? 0 : seconds));
 			if (photo) {
 				gl.activeTexture(gl.TEXTURE2);
 				gl.bindTexture(gl.TEXTURE_2D, photo);

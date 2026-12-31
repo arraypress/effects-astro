@@ -1,3 +1,5 @@
+import type { DropLayout } from './glass-drop-plan.js';
+
 export interface GlassDropConfig {
 	/** An image (an SVG logo) to make the glass of. */
 	src?: string;
@@ -70,6 +72,28 @@ export interface GlassDropConfig {
 	/** How it ends: `flat`, the glass melted and the logo left on the ground, or `glass`, the glass held. Default `flat`. */
 	rest?: 'flat' | 'glass';
 }
+
+/** The settings when none are given. */
+export declare const DROP_DEFAULTS: Readonly<
+	Required<Omit<GlassDropConfig, 'src' | 'text' | 'font' | 'area' | 'form' | 'size' | 'markScale' | 'restScale' | 'speed' | 'delay' | 'hold' | 'loop' | 'loopDelay' | 'backdrop' | 'rest'>>
+>;
+
+/** How far the logo's field reaches from its edge, a share of its box. */
+export declare const FIELD_SPREAD: number;
+
+/** The logo as the shader reads it, one byte a pixel, rows from the top. */
+export interface DropShapes {
+	/** Its coverage, and the mask's edge in pixels (square). */
+	mask: { size: number; bytes: Uint8ClampedArray };
+	/** Its signed distance (0.5 at the edge, more inside, `FIELD_SPREAD` of the box to either end), with `form: 'mark'`. */
+	field: { size: number; bytes: Uint8Array } | null;
+}
+
+/** Draws the logo for a canvas `height` pixels high: its mask, never magnified, and its field when the glass takes its shape. */
+export declare function dropShapes(config: GlassDropConfig, layout: DropLayout, height: number): Promise<DropShapes>;
+
+/** Where the light comes from `seconds` in (0 for a still frame), as a unit vector on the screen, y up. */
+export declare function dropLight(settings: { lightAngle: number; lightDrift: number }, seconds: number): [number, number];
 
 /** Starts the glass drop on an element (its first canvas). Returns a function that stops it. */
 export declare function glassDrop(el: HTMLElement, config: GlassDropConfig): () => void;

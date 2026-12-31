@@ -71,7 +71,7 @@ export const MAX_DISCS = 12;
  * @param {Partial<PhotoBokehConfig>} config The settings.
  * @returns {typeof BOKEH_DEFAULTS & { speed: number }} The settings.
  */
-const settings = (config) => ({ ...BOKEH_DEFAULTS, speed: 1, ...config });
+export const bokehSettings = (config) => ({ ...BOKEH_DEFAULTS, speed: 1, ...config });
 
 /**
  * Where the plane of focus is: a depth from 0 (far) to 1 (near), sweeping back and forth.
@@ -81,7 +81,7 @@ const settings = (config) => ({ ...BOKEH_DEFAULTS, speed: 1, ...config });
  * @returns {number} The depth in focus.
  */
 export function focusAt(config, t) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	return 0.5 + 0.45 * Math.sin(2 * Math.PI * t * o.rate + o.seed * 1.7);
 }
 
@@ -94,7 +94,7 @@ export function focusAt(config, t) {
  * @returns {number} The blur's radius, a share of the height.
  */
 export function blurAt(config, depth, t) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	const d = Math.abs(depth - focusAt(config, t));
 	const k = Math.min(1, Math.max(0, (d - 0.04) / 0.36));
 	return o.blur * k * k * (3 - 2 * k);
@@ -109,7 +109,7 @@ export function blurAt(config, depth, t) {
  * @returns {{ x: number, y: number, r: number }} Its centre (0–1 from the top left of the frame) and radius (heights).
  */
 export function discAt(config, i, t) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	const h = (n) => {
 		const s = Math.sin((i + 1) * 12.9898 + n * 78.233 + o.seed * 3.1) * 43758.5453;
 		return s - Math.floor(s);
@@ -263,6 +263,24 @@ export function highlightTints(rgba) {
 	return picks.map((c) => /** @type {[number, number, number]} */ (c.map((v) => Math.min(1, v * 0.6 + 0.4))));
 }
 
+/** The width and height of the copy of the photo its highlights are picked from, in pixels. */
+const TINT_COPY = 24;
+
+/**
+ * The lights' tints for a loaded photo: `highlightTints` of a small copy of it.
+ *
+ * @param {CanvasImageSource} image The photo.
+ * @returns {[number, number, number][]} Four colours, 0–1.
+ */
+export function photoTints(image) {
+	const small = document.createElement('canvas');
+	small.width = TINT_COPY;
+	small.height = TINT_COPY;
+	const context = /** @type {CanvasRenderingContext2D} */ (small.getContext('2d', { willReadFrequently: true }));
+	context.drawImage(image, 0, 0, TINT_COPY, TINT_COPY);
+	return highlightTints(context.getImageData(0, 0, TINT_COPY, TINT_COPY).data);
+}
+
 /**
  * Starts the rack focus on an element: a canvas inside it (its first), the photo loaded from `src`.
  *
@@ -271,13 +289,13 @@ export function highlightTints(rgba) {
  * @returns {() => void} Stops it.
  */
 export function photoBokeh(el, config) {
-	const o = settings(config);
+	const o = bokehSettings(config);
 	const start = frameNow();
 	let ready = false;
 	let imageAspect = 1;
 	let aspect = 0.8;
 	let texH = 512;
-	let tints = new Float32Array([1, 0.9, 0.85, 1, 0.8, 0.8, 0.9, 0.9, 1, 1, 1, 1]);
+	let tints = new Float32Array(12);
 	/** @type {WebGLTexture | null} */
 	let texture = null;
 
@@ -329,14 +347,7 @@ export function photoBokeh(el, config) {
 			imageAspect = image.naturalWidth / image.naturalHeight;
 			texH = image.naturalHeight;
 			// the lights take the photo's highlights
-			const small = document.createElement('canvas');
-			small.width = 24;
-			small.height = 24;
-			const s = small.getContext('2d', { willReadFrequently: true });
-			if (s) {
-				s.drawImage(image, 0, 0, 24, 24);
-				tints = new Float32Array(highlightTints(s.getImageData(0, 0, 24, 24).data).flat());
-			}
+			tints = new Float32Array(photoTints(image).flat());
 			gl.useProgram(program);
 			gl.uniform2fv(uniform('uScale'), coverScale(imageAspect, aspect));
 			ready = true;

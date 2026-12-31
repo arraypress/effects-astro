@@ -10,7 +10,7 @@ export interface Light {
 	rgb: [number, number, number];
 }
 
-/** The brightest local peaks in RGBA pixels, brightest first, at most `count` (28), over `threshold` (0.6), `spacing` (10) pixels apart. */
+/** The brightest local peaks in RGBA pixels, brightest first, at most `count` (22), over `threshold` (0.6), `spacing` (10) pixels apart. */
 export function findLights(
 	data: Uint8ClampedArray,
 	width: number,
@@ -19,4 +19,4 @@ export function findLights(
 ): Light[];
 
 /** A small, blurred copy of a photo with bokeh discs over its lights (`colors` for them, or each light's own). Throws without a 2D canvas. */
-export function backdrop(img: CanvasImageSource & { width: number; height: number }, options: { blur: number; bokeh: number; colors: string[] }): HTMLCanvasElement;
+export function backdrop(img: CanvasImageSource & { width: number; height: number }, options: { blur: number; bokeh: number; colors: string[] }): ImageData;

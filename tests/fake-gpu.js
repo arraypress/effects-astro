@@ -36,6 +36,8 @@ export function fakeBrowser({ off = false, none = false } = {}) {
 	};
 	const device = () => {
 		let lose = nothing;
+		/** The pictures asked for and perhaps not copied yet. */
+		const copying = [];
 		const d = {
 			lost: new Promise((r) => (lose = r)),
 			lose: () => lose({ reason: 'unknown' }),
@@ -46,7 +48,9 @@ export function fakeBrowser({ off = false, none = false } = {}) {
 					if (buffer.destroyed || at + data.byteLength > buffer.size) throw new Error('written past the end of a buffer, or to one destroyed');
 					seen.writes.push({ buffer, bytes: new Uint8Array(data.buffer ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data.slice(0)) });
 				},
-				copyExternalImageToTexture: ({ source }) => seen.copied.push(source),
+				copyExternalImageToTexture: ({ source }) => { seen.copied.push(source); copying.push(source); },
+				// a picture may be read as late as this
+				onSubmittedWorkDone: async () => { if (copying.splice(0).some((source) => source.closed)) throw new Error('a picture was let go of before it was copied'); },
 				writeTexture: ({ texture }, data, { bytesPerRow }, [width, height]) => {
 					if (texture.destroyed) throw new Error('written to something destroyed');
 					if (width > texture.width || height > texture.height || data.byteLength < bytesPerRow * height) throw new Error('the bytes do not fit the texture');

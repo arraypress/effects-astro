@@ -29,6 +29,7 @@ import { canHover } from './device.js';
 import { pointerIn } from './pointer.js';
 import { watchColors } from './mount.js';
 import { pickColors } from './palettes.js';
+import { withDefaults } from './settings.js';
 
 /**
  * @typedef {object} TopographyConfig
@@ -59,12 +60,17 @@ const METRES = 20;
 /** The elevation the numbers count from, metres. */
 const DATUM = 400;
 /** Index lines' width over the fine lines'. */
-const MAJOR_WIDTH = 2;
+export const MAJOR_WIDTH = 2;
 /** The numbers' size, CSS px. */
 const LABEL_SIZE = 10.5;
-/** The default ground and line: a night-blue chart in pale ink. */
-const BACKGROUND = '#0c1a2b';
-const COLOR = '#c9dcec';
+/**
+ * The settings when none are given: a night-blue chart, its land drifting slowly.
+ *
+ * @type {Readonly<Required<Omit<TopographyConfig, 'colors' | 'palette' | 'quiet'>>>}
+ */
+export const TOPOGRAPHY_DEFAULTS = Object.freeze({ background: '#0c1a2b', density: 24, thickness: 1, major: 5, scale: 1, speed: 1, glow: 1, interactive: true, labels: false });
+/** The lines' colour when none is given: pale ink. */
+export const COLORS = ['#c9dcec'];
 
 /**
  * The octaves: amplitude, then the rows of the matrix that scales and turns
@@ -387,48 +393,80 @@ void main() {
 `;
 
 /**
- * Draws the digits 0–9 side by side, white on clear, for the shader to
- * cut the numbers from: one cell a digit, `size` px tall.
+ * The digits 0–9 side by side, for the shader to cut the numbers from.
  *
- * @param {number} size The type's size, device px.
- * @returns {{ canvas: HTMLCanvasElement, cell: [number, number] }} The strip and a cell's size, px.
+ * @typedef {object} DigitStrip
+ * @property {number} width The strip's width, px.
+ * @property {number} height Its height, px.
+ * @property {Uint8Array} ink Its coverage, one byte a pixel, rows from the top.
+ * @property {[number, number]} cell One digit's cell, px.
  */
-function digitStrip(size) {
+
+/**
+ * Draws the digits.
+ *
+ * @param {number} ratio The pixel ratio they are drawn for.
+ * @returns {DigitStrip} The strip.
+ */
+export function digitStrip(ratio) {
+	const size = Math.round(LABEL_SIZE * ratio);
 	const canvas = document.createElement('canvas');
-	const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+	const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d', { willReadFrequently: true }));
 	const font = `600 ${size}px system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
 	ctx.font = font;
 	const widest = Math.max(...[...'0123456789'].map((c) => ctx.measureText(c).width));
 	const cell = /** @type {[number, number]} */ ([Math.ceil(widest + size * 0.08), Math.ceil(size * 1.3)]);
-	canvas.width = cell[0] * 10;
-	canvas.height = cell[1];
+	const width = (canvas.width = cell[0] * 10);
+	const height = (canvas.height = cell[1]);
 	ctx.font = font;
 	ctx.fillStyle = '#fff';
 	ctx.textAlign = 'center';
 	ctx.textBaseline = 'middle';
 	for (let i = 0; i < 10; i++) ctx.fillText(String(i), cell[0] * (i + 0.5), cell[1] * 0.54);
-	return { canvas, cell };
+	const { data } = ctx.getImageData(0, 0, width, height);
+	return { width, height, ink: Uint8Array.from({ length: width * height }, (_, i) => data[i * 4 + 3]), cell };
 }
 
 /**
- * Starts the topography on an element: an opaque canvas inside it, filling it.
+ * A number on the map, as the shader takes it.
  *
- * @param {HTMLElement} el The element (its first canvas is drawn into).
- * @param {TopographyConfig} config The settings.
- * @returns {() => void} Stops it.
+ * @typedef {object} Elevation
+ * @property {number[]} at Its middle, device px from the bottom left, and the way the type runs, a unit vector.
+ * @property {number[]} digits Its digits (`digitsOf`).
+ * @property {number} alpha How far it has faded in, 0–1.
+ * @property {number} count How many digits it has.
+ *
+ * The land on one element: what stays as it is, and what moves.
+ *
+ * @typedef {object} Survey
+ * @property {number} zoom Lattice cells a uv unit for the largest octave.
+ * @property {number} levels Lines a unit of height.
+ * @property {number} major Every how many lines an index line comes; 0 for none.
+ * @property {number} rise How high the pointer's mound is, units of height.
+ * @property {boolean} still Whether nothing in it ever moves.
+ * @property {Uint8Array} lattice The land's random values (`latticeData`).
+ * @property {() => Float32Array} drift How far each octave has drifted (`driftAt`).
+ * @property {() => [number, number, number, number]} pointer The pointer's mound: where it is (uv), how strong (0–1) and how wide.
+ * @property {(aspect: number, dt: number) => void} step Moves the land on by `dt` seconds, and the mound after the pointer.
+ * @property {(aspect: number, px: number, cell: [number, number], dt: number) => Elevation[]} place Moves the numbers with
+ *   their lines on a canvas this wide over its height and `px` device px high, a digit's cell given; `dt` 0 settles them
+ *   at once.
  */
-export function topography(el, config) {
-	const speed = config.speed ?? 1;
-	const interactive = config.interactive !== false;
-	const major = Math.max(0, Math.round(config.major ?? 5));
+
+/**
+ * Surveys the land for an element: its clock, the mound under the pointer and the numbers on its lines.
+ *
+ * @param {HTMLElement} el The element.
+ * @param {TopographyConfig} config The settings.
+ * @returns {Survey} The land.
+ */
+export function survey(el, config) {
+	const { speed, interactive, scale, density, major: every } = withDefaults(TOPOGRAPHY_DEFAULTS, config);
+	const major = Math.max(0, Math.round(every));
 	const step = major || 5;
-	const zoom = BASE / (config.scale ?? 1);
-	const levels = (config.density ?? 24) / (MEAN_SLOPE * zoom);
+	const zoom = BASE / scale;
+	const levels = density / (MEAN_SLOPE * zoom);
 	const rise = 2.2 / levels;
-	const ground = toOklab(parseColor(config.background ?? BACKGROUND));
-	const start = pickColors(config, [COLOR]);
-	let ramp = gradientUniform(start);
-	let ramps = Math.min(MAX_COLORS, start.length);
 	const lattice = latticeData();
 	// The land's own clock: it advances with `speed`, so pausing does not jump.
 	let time = 40;
@@ -438,12 +476,6 @@ export function topography(el, config) {
 	/** The numbers on screen, by slot: where (uv), which line, how far faded in, and which way the line runs. @type {({ x: number, y: number, level: number, alpha: number, tx: number, ty: number } | null)[]} */
 	const slots = [];
 	let tried = 0;
-	let cell = [8, 13];
-	/** @type {WebGLTexture | null} */
-	let atlas = null;
-	const lab = new Float32Array(MAX_LABELS * 4);
-	const labDigits = new Float32Array(MAX_LABELS * 4).fill(-1);
-	const labMeta = new Float32Array(MAX_LABELS * 2);
 
 	/**
 	 * The land as it is now, with the pointer's mound.
@@ -503,10 +535,11 @@ export function topography(el, config) {
 	 * @param {number} slot Its slot, so it is not kept from itself.
 	 * @param {number} aspect Width over height.
 	 * @param {number} px The canvas's height, device px.
-	 * @param {[number, number, number, number]} quiet The quiet area, as `uQuiet`.
+	 * @param {[number, number]} cell A digit's cell, device px.
+	 * @param {[number, number, number, number]} quiet The quiet area (`quietUniform`).
 	 * @returns {boolean} True when it fits.
 	 */
-	const fits = (at, level, slot, aspect, px, quiet) => {
+	const fits = (at, level, slot, aspect, px, cell, quiet) => {
 		const g = Math.hypot(at.gx, at.gy);
 		const half = (cell[0] * 2 + cell[1]) / px;
 		if (at.miss * px > 0.5) return false;
@@ -530,14 +563,15 @@ export function topography(el, config) {
 
 	/**
 	 * Moves the numbers with their lines, fades out any that no longer fit
-	 * and finds new places for them, then writes the label uniforms.
+	 * and finds new places for them.
 	 *
 	 * @param {number} aspect Width over height.
 	 * @param {number} px The canvas's height, device px.
+	 * @param {[number, number]} cell A digit's cell, device px (`digitStrip`).
 	 * @param {number} dt Seconds since the last frame; 0 settles them at once (a still frame).
-	 * @returns {number} How many slots there are.
+	 * @returns {Elevation[]} The numbers, a slot each.
 	 */
-	const place = (aspect, px, dt) => {
+	const place = (aspect, px, cell, dt) => {
 		const width = px * aspect;
 		const count = Math.max(2, Math.min(MAX_LABELS, Math.round((el.clientWidth * el.clientHeight) / 180000)));
 		const quiet = quietUniform(config.quiet, aspect);
@@ -546,7 +580,7 @@ export function topography(el, config) {
 			let s = slots[i] ?? null;
 			if (s) {
 				const at = onContour(height, s.x, s.y, s.level / levels, 2);
-				const ok = Boolean(at && fits(at, s.level / levels, i, aspect, px, quiet));
+				const ok = Boolean(at && fits(at, s.level / levels, i, aspect, px, cell, quiet));
 				if (at && ok) Object.assign(s, { x: at.x, y: at.y, ...along(at) });
 				s.alpha += ((ok ? 1 : 0) - s.alpha) * ease;
 				if (!ok && s.alpha < 0.02) s = slots[i] = null;
@@ -558,41 +592,74 @@ export function topography(el, config) {
 				const y = hy - 0.5;
 				const level = Math.round((height(x, y)[0] * levels) / step) * step;
 				const at = onContour(height, x, y, level / levels);
-				if (at && fits(at, level / levels, i, aspect, px, quiet)) s = slots[i] = { x: at.x, y: at.y, level, alpha: dt ? 0 : 1, ...along(at) };
+				if (at && fits(at, level / levels, i, aspect, px, cell, quiet)) s = slots[i] = { x: at.x, y: at.y, level, alpha: dt ? 0 : 1, ...along(at) };
 			}
 		}
 		slots.length = Math.min(slots.length, count);
-		slots.forEach((s, i) => {
+		return slots.map((s) => {
 			const digits = s ? digitsOf(DATUM + s.level * METRES) : [-1, -1, -1, -1];
-			lab.set(s ? [s.x * px + width / 2, s.y * px + px / 2, s.tx, s.ty] : [0, 0, 1, 0], i * 4);
-			labDigits.set(digits, i * 4);
-			labMeta.set([s ? s.alpha : 0, digits.filter((d) => d >= 0).length], i * 2);
+			return { at: s ? [s.x * px + width / 2, s.y * px + px / 2, s.tx, s.ty] : [0, 0, 1, 0], digits, alpha: s ? s.alpha : 0, count: digits.filter((d) => d >= 0).length };
 		});
-		return slots.length;
 	};
+
+	return {
+		zoom,
+		levels,
+		major,
+		rise,
+		still: speed === 0 && !interactive,
+		lattice,
+		drift: () => drift,
+		pointer: () => [mound.x, mound.y, mound.on, mound.r],
+		step(aspect, dt) {
+			time += dt * speed;
+			drift = driftAt(time);
+			if (interactive && canHover()) follow(aspect, dt);
+		},
+		place,
+	};
+}
+
+/**
+ * Starts the topography on an element: an opaque canvas inside it, filling it.
+ *
+ * @param {HTMLElement} el The element (its first canvas is drawn into).
+ * @param {TopographyConfig} config The settings.
+ * @returns {() => void} Stops it.
+ */
+export function topography(el, config) {
+	const c = withDefaults(TOPOGRAPHY_DEFAULTS, config);
+	const land = survey(el, config);
+	let colors = pickColors(config, COLORS);
+	let cell = /** @type {[number, number]} */ ([8, 13]);
+	/** @type {WebGLTexture | null} */
+	let atlas = null;
+	const lab = new Float32Array(MAX_LABELS * 4);
+	const labDigits = new Float32Array(MAX_LABELS * 4).fill(-1);
+	const labMeta = new Float32Array(MAX_LABELS * 2);
 
 	const { stage, stop } = createStage(el, {
 		fragment: FRAG,
 		alpha: false,
-		still: speed === 0 && !interactive,
+		still: land.still,
 		setup({ gl, uniform }) {
 			const grid = gl.createTexture();
 			gl.activeTexture(gl.TEXTURE0);
 			gl.bindTexture(gl.TEXTURE_2D, grid);
 			gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LATTICE, LATTICE, 0, gl.RGBA, gl.UNSIGNED_BYTE, lattice);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LATTICE, LATTICE, 0, gl.RGBA, gl.UNSIGNED_BYTE, land.lattice);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
 			gl.uniform1i(uniform('uLattice'), 0);
 			gl.uniform1i(uniform('uAtlas'), 1);
-			gl.uniform1f(uniform('uZoom'), zoom);
-			gl.uniform1f(uniform('uLevels'), levels);
-			gl.uniform1f(uniform('uMajor'), major);
-			gl.uniform1f(uniform('uRise'), rise);
-			gl.uniform1f(uniform('uGlow'), interactive ? (config.glow ?? 1) : 0);
-			gl.uniform3fv(uniform('uGround'), ground);
+			gl.uniform1f(uniform('uZoom'), land.zoom);
+			gl.uniform1f(uniform('uLevels'), land.levels);
+			gl.uniform1f(uniform('uMajor'), land.major);
+			gl.uniform1f(uniform('uRise'), land.rise);
+			gl.uniform1f(uniform('uGlow'), c.interactive ? c.glow : 0);
+			gl.uniform3fv(uniform('uGround'), toOklab(parseColor(c.background)));
 			return () => {
 				gl.deleteTexture(grid);
 				if (atlas) gl.deleteTexture(atlas);
@@ -600,14 +667,15 @@ export function topography(el, config) {
 		},
 		resize({ gl, uniform, ratio }) {
 			gl.uniform1f(uniform('uRatio'), ratio);
-			gl.uniform1f(uniform('uWidth'), (config.thickness ?? 1) * ratio);
-			if (!config.labels) return;
-			const strip = digitStrip(Math.round(LABEL_SIZE * ratio));
+			gl.uniform1f(uniform('uWidth'), c.thickness * ratio);
+			if (!c.labels) return;
+			const strip = digitStrip(ratio);
 			cell = strip.cell;
 			atlas ??= gl.createTexture();
 			gl.activeTexture(gl.TEXTURE1);
 			gl.bindTexture(gl.TEXTURE_2D, atlas);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, strip.canvas);
+			gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.ALPHA, strip.width, strip.height, 0, gl.ALPHA, gl.UNSIGNED_BYTE, strip.ink);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -617,19 +685,20 @@ export function topography(el, config) {
 		},
 		uniforms({ gl, uniform, canvas, still }, _now, dt) {
 			const aspect = canvas.width / canvas.height;
-			if (!still) {
-				time += dt * speed;
-				drift = driftAt(time);
-				if (interactive && canHover()) follow(aspect, dt);
-			}
-			gl.uniform2fv(uniform('uDrift'), drift);
-			gl.uniform4f(uniform('uPointer'), mound.x, mound.y, mound.on, mound.r);
+			if (!still) land.step(aspect, dt);
+			gl.uniform2fv(uniform('uDrift'), land.drift());
+			gl.uniform4f(uniform('uPointer'), ...land.pointer());
 			gl.uniform4f(uniform('uQuiet'), ...quietUniform(config.quiet, aspect));
-			gl.uniform3fv(uniform('uRamp'), ramp);
-			gl.uniform1f(uniform('uRamps'), ramps);
-			const labs = config.labels ? place(aspect, canvas.height, still ? 0 : dt) : 0;
-			gl.uniform1f(uniform('uLabs'), labs);
-			if (labs) {
+			gl.uniform3fv(uniform('uRamp'), gradientUniform(colors));
+			gl.uniform1f(uniform('uRamps'), Math.min(MAX_COLORS, colors.length));
+			const labels = c.labels ? land.place(aspect, canvas.height, cell, still ? 0 : dt) : [];
+			gl.uniform1f(uniform('uLabs'), labels.length);
+			if (labels.length) {
+				labels.forEach(({ at, digits, alpha, count }, i) => {
+					lab.set(at, i * 4);
+					labDigits.set(digits, i * 4);
+					labMeta.set([alpha, count], i * 2);
+				});
 				gl.uniform4fv(uniform('uLab'), lab);
 				gl.uniform4fv(uniform('uLabDigits'), labDigits);
 				gl.uniform2fv(uniform('uLabMeta'), labMeta);
@@ -639,8 +708,7 @@ export function topography(el, config) {
 	if (!stage) return stop;
 
 	const unwatch = watchColors(el, (next) => {
-		ramp = gradientUniform(next.colors);
-		ramps = Math.min(MAX_COLORS, next.colors.length);
+		colors = next.colors;
 		if (stage.still) stage.redraw();
 	});
 	return () => {

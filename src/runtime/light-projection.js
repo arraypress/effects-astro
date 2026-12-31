@@ -142,7 +142,7 @@ const clamp01 = (/** @type {number} */ x) => Math.min(1, Math.max(0, x));
  * @param {Partial<LightProjectionConfig>} config The settings.
  * @returns {typeof PROJECTION_DEFAULTS & Partial<LightProjectionConfig> & { speed: number }} The settings.
  */
-const settings = (config) => ({ ...PROJECTION_DEFAULTS, speed: 1, ...config });
+export const projectionSettings = (config) => ({ ...PROJECTION_DEFAULTS, speed: 1, ...config });
 
 /**
  * Where the projector is in its cycle at a time.
@@ -153,7 +153,7 @@ const settings = (config) => ({ ...PROJECTION_DEFAULTS, speed: 1, ...config });
  *   and how bright the light is (1 steady; lower while it stutters).
  */
 export function beamAt(config, t) {
-	const o = settings(config);
+	const o = projectionSettings(config);
 	const loop = Math.max(0.5, o.loop);
 	const p = ((((t / loop + o.seed) % 1) + 1) % 1);
 	const off = STUTTER.some(([a, b]) => p >= a && p < b);
@@ -171,7 +171,7 @@ export function beamAt(config, t) {
  * @returns {{ col: number, row: number, u: number, v: number }} The cell, and the point within it (each 0–1).
  */
 export function cellAt(config, x, y, at) {
-	const o = settings(config);
+	const o = projectionSettings(config);
 	const near = (at.depth ?? o.cut) - o.cut;
 	const cx = x * o.tiles + near * o.bend * 1.2;
 	const cy = (y * o.tiles) / at.aspect + near * o.bend * 0.3 - (at.phase ?? 0);
@@ -185,8 +185,21 @@ export function cellAt(config, x, y, at) {
  * @returns {string} The CSS background.
  */
 export function projectionStill(config) {
-	const dim = Math.round((1 - clamp01(settings(config).ambient + 0.25)) * 100) / 100;
+	const dim = Math.round((1 - clamp01(projectionSettings(config).ambient + 0.25)) * 100) / 100;
 	return `linear-gradient(rgba(0,0,0,${dim}), rgba(0,0,0,${dim})), center / cover no-repeat url(${JSON.stringify(config.photo)})`;
+}
+
+/**
+ * Draws one cell of the projected grid: the shape in its middle, as large a share of it as `size` says.
+ *
+ * @param {Pick<LightProjectionConfig, 'mark'> & Partial<LightProjectionConfig>} config The settings.
+ * @returns {Promise<HTMLCanvasElement>} The cell: the shape opaque, the rest clear.
+ * @throws {Error} When the shape cannot be loaded.
+ */
+export async function projectionCell(config) {
+	const { size, mark } = projectionSettings(config);
+	const mask = await drawShape({ src: mark, padding: (1 - Math.min(0.95, Math.max(0.05, size))) / 2 }, MASK, MASK);
+	return mask.canvas;
 }
 
 /**
@@ -197,7 +210,7 @@ export function projectionStill(config) {
  * @returns {() => void} Stops it.
  */
 export function lightProjection(el, config) {
-	const o = settings(config);
+	const o = projectionSettings(config);
 	const frozen = o.speed <= 0 || prefersReducedMotion();
 	const loop = Math.max(0.5, o.loop);
 	const start = frameNow();
@@ -248,12 +261,11 @@ export function lightProjection(el, config) {
 	if (!frozen) el.dataset.effectCycle = String(loop / o.speed);
 
 	let alive = true;
-	const cell = { src: o.mark, padding: (1 - Math.min(0.95, Math.max(0.05, o.size))) / 2 };
-	Promise.all([loadImage(o.photo), loadImage(o.depth), drawShape(cell, MASK, MASK)])
+	Promise.all([loadImage(o.photo), loadImage(o.depth), projectionCell(o)])
 		.then(([photo, depth, mask]) => {
 			if (!alive) return;
 			const { gl, uniform, program } = stage;
-			[photo, depth, mask.canvas].forEach((source, i) => {
+			[photo, depth, mask].forEach((source, i) => {
 				gl.activeTexture(gl.TEXTURE0 + i);
 				textures[i] = imageTexture(gl, source, { mipmap: true });
 				if (i === 2) {
