@@ -15,3 +15,15 @@ export declare function gpuImage(
 	source: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | ImageBitmap | OffscreenCanvas,
 	options?: { mipmap?: boolean },
 ): Promise<Picture>;
+
+/** A picture made of bytes, one empty pixel to begin with. */
+export interface Bytes {
+	/** What a pass binds now: bind it again after a `write` that changed the size. */
+	view: GPUTextureView;
+	/** Replaces what it holds, rows from the top; true when the size changed, so `view` is a new one. */
+	write(data: Uint8Array | Uint8ClampedArray, width: number, height: number): boolean;
+	destroy(): void;
+}
+
+/** A distance field, a mask or a table on the GPU: 1 byte a pixel (read as `.r`) or 4 (the default). */
+export declare function gpuBytes(gpu: Gpu, options?: { channels?: 1 | 4 }): Bytes;

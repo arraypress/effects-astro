@@ -57,6 +57,46 @@ export async function gpuImage(gpu, source, { mipmap = false } = {}) {
 }
 
 /**
+ * @typedef {object} Bytes
+ * @property {GPUTextureView} view What a pass binds now: bind it again after a `write` that changed the size.
+ * @property {(data: Uint8Array | Uint8ClampedArray, width: number, height: number) => boolean} write
+ *   Replaces what it holds, rows from the top; true when it had to be made again (a new size, so a new `view`).
+ * @property {() => void} destroy Frees it.
+ */
+
+/**
+ * A picture made of bytes: a distance field, a mask, a table of numbers. It starts as one empty pixel, so a pass can
+ * bind it before there is anything to put in it.
+ *
+ * @param {import('./gpu.js').Gpu} gpu The device.
+ * @param {{ channels?: 1 | 4 }} [options] Bytes a pixel: 1 (read as `.r`) or 4 (the default).
+ * @returns {Bytes} It.
+ */
+export function gpuBytes(gpu, { channels = 4 } = {}) {
+	const { device } = gpu;
+	/** @type {GPUTexture | undefined} */
+	let texture;
+	/** @type {Bytes} */
+	const bytes = {
+		view: /** @type {any} */ (null),
+		write(data, width, height) {
+			if (data.length !== width * height * channels) throw new Error(`${data.length} bytes for ${width} x ${height} x ${channels}`);
+			const fresh = texture?.width !== width || texture.height !== height;
+			if (fresh) {
+				texture?.destroy();
+				texture = device.createTexture({ size: [width, height], format: channels === 1 ? 'r8unorm' : FORMAT, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+				bytes.view = texture.createView();
+			}
+			device.queue.writeTexture({ texture: /** @type {GPUTexture} */ (texture) }, /** @type {BufferSource} */ (data), { bytesPerRow: width * channels }, [width, height]);
+			return fresh;
+		},
+		destroy: () => texture?.destroy(),
+	};
+	bytes.write(new Uint8Array(channels), 1, 1);
+	return bytes;
+}
+
+/**
  * Fills a texture's mipmaps from its full size.
  *
  * @param {import('./gpu.js').Gpu} gpu The device.

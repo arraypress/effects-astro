@@ -3,14 +3,13 @@ import assert from 'node:assert/strict';
 import { fakeBrowser, fakeElement, bindingsOf, uniformsOf, settle } from './fake-gpu.js';
 import { passCode } from '../src/runtime/gpu-pass.js';
 import { holdFrames } from '../src/runtime/loop.js';
+import { readdirSync } from 'node:fs';
 import { repaint } from '../src/runtime/repaint.js';
+import { getGpu } from '../src/runtime/gpu.js';
+import { gpuBytes } from '../src/runtime/gpu-texture.js';
 
-/** The ported effects, each with settings that use all of it. A new port goes in here. */
-const PORTED = {
-	'blown-water': { start: 'blownWater', config: { seed: 3 } },
-	'ribbed-wave': { start: 'ribbedWave', config: { quiet: { x: 0.4 } } },
-	'photo-glitch': { start: 'photoGlitch', config: { src: '/a.webp' } },
-};
+/** The ported effects, each with settings that use all of it. A new port goes in one of the files in ./ported. */
+const PORTED = Object.assign({}, ...(await Promise.all(readdirSync(new URL('./ported', import.meta.url)).map((file) => import(`./ported/${file}`)))).map((m) => m.default));
 
 /** One page for the file, as its device is asked for once; each test looks only at what it drew itself. */
 const seen = fakeBrowser();
@@ -120,4 +119,20 @@ test('a photo that cannot be loaded: the canvas goes, the still stays, everythin
 	assert.equal(el.canvas, null);
 	assert.equal(seen.live.size, 0);
 	assert.match(seen.warnings.join(), /missing\.webp/);
+});
+
+test('a picture of bytes: empty to begin with, made again only when its size changes', async () => {
+	const gpu = await getGpu();
+	const before = seen.live.size;
+	const field = gpuBytes(gpu, { channels: 1 });
+	const first = field.view;
+	assert.equal(field.write(new Uint8Array(6), 3, 2), true);
+	const second = field.view;
+	assert.notEqual(second, first);
+	assert.equal(field.write(new Uint8Array(6), 3, 2), false);
+	assert.equal(field.view, second);
+	assert.throws(() => field.write(new Uint8Array(5), 3, 2), /5 bytes/);
+	assert.equal(seen.live.size, before + 1);
+	field.destroy();
+	assert.equal(seen.live.size, before);
 });

@@ -18,9 +18,9 @@ The effects are moving from WebGL to WebGPU, with no WebGL behind them in the en
 | `gpu-stage` | `createGpuStage(el, options)`: the twin of `createStage` |
 | `gpu-pass` | `createPass(gpu, options)`: one drawing step, a shader with its settings and pictures; `onto(encoder, view)` opens a target |
 | `uniforms` | Named fields to the bytes WGSL reads. `createPass` uses it; you only write the types |
-| `gpu-texture` | `gpuImage(gpu, image, { mipmap })`: a picture on the GPU |
+| `gpu-texture` | `gpuImage(gpu, image, { mipmap })`: a picture on the GPU. `gpuBytes(gpu, { channels })`: one made of bytes (a distance field, a mask), empty until `write` |
 | `gpu-feedback` | `createGpuFeedback(gpu, { scale, format })`: last frame faded with the new one added; with a fade of 0, a pair of targets for a blur |
-| `wgsl` | The shared shader pieces: `WGSL_OKLAB`, `WGSL_HASH33`, `WGSL_QUIET`, `WGSL_COVER` |
+| `wgsl` | The shared shader pieces: `WGSL_OKLAB`, `WGSL_PALETTE`, `WGSL_HASH33`, `WGSL_GRADIENT_NOISE`, `WGSL_NOISE_FIELD`, `WGSL_NOISE`, `WGSL_BAYER`, `WGSL_QUIET`, `WGSL_COVER` |
 | `pacing` | The frame rate cap and the resolution that steps down, shared with the WebGL stage |
 | `repaint` | `repaint(canvas)`: puts a WebGPU canvas's picture back before something reads it |
 
@@ -117,7 +117,7 @@ Checked on Chrome 161 and WebKit 27.2.
 2. **Share what isn't drawing.** The simulation, the defaults, the settings worked out from the config and the still stay in the old file. If one isn't exported, export it, and its type. Never copy it.
 3. **Write the shader**, keeping the comments and the order of the lines, so the two can be read side by side. Shared pieces go in `wgsl.js`.
 4. **Write the function**: the same name, arguments and `dataset` marks, the same `alpha`, `scale`, `fps` and `still`. Export the still again from the new file, and write its `.gpu.d.ts`.
-5. **Add it to `PORTED`** in `tests/gpu-stage.test.js`, with settings that turn everything on. Without a GPU, that checks every setting is declared, set and read, every picture is bound, and stopping frees it all.
+5. **Add it to a file in `tests/ported/`**, with settings that turn everything on. Without a GPU, that checks every setting is declared, set and read, every picture is bound, and stopping frees it all.
 6. **Compare the two pictures** on a real GPU: the same settings, seed and held time (`holdFrames(el, { ratio })`, `ready()`, `seek(ms)`), at 1x and 2x, at an even and an odd height, at the start and well into the motion. Take the largest and the mean difference, and look at them. One or two levels is rounding; anything along an edge or a row wants a reason.
 7. **Try it as it lives**: stopped before it has started; stopped and started on one element; its device lost (`(await getGpu()).device.destroy()`); `navigator.gpu` missing; reduced motion; a colour changed live; a snapshot and a recording.
 
@@ -127,7 +127,6 @@ Headless Chromium uses the real GPU with `--use-angle=metal --enable-gpu --ignor
 
 What the rest need that these three did not:
 
-- **Pictures from bytes** (`queue.writeTexture`): the distance fields, masks and gradients of the logo and glass effects, waves, topography, rain-on-glass. A one-channel `LUMINANCE` picture becomes `r8unorm`, read as `.r`.
 - **Points**: a pass that draws soft particles as quads, for dot-surface, nebula-logo, neon-swarm, particle-logo and point-cloud.
 - **Depth**: a depth option on `createPass` and the stage, and geometry by instance, for iso-city.
 - **A sampler that repeats and is not smoothed**, for topography's lattice.

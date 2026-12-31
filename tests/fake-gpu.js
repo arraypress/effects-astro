@@ -34,6 +34,10 @@ export function fakeBrowser({ off = false, none = false } = {}) {
 				submit: () => seen.submits++,
 				writeBuffer: (buffer, at, data) => seen.writes.push({ buffer, bytes: new Uint8Array(data.buffer ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data.slice(0)) }),
 				copyExternalImageToTexture: nothing,
+				writeTexture: ({ texture }, data, { bytesPerRow }, [width, height]) => {
+					if (texture.destroyed) throw new Error('written to something destroyed');
+					if (width > texture.width || height > texture.height || data.byteLength < bytesPerRow * height) throw new Error('the bytes do not fit the texture');
+				},
 			},
 			createShaderModule: ({ code }) => (seen.shaders.push(code), { code }),
 			createSampler: (o) => ({ sampler: o }),

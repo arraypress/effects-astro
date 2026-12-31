@@ -1,10 +1,11 @@
 /**
  * @module @arraypress/effects-astro/wgsl
  *
- * The shader pieces more than one effect uses, in WGSL: the twins of
- * `GLSL_OKLAB` (./color.js), `GLSL_HASH33` (./hash-noise.js), `GLSL_QUIET`
- * (./glsl.js) and `GLSL_COVER` (./image.js), whose JavaScript halves are still
- * where they were. Same names, same arguments.
+ * The shader pieces more than one effect uses, in WGSL: the twins of the
+ * `GLSL_*` pieces in ./color.js, ./hash-noise.js, ./glsl.js, ./bayer.js and
+ * ./image.js, whose JavaScript halves are still where they were. Same names,
+ * same arguments, but a piece that read a uniform of its own takes it as its
+ * last argument instead.
  */
 
 /** WGSL: `toOklab`, `fromOklab` and `oklabMix(a, b, t)`, with sRGB colours in and out. */
@@ -46,4 +47,95 @@ fn quietOpen(uv: vec2f, quiet: vec4f) -> f32 {
 /** WGSL: `coverUv(uv, scale)`, a 0–1 box coordinate to a picture's, cropped to cover (scale from `coverScale`). */
 export const WGSL_COVER = `
 fn coverUv(uv: vec2f, scale: vec2f) -> vec2f { return (uv - 0.5) * scale + 0.5; }
+`;
+
+/** WGSL: `hash(p)`, smooth value `noise(p)` and five-octave `fbm(p)`, each 0–1 from a `vec2f`. */
+export const WGSL_NOISE = `
+fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn noise(p: vec2f) -> f32 {
+	let i = floor(p);
+	let f = fract(p);
+	let w = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2f(1.0, 0.0)), w.x), mix(hash(i + vec2f(0.0, 1.0)), hash(i + vec2f(1.0, 1.0)), w.x), w.y);
+}
+fn fbm(point: vec2f) -> f32 {
+	var p = point;
+	var v = 0.0;
+	var a = 0.5;
+	let m = mat2x2f(1.6, 1.2, -1.2, 1.6);
+	for (var i = 0; i < 5; i++) { v += a * noise(p); p = m * p; a *= 0.5; }
+	return v;
+}
+`;
+
+/**
+ * WGSL: `pal(t, colours)`, a palette looped through its three colours and back, eased, in sRGB. `colours` is what
+ * `paletteUniform` gives, as an `array<vec3f, 3>` uniform (hand the setting a list of three lists: `paletteList`).
+ * Includes WGSL_OKLAB.
+ */
+export const WGSL_PALETTE = `${WGSL_OKLAB}
+fn pal(t: f32, colours: array<vec3f, 3>) -> vec3f {
+	let x = fract(t) * 3.0;
+	let k = smoothstep(0.0, 1.0, fract(x));
+	if (x < 1.0) { return fromOklab(mix(colours[0], colours[1], k)); }
+	if (x < 2.0) { return fromOklab(mix(colours[1], colours[2], k)); }
+	return fromOklab(mix(colours[2], colours[0], k));
+}
+`;
+
+/**
+ * Flat colour channels (what `paletteUniform`, `gradientUniform` and the like give) as the list of threes a
+ * `vec3f` array setting takes.
+ *
+ * @param {ArrayLike<number>} channels Three a colour.
+ * @returns {number[][]} One list a colour.
+ */
+export function paletteList(channels) {
+	return Array.from({ length: Math.floor(channels.length / 3) }, (_, i) => [channels[i * 3], channels[i * 3 + 1], channels[i * 3 + 2]]);
+}
+
+/** WGSL: `grad(p)`, a lattice point's gradient (−1 to 1), and `gnoise(p)`, gradient noise with a quintic fade, 0–1. */
+export const WGSL_GRADIENT_NOISE = `
+fn grad(p: vec2f) -> vec2f {
+	var p3 = fract(p.xyx * vec3f(0.1031, 0.1030, 0.0973));
+	p3 += dot(p3, p3.yzx + 33.33);
+	return -1.0 + 2.0 * fract((p3.xx + p3.yz) * p3.zy);
+}
+fn gnoise(p: vec2f) -> f32 {
+	let i = floor(p);
+	let f = p - i;
+	let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	let a = dot(grad(i), f);
+	let b = dot(grad(i + vec2f(1.0, 0.0)), f - vec2f(1.0, 0.0));
+	let c = dot(grad(i + vec2f(0.0, 1.0)), f - vec2f(0.0, 1.0));
+	let d = dot(grad(i + vec2f(1.0, 1.0)), f - vec2f(1.0, 1.0));
+	return 0.5 + 0.5 * mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+`;
+
+/** WGSL: `noiseField(p, evo, wt)`, five octaves of gradient noise each warped by the sum so far, 0–1. Needs WGSL_GRADIENT_NOISE. */
+export const WGSL_NOISE_FIELD = `
+fn noiseField(p: vec2f, evo: f32, wt: f32) -> f32 {
+	var warp = gnoise(p + wt * 0.04);
+	var v = 0.0;
+	var amp = 0.5;
+	var freq = 1.0;
+	for (var i = 0; i < 5; i++) {
+		v += amp * gnoise(p * freq + vec2f(warp * 0.3, warp * 0.25) + evo * 0.06);
+		amp *= 0.5;
+		freq *= 2.07;
+		warp = v;
+	}
+	return v;
+}
+`;
+
+/** WGSL: `bayer8(cell)`, the 8 × 8 ordered-dither threshold 0–63/64 at a dot (it repeats every 8 dots). */
+export const WGSL_BAYER = `
+fn bayer2(a: vec2f) -> f32 { return fract(a.x * 0.5 + a.y * a.y * 0.75); }
+fn bayer8(cell: vec2f) -> f32 {
+	let c = floor(cell);
+	let a = c - 8.0 * floor(c / 8.0);
+	return bayer2(a) + bayer2(floor(a * 0.5)) * 0.25 + bayer2(floor(a * 0.25)) * 0.0625;
+}
 `;
