@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.23.1] — 2027-01-01
+
+### Fixed
+
+- **A snapshot** (`export/snapshot`, and so every PNG and video made from one) keeps a style that puts an SVG attribute back to its
+  default: `filter: none` over `filter="url(#…)"` was dropped, and the filter drawn.
+- **A video of an effect that writes words** as it runs shows them changing: the effect marks the element `data-effect-text`, with the
+  still's words in it, which a plain SVG (`export/clean-svg`) takes (the long shadow's angle).
+
 ## [0.23.0] — 2027-01-01
 
 ### Added

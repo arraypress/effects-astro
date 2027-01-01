@@ -131,6 +131,12 @@ export function declarations(el, pseudo, inheritsFrom) {
 		const name = cs[i];
 		if (!kept(name)) continue;
 		const v = cs.getPropertyValue(name);
+		// an SVG element's own attribute (`filter`, `fill`) is copied with it, so what the page's styles made of it is
+		// always written, a default too (`filter: none` over `filter="url(#shadow)"`)
+		if (!pseudo && el.namespaceURI === SVG_NS && el.hasAttribute(name)) {
+			out += `${name}:${v};`;
+			continue;
+		}
 		// an inherited property is left to inherit, unless the browser sets it on this element itself (<i>'s italic,
 		// <b>'s weight): then it is written whenever it is not that default
 		if (INHERITED.has(name) && base.get(name) === plain.get(name)) {

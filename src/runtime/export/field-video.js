@@ -102,6 +102,7 @@ export async function fieldFrames(el, { width, fps = 30, speed = 1, restart }) {
 			async frame(i, canvas = document.createElement('canvas')) {
 				hold.seek(((i / fps) * speed) * 1000);
 				snap.canvases();
+				snap.words();
 				// the first frame waits for the SVG's fonts; after that they're cached
 				await drawSvg(snap.svg(k), w, h, canvas, first ? 300 : 0);
 				first = false;

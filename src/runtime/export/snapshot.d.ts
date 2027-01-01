@@ -22,6 +22,8 @@ export interface Snapshot {
 	 * effects stepped by hand. Returns how many it read.
 	 */
 	canvases(type?: string): number;
+	/** Reads again the words an effect writes as it runs, each in an element it has marked `data-effect-text`. */
+	words(): void;
 }
 
 export interface SnapshotOptions {

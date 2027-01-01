@@ -343,6 +343,25 @@ export function cleanIssues(el) {
 }
 
 /**
+ * Reads the element as it stands still: an effect's canvas is left out of a plain SVG, so the words it writes as it runs
+ * (`data-effect-text`, holding the still's) are put back while `read` looks, and then given back.
+ *
+ * @template T
+ * @param {HTMLElement} el The element.
+ * @param {() => T} read What to read.
+ * @returns {T} What it read.
+ */
+function atRest(el, read) {
+	const live = /** @type {HTMLElement[]} */ ([...el.querySelectorAll('[data-effect-text]')]).map((o) => /** @type {const} */ ([o, o.textContent]));
+	for (const [o] of live) o.textContent = o.dataset.effectText ?? '';
+	try {
+		return read();
+	} finally {
+		for (const [o, words] of live) o.textContent = words;
+	}
+}
+
+/**
  * The element as a plain SVG document.
  *
  * @param {HTMLElement} el The element, shown and laid out.
@@ -353,7 +372,7 @@ export function cleanIssues(el) {
 export async function cleanSvg(el, long = 1080) {
 	/** @type {string[]} */
 	const issues = [];
-	const body = walk(el, el.getBoundingClientRect(), issues, true);
+	const body = atRest(el, () => walk(el, el.getBoundingClientRect(), issues, true));
 	if (issues.length) throw new Error(`export: not plain SVG: ${[...new Set(issues)].join('; ')}`);
 	const w = el.offsetWidth,
 		h = el.offsetHeight;

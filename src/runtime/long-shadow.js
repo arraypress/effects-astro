@@ -146,7 +146,7 @@ export function longShadow(el, config) {
 	const o = { ...SHADOW_DEFAULTS, ...config };
 	const frozen = o.speed <= 0 || prefersReducedMotion();
 	const start = frameNow();
-	const readout = o.readout ? el.querySelector(o.readout) : null;
+	const readout = /** @type {HTMLElement | null} */ (o.readout ? el.querySelector(o.readout) : null);
 	const said = readout?.textContent ?? '';
 	/** The shape's distance field: made once, whatever happens to the device. */
 	/** @type {Promise<Uint8Array> | null} */
@@ -179,10 +179,14 @@ export function longShadow(el, config) {
 	});
 	if (!stage) return stop;
 	// it repeats exactly: a recording takes one whole cycle (./export/field-video.js)
+	if (readout) readout.dataset.effectText = said; // and reads its angle again each frame; a plain SVG takes the still's
 	if (!frozen) el.dataset.effectCycle = String(Math.max(0.5, o.loop) / o.speed);
 	return () => {
 		delete el.dataset.effectCycle;
-		if (readout) readout.textContent = said;
+		if (readout) {
+			readout.textContent = said;
+			delete readout.dataset.effectText;
+		}
 		stop();
 	};
 }

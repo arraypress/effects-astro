@@ -36,6 +36,7 @@ const XHTML = 'http://www.w3.org/1999/xhtml';
  * @property {(scale?: number) => string} svg The SVG document, `scale` times the element's size (every vector and word sharp).
  * @property {(moved: Moved[]) => Promise<void>} update Reads the moved properties again from the page into the copy.
  * @property {(type?: string) => number} canvases Reads every kept canvas again into the copy, now (a `live` snapshot).
+ * @property {() => void} words Reads again the words an effect writes as it runs (`data-effect-text`).
  */
 
 /**
@@ -297,6 +298,16 @@ export async function snapshot(el, { square = true, skip, live = false } = {}) {
 				n++;
 			}
 			return n;
+		},
+		/**
+		 * Reads again the words an effect writes as it runs, each in an element it has marked `data-effect-text` (the
+		 * long shadow's angle).
+		 */
+		words() {
+			for (const o of el.querySelectorAll('[data-effect-text]')) {
+				const c = copy.pairs.get(o);
+				if (c && c.textContent !== o.textContent) c.textContent = o.textContent;
+			}
 		},
 	};
 }
