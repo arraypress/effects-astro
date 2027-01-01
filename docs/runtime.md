@@ -36,7 +36,7 @@ The package's main entry is the runtime the components are built on, for use wit
 
 ## Export
 
-Pictures, plain SVG and video of an element on the page, made in the browser. These are imported by path only (`import { snapshot } from '@arraypress/effects-astro/runtime/export/snapshot'`), not from the main entry. SVG is drawn from `data:` URLs, never `blob:`, so a page whose CSP allows `img-src data:` can use them. `export/video` needs [mediabunny](https://mediabunny.dev), an optional peer dependency: `npm install mediabunny`.
+Pictures, plain SVG, GIF and video of an element on the page, made in the browser. These are imported by path only (`import { snapshot } from '@arraypress/effects-astro/runtime/export/snapshot'`), not from the main entry. SVG is drawn from `data:` URLs, never `blob:`, so a page whose CSP allows `img-src data:` can use them. `export/video` needs [mediabunny](https://mediabunny.dev), an optional peer dependency: `npm install mediabunny`.
 
 | Module | Exports | |
 |---|---|---|
@@ -45,6 +45,7 @@ Pictures, plain SVG and video of an element on the page, made in the browser. Th
 | `export/clock` | `clock(root)` | The CSS animations under an element, paused and stepped by hand (`seek(ms)`, `moved()`, `release()`) for an exact recording |
 | `export/raster` | `drawSvg(svg, width, height, canvas?, settle?)`, `rasterize(svg, { width, height }, type?, quality?)`, `imageOf(canvas, type?, quality?)`, `pngOf`, `svgDataUrl`, `decodeImage` | SVG to a canvas, and a canvas or an SVG to a PNG (or a JPEG at a quality) |
 | `export/video` | `record({ width, height, fps, duration, draw, progress, signal })`, `canRecord()` | Frames drawn by you to MP4 (H.264), or WebM where the browser cannot encode it; WebCodecs |
+| `export/gif` | `gifOf(frames, { width, height, loop, matte })`, `encodeGif({ width, height, frames, loop, matte })` | SVG drawings, or pixels, each held for its own time, as a looping GIF; a clear ground stays clear |
 | `export/save` | `save(data, filename)`, `fileSlug(text)` | A file handed to the browser to save, and a name for it from any text |
 | `export/field-video` | `recordField(el, { cycle, speed, fade, width, fps, restart, over, progress, signal })`, `fieldFrames(el, { width, fps, speed, restart })`, `loopPlan(total, fade)` | A live effect (a WebGPU or Canvas 2D field) and what sits on it as a seamless looping video: the effect held (`holdFrames`), started again from time 0 and stepped frame by frame at the video's resolution, each frame read into a `live` snapshot; the loop closed by a crossfade, or recorded whole when the effect declares an exact loop (`data-effect-cycle`, as the paint drip does); `over(t, canvas)` draws on each finished frame, for something that keeps its own time over the effect (an animated logo) |
 | `export/fonts`, `export/fetch`, `export/styles` | `fontFaceCss(el)`, `toDataUrl(url)`, `inlineCssUrls(css)`, `declarations(el)`, `releaseDefaults()` | The pieces under them: the `@font-face` rules an element's text uses, files as `data:` URLs, computed style as the few declarations that matter |

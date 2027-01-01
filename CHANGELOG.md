@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.21.1] — 2027-01-01
+
+### Added
+
+- **`runtime/export/gif`** (`gifOf`, `encodeGif`, `paletteOf`): a looping GIF, written here with no dependency. `gifOf(frames, { width,
+  height, matte })` takes SVG drawings and how long each is held; `encodeGif` takes pixels. A picture of 256 colours or fewer keeps
+  every one exactly, more are brought down to the 256 that miss least, and a clear ground stays clear, its soft edges laid on `matte`.
+
 ## [0.21.0] — 2027-01-01
 
 ### Added
