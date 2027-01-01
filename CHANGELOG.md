@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.22.0] — 2027-01-01
+
+### Added
+
+- **`<DrapedNet>`** (`runtime/draped-net`: `drapedNet`, `netStill`, `netAt`, `netSize`, `netColors`): a fine net hung in slow folds, or
+  (`shape="funnel"`) rolled over a lip and drawn down a throat, its rings running in. Nothing is shaded: the lines stand apart where
+  the net faces you and crowd into solid colour where it turns away, and every layer shows through the one in front. It is real
+  geometry with its lines worked out at each pixel, so they keep their width near and far and never make a moiré of the screen's own.
+- **`<LayeredWaves>`** (`runtime/layered-waves`: `layeredWaves`, `wavesStill`, `wavesStillSvg`, `sheetsIn`, `edgeAt`, `sunsIn`,
+  `layerColors`): waves cut from coloured paper, as in a screen print of the sea. Two to six `colors` dealt so no two stripes that
+  touch match, `suns` of rings part sunk behind the sheets, a dry `speckle`, a soft `shadow`.
+- **`<LightDome>`** (`runtime/light-dome`: `lightDome`, `domeStill`, `domeLights`, `domeIn`, `domeColors`): a dome of thousands of
+  small lights at dusk, turning slowly under a few stars, with a glow on the ground.
+
+All three repeat exactly every `loop` seconds, so a recording takes one whole cycle; a dome slower than 30 seconds a turn is
+recorded in part instead, its end faded into its start.
+
 ## [0.21.2] — 2027-01-01
 
 ### Fixed

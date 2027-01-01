@@ -1,0 +1,36 @@
+---
+/**
+ * LightDome: a dome of thousands of small lights at dusk, turning slowly under a few stars: cool at the top and warm by the glow on the ground, crowding into a bright arc at the rim. Made to sit behind copy (no pointer). See src/runtime/light-dome.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`.
+ * Opaque; the element shows a CSS still of it until the shader starts and without WebGPU.
+ *
+ * @example
+ * <section class="hero" style="position: relative">
+ *   <LightDome colors={['#9fc4ff', '#ffb98a']} background="#0a1738" />
+ *   <h1>…</h1>
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { domeStill, type LightDomeConfig } from '../runtime/light-dome.js';
+
+interface Props extends LightDomeConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = domeStill(config);
+---
+
+<EffectCanvas name="light-dome" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { lightDome } from '../runtime/light-dome.js';
+
+	mount('[data-effect-light-dome]', lightDome);
+</script>

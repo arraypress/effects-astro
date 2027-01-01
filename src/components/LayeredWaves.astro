@@ -1,0 +1,36 @@
+---
+/**
+ * LayeredWaves: waves cut from coloured paper, as in a screen print of the sea: sheets with long rolling edges and stripes that follow them, sliding past each other like slow water, a sun of rings behind one, a dry speckle under some edges. Made to sit behind copy (no pointer). See src/runtime/layered-waves.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`.
+ * Opaque; the element shows a CSS still of it until the shader starts and without WebGPU.
+ *
+ * @example
+ * <section class="hero" style="position: relative">
+ *   <LayeredWaves colors={['#0b1030', '#16265e', '#274a8f', '#1b6b7a']} />
+ *   <h1>…</h1>
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { wavesStill, type LayeredWavesConfig } from '../runtime/layered-waves.js';
+
+interface Props extends LayeredWavesConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = wavesStill(config);
+---
+
+<EffectCanvas name="layered-waves" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { layeredWaves } from '../runtime/layered-waves.js';
+
+	mount('[data-effect-layered-waves]', layeredWaves);
+</script>

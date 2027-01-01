@@ -289,6 +289,23 @@ DotSurface: a halftone sea. A grid of round dots lies on a slowly rolling sheet 
 | `fixed` | `boolean` | Fill the viewport, behind the page (position: fixed, z-index -1). Default false. |
 | `class` | `string` | Classes for the element. |
 
+## `<DrapedNet>`
+
+DrapedNet: a fine net hung in slow folds, or rolled over a lip and drawn down a throat (`shape="funnel"`): its lines stand apart where it faces you and crowd into solid colour along each fold, and every layer shows through the one in front. Made to sit behind copy (no pointer). See src/runtime/draped-net.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <DrapedNet colors={['#3f7a12', '#a6ef3c', '#dcff8f']} />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
+| `class` | `string` | Classes for the element. |
+
 ## `<FitText>`
 
 FitText: one line of text sized to exactly span its parent's content width, whatever the text and the window. See src/runtime/fit-text.js. Give it a CSS font-size as the fallback without script.
@@ -841,6 +858,23 @@ KineticGrid: a fine wireframe grid that ripples where drops land, the rings spre
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
 | `class` | `string` | Classes for the element. |
 
+## `<LayeredWaves>`
+
+LayeredWaves: waves cut from coloured paper, as in a screen print of the sea: sheets with long rolling edges and stripes that follow them, sliding past each other like slow water, a sun of rings behind one, a dry speckle under some edges. Made to sit behind copy (no pointer). See src/runtime/layered-waves.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <LayeredWaves colors={['#0b1030', '#16265e', '#274a8f', '#1b6b7a']} />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
+| `class` | `string` | Classes for the element. |
+
 ## `<LensFlare>`
 
 LensFlare: an anamorphic lens flare, built as the lens makes one: a hot source, its long thin horizontal streak, a veil of scattered light, and soft ghosts on the line through the frame's centre, drifting slowly. See src/runtime/lens-flare.js.
@@ -856,6 +890,23 @@ LensFlare: an anamorphic lens flare, built as the lens makes one: a hot source, 
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
 | `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. |
+| `class` | `string` | Classes for the element. |
+
+## `<LightDome>`
+
+LightDome: a dome of thousands of small lights at dusk, turning slowly under a few stars: cool at the top and warm by the glow on the ground, crowding into a bright arc at the rim. Made to sit behind copy (no pointer). See src/runtime/light-dome.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <LightDome colors={['#9fc4ff', '#ffb98a']} background="#0a1738" />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<LightField>`

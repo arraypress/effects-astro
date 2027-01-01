@@ -20,6 +20,9 @@ import MoireLines from '@arraypress/effects-astro/MoireLines.astro';
 import LightProjection from '@arraypress/effects-astro/LightProjection.astro';
 import BlownWater from '@arraypress/effects-astro/BlownWater.astro';
 import RicochetSparks from '@arraypress/effects-astro/RicochetSparks.astro';
+import DrapedNet from '@arraypress/effects-astro/DrapedNet.astro';
+import LayeredWaves from '@arraypress/effects-astro/LayeredWaves.astro';
+import LightDome from '@arraypress/effects-astro/LightDome.astro';
 import CascadeGrid from '@arraypress/effects-astro/CascadeGrid.astro';
 import FlowField from '@arraypress/effects-astro/FlowField.astro';
 import VoronoiMesh from '@arraypress/effects-astro/VoronoiMesh.astro';
@@ -462,4 +465,32 @@ const paleScenes = ['blob', 'ink-water'];
 	<span class="eyebrow">Grindline · metalwork</span>
 	<h2 class="headline">Cut, ground<br />and welded.</h2>
 	<p class="lede">Gates, stairs and one-off steel, made in a railway arch and fitted by the people who made it.</p>
+</Hero>
+
+<Hero id="draped-net" name="DrapedNet" code={`<DrapedNet seed={2} quiet={{ x: 0.28, y: 0.5, radius: 0.7, depth: 0.85 }} />`} align="left" style="--hero-ground: #050703">
+	<DrapedNet slot="effect" seed={2} quiet={{ x: 0.28, y: 0.5, radius: 0.7, depth: 0.85 }} />
+	<span class="eyebrow">Warpweft · technical textiles</span>
+	<h2 class="headline">Woven<br />to order.</h2>
+	<p class="lede">Nets, scrims and spacer meshes, drawn in the morning and off the loom by the end of the week.</p>
+</Hero>
+
+<Hero id="draped-net-funnel" name="DrapedNet · funnel" code={`<DrapedNet shape="funnel" colors={['#0b4a8a', '#4cc3ff', '#d6f3ff']} background="#02060c" centre={[0.72, 0.62]} quiet={{ x: 0.24, y: 0.5, radius: 0.6, depth: 0.85 }} />`} align="left" style="--hero-ground: #02060c">
+	<DrapedNet slot="effect" shape="funnel" colors={['#0b4a8a', '#4cc3ff', '#d6f3ff']} background="#02060c" centre={[0.72, 0.62]} quiet={{ x: 0.24, y: 0.5, radius: 0.6, depth: 0.85 }} />
+	<span class="eyebrow">Throat · acoustics</span>
+	<h2 class="headline">Shaped for<br />sound.</h2>
+	<p class="lede">Horns modelled, printed and measured in one room, for people who listen for a living.</p>
+</Hero>
+
+<Hero id="layered-waves" name="LayeredWaves" code={`<LayeredWaves colors={['#0b1030', '#16265e', '#274a8f', '#1b6b7a']} accent="#ff7a5c" seed={2} quiet={{ x: 0.3, y: 0.5, radius: 0.6, depth: 0.45 }} />`} align="left" style="--hero-ground: #0b1030">
+	<LayeredWaves slot="effect" colors={['#0b1030', '#16265e', '#274a8f', '#1b6b7a']} accent="#ff7a5c" seed={2} quiet={{ x: 0.3, y: 0.5, radius: 0.6, depth: 0.45 }} />
+	<span class="eyebrow">Saltprint · a press by the sea</span>
+	<h2 class="headline">Ink, paper,<br />tide.</h2>
+	<p class="lede">Screen prints in small runs, pulled by hand in an old net loft, a few steps from the water.</p>
+</Hero>
+
+<Hero id="light-dome" name="LightDome" code={`<LightDome ground={0.98} radius={0.8} seed={3} />`} style="--hero-ground: #0a1738">
+	<LightDome slot="effect" ground={0.98} radius={0.8} seed={3} />
+	<span class="eyebrow">Noctua · a planetarium</span>
+	<h2 class="headline">The sky,<br />indoors.</h2>
+	<p class="lede">Forty minutes under ten thousand stars, every evening but Monday, with a new one talked through each week.</p>
 </Hero>
