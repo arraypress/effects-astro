@@ -7,6 +7,7 @@ Every prop of every component is in **[COMPONENTS.md](../COMPONENTS.md)**, gener
 | Component | | Drawn with |
 |---|---|---|
 | `<LightField>` | Liquid light in three colours with caustic glints and a pointer lens, over a real fluid that the pointer stirs and a click drops ink into | WebGPU |
+| `<LiveGradient>` | A gradient that's alive: Paper's mesh gradient in two to four of your colours, morphing slowly under film grain, subtle enough to sit behind a card. Runs only near the screen, so a page can have many | WebGPU |
 | `<Ink>` | The fluid on its own: ink in water over whatever is behind | WebGPU |
 | `<InkField>` | Ink in water, lit by a lamp that follows the pointer: slow emitters keep it moving, the pointer stirs it, twelve named palettes (`palette="Peacock"`) that a palette switcher recolours live; with `audio`, the beat stirs it | WebGPU |
 | `<LightLeak>` | A soft, slow lava-lamp or light-leak colour field: drifting fBm blobs under a gentle warp, four colours (darkest first) mixed in Oklab, a breath too slow to see; `quiet` flattens it to one tone behind copy | WebGPU |
@@ -54,6 +55,7 @@ Every prop of every component is in **[COMPONENTS.md](../COMPONENTS.md)**, gener
 | `<IsoCity>` | A tiny isometric low-poly city with traffic keeping its lanes and the brand's taxis; click a street and the nearest one drives round to pick you up; `night` lights the windows and headlights | WebGPU |
 | `<ColorPanels>` | Translucent panels of colour swinging open out of the dark and sweeping past like turning pages: Paper's color-panels shader with plain props (`density`, `skewLeft`, `length`, `edges`, `blur`, `blend`…), its Opening preset by default (`preset` for the others) | WebGPU |
 | `<Galaxy>` | Deep space in a palette's colours: soft nebula clouds with dust lanes, shimmering glitter and twinkling stars, drifting slowly | Canvas |
+| `<Planet>` | A planet from low orbit at sunrise: the dark curve of its night side, the thin lit air along its limb, and the sun cresting and setting over a slow cycle with a flare along the horizon. The Earth needs its two maps (`day`, `aux`); `mars`, `moon` and `giant` are drawn from noise | WebGPU |
 | `<Scene>` | One of twenty studio-lit scenes from [`@logomarks/shaders`](https://github.com/Logomarks/shaders) by `name`: liquid marble, frosted or ribbed glass, glossy tiles, chrome, glitter, holographic foil, a neon ribbon, pastel spheres, glass rings, ink in water, oil bubbles, a melting hologram, topographic lines and more; any `palette` recolours it, `params` reshapes it, lazy by default | WebGPU |
 | `<WorldRoutes>` | A dotted world map with comets of light arcing between cities: a home hub, per-route colours and Oklab gradients, labels, regions, great-circle arcs, hover | Canvas |
 | `<GlowField>` | A light to lay over a background: a bloom, a swaying stage spotlight, a horizon or a wash, breathing gently | CSS |
