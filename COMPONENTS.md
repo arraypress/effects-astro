@@ -1020,6 +1020,22 @@ LiveGradient: a gradient that's alive — Paper's mesh gradient in your colours,
 | `lazy` | `boolean \| string` | Run only while near the screen (true, or a CSS length). Default true. |
 | `class` | `string` | Classes for the element. |
 
+## `<LongShadow>`
+
+LongShadow: a flat logo and the long flat shadow it throws, swinging slowly from one side to the other as the sun goes over. Runs off the edge, with a clean edge at any angle (no pointer). See src/runtime/long-shadow.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <LongShadow mark="/logo.svg" background="#1f6f3b" shadow="#185a2f" />
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
+| `class` | `string` | Classes for the element. |
+
 ## `<Magnetic>`
 
 Magnetic: an element the pointer pulls on. As the pointer comes near it leans towards it, its contents a little further, and springs back when the pointer goes: a call to action that feels like a soft object. See src/runtime/magnetic.js. Still on touch screens and with reduced motion.
@@ -1336,6 +1352,23 @@ PhotoGlitch: a photo whose broken part is alive, a signal that holds, breaks up,
 |---|---|---|
 | `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
 | `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false. |
+| `class` | `string` | Classes for the element. |
+
+## `<PixelDrift>`
+
+PixelDrift: a photo that won't stay resolved: patches of it break into square blocks that split smaller and smaller until the picture is sharp again, and drift across it, in two colours or the photo's own (no pointer). See src/runtime/pixel-drift.js.
+
+```astro
+<section class="hero" style="position: relative">
+  <PixelDrift src="/portrait.webp" colors={['#03080b', '#58c2d6']} />
+  <h1>…</h1>
+</section>
+```
+
+| Prop | Type | |
+|---|---|---|
+| `fixed` | `boolean` | Fill the viewport (position: fixed). Default false. |
+| `lazy` | `boolean \| string` | Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. |
 | `class` | `string` | Classes for the element. |
 
 ## `<PixelFountain>`

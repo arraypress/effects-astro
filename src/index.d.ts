@@ -32,6 +32,8 @@ export { ricochetSparks, sparksStill, sparksStillSvg } from './runtime/ricochet-
 export { drapedNet, netStill } from './runtime/draped-net.js';
 export { layeredWaves, wavesStill, wavesStillSvg } from './runtime/layered-waves.js';
 export { lightDome, domeStill } from './runtime/light-dome.js';
+export { longShadow, shadowStill } from './runtime/long-shadow.js';
+export { pixelDrift, driftStill } from './runtime/pixel-drift.js';
 export { lensFlare, flareStill } from './runtime/lens-flare.js';
 export { planet, planetStill, planetPeriod } from './runtime/planet.js';
 export { sunWall, sunWallStill } from './runtime/sun-wall.js';
@@ -53,6 +55,8 @@ export type { RicochetSparksConfig } from './runtime/ricochet-sparks.js';
 export type { DrapedNetConfig, NetShape } from './runtime/draped-net.js';
 export type { LayeredWavesConfig } from './runtime/layered-waves.js';
 export type { LightDomeConfig } from './runtime/light-dome.js';
+export type { LongShadowConfig } from './runtime/long-shadow.js';
+export type { PixelDriftConfig } from './runtime/pixel-drift.js';
 export type { LensFlareConfig } from './runtime/lens-flare.js';
 export type { PlanetConfig, PlanetKind } from './runtime/planet.js';
 export type { SunWallConfig, SunWallMode } from './runtime/sun-wall.js';

@@ -4433,6 +4433,28 @@
 			}
 		]
 	},
+	"LongShadow": {
+		"selector": "[data-effect-long-shadow]",
+		"props": [
+			{
+				"name": "fixed",
+				"kind": "boolean",
+				"doc": "Fill the viewport (position: fixed). Default false.",
+				"default": false
+			},
+			{
+				"name": "lazy",
+				"kind": "boolean",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
+				"default": false
+			},
+			{
+				"name": "class",
+				"kind": "string",
+				"doc": "Classes for the element."
+			}
+		]
+	},
 	"Magnetic": {
 		"selector": ".effect-magnetic",
 		"props": [
@@ -5651,6 +5673,28 @@
 				"name": "lazy",
 				"kind": "boolean",
 				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away. Default false.",
+				"default": false
+			},
+			{
+				"name": "class",
+				"kind": "string",
+				"doc": "Classes for the element."
+			}
+		]
+	},
+	"PixelDrift": {
+		"selector": "[data-effect-pixel-drift]",
+		"props": [
+			{
+				"name": "fixed",
+				"kind": "boolean",
+				"doc": "Fill the viewport (position: fixed). Default false.",
+				"default": false
+			},
+			{
+				"name": "lazy",
+				"kind": "boolean",
+				"doc": "Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false.",
 				"default": false
 			},
 			{

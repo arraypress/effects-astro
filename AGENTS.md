@@ -29,6 +29,8 @@ Pick by what is asked for:
 | A dark tech, textile, audio or architecture hero with a fine-lined surface behind the copy: a wire net in folds, a horn or vortex | `<DrapedNet>` (`shape="funnel"` for the vortex; `quiet` behind the copy; any three `colors`) |
 | A printed, hand-made or illustrated look: a press, a surf shop, a children's brand, a festival by the sea | `<LayeredWaves>` (all-dark colours under white copy or all-pale under dark; `suns={0}` for none) |
 | A night sky, a planetarium, an observatory, a venue or a launch at dusk | `<LightDome>` (`background` for the sky), `<Galaxy>`, `<Planet>` |
+| A logo on its own, a sign, a flat or retro identity: the mark with a long shadow that swings as the sun does | `<LongShadow mark="/logo.svg">` (`color={null}` with `box` when the logo is already on the page) |
+| A portrait, a music, games, AI or data hero whose photo should feel digital and alive | `<PixelDrift src="…">` (`colors` for the two tones, `null` for the photo's own; `quiet` behind copy), `<PhotoGlitch>` |
 | Realistic sea or ocean water, a coastal, surf, sailing or sea-view hero | `<Ocean>` (`time="dawn"`, `"noon"`, `"sunset"` or `"night"`, `waves` 0–2, `horizon` to keep the copy over the sky) |
 | A pool, spa, swimwear or summer hero: sunlight rippling on water | `<Caustics>` (`tiles` for a pool floor; `colors` for deep ocean, or `palette="Saffron"` for light through amber glass) |
 | A map, outdoors, travel or trail hero: contour lines like a survey map | `<Topography>` (dark by default; `background="#f3ead6" colors={['#9a6b43']}` for a paper map; `labels` for elevation numbers, `quiet` behind copy) |

@@ -1,0 +1,35 @@
+---
+/**
+ * LongShadow: a flat logo and the long flat shadow it throws, swinging slowly from one side to the other as the sun goes over. Runs off the edge, with a clean edge at any angle (no pointer). See src/runtime/long-shadow.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`.
+ * Opaque; the element shows a CSS still of it until the shader starts and without WebGPU.
+ *
+ * @example
+ * <section class="hero" style="position: relative">
+ *   <LongShadow mark="/logo.svg" background="#1f6f3b" shadow="#185a2f" />
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { shadowStill, type LongShadowConfig } from '../runtime/long-shadow.js';
+
+interface Props extends LongShadowConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = shadowStill(config);
+---
+
+<EffectCanvas name="long-shadow" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { longShadow } from '../runtime/long-shadow.js';
+
+	mount('[data-effect-long-shadow]', longShadow);
+</script>

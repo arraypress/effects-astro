@@ -40,6 +40,8 @@ export { ricochetSparks, sparksStill, sparksStillSvg } from './runtime/ricochet-
 export { drapedNet, netStill } from './runtime/draped-net.js';
 export { layeredWaves, wavesStill, wavesStillSvg } from './runtime/layered-waves.js';
 export { lightDome, domeStill } from './runtime/light-dome.js';
+export { longShadow, shadowStill } from './runtime/long-shadow.js';
+export { pixelDrift, driftStill } from './runtime/pixel-drift.js';
 export { lensFlare, flareStill } from './runtime/lens-flare.js';
 export { planet, planetStill, planetPeriod } from './runtime/planet.js';
 export { sunWall, sunWallStill } from './runtime/sun-wall.js';

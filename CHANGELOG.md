@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.23.0] — 2027-01-01
+
+### Added
+
+- **`<LongShadow>`** (`runtime/long-shadow`: `longShadow`, `shadowStill`, `shadowAngleAt`): a flat logo and the long flat shadow it throws,
+  swinging slowly from one side to the other. Each pixel looks back towards the sun through the logo's distance field, so the edge is
+  clean at any angle and a shadow that runs off the canvas costs no more than a short one. It starts at `angle`, so a still of that
+  angle can stand in for it. With `color: null` and `box` it draws the shadow under a logo that is already on the page.
+- **`<PixelDrift>`** (`runtime/pixel-drift`: `pixelDrift`, `driftStill`, `brokenAt`, `blockSizes`): a photo that won't stay resolved: patches
+  break into square blocks, big ones splitting into smaller ones until it is sharp again, and drift across it, in two colours or the
+  photo's own.
+
 ## [0.22.1] — 2027-01-01
 
 ### Changed

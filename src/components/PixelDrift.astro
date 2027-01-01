@@ -1,0 +1,36 @@
+---
+/**
+ * PixelDrift: a photo that won't stay resolved: patches of it break into square blocks that split smaller and smaller until the picture is sharp again, and drift across it, in two colours or the photo's own (no pointer). See src/runtime/pixel-drift.js.
+ *
+ * Fills its nearest positioned ancestor, or the viewport with `fixed`.
+ * Opaque; the element shows a CSS still of it until the shader starts and without WebGPU.
+ *
+ * @example
+ * <section class="hero" style="position: relative">
+ *   <PixelDrift src="/portrait.webp" colors={['#03080b', '#58c2d6']} />
+ *   <h1>…</h1>
+ * </section>
+ */
+import EffectCanvas from './EffectCanvas.astro';
+import { driftStill, type PixelDriftConfig } from '../runtime/pixel-drift.js';
+
+interface Props extends PixelDriftConfig {
+	/** Fill the viewport (position: fixed). Default false. */
+	fixed?: boolean;
+	/** Run only while near the screen (true, or how near as a CSS length), freeing what it holds on the GPU when away: for pages with many effects. Default false. */
+	lazy?: boolean | string;
+	class?: string;
+}
+
+const { fixed = false, lazy = false, class: className, ...config } = Astro.props;
+const still = driftStill(config);
+---
+
+<EffectCanvas name="pixel-drift" config={config} fixed={fixed} lazy={lazy} background={still} class={className} />
+
+<script>
+	import { mount } from '../runtime/mount.js';
+	import { pixelDrift } from '../runtime/pixel-drift.js';
+
+	mount('[data-effect-pixel-drift]', pixelDrift);
+</script>
