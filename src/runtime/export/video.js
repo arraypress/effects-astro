@@ -71,8 +71,42 @@ export async function eachFrame({ frames, fps, signal, progress }, frame) {
 	}
 }
 
+/** Seconds from one whole frame (a keyframe) to the next. */
+const KEY_EVERY = 2;
+/** The frames tried first, to see how heavy the video would be. */
+const TRIAL = 12;
+/** The most a video may weigh, in bits a pixel a frame: 12 Mbps for a 4:5 post, 1080 px wide at 30 frames a second. */
+const CEILING = 0.275;
+
+/**
+ * The bitrate a video would come to if it went on as its first frames did: a whole frame every `KEY_EVERY` seconds and
+ * the changes between, which are far smaller.
+ *
+ * @param {{ type: string, byteLength: number }[]} packets The first frames, encoded: a `key` and the `delta`s after it.
+ * @param {number} fps Frames a second.
+ * @returns {number} Bits a second.
+ */
+export function rateOf(packets, fps) {
+	const mean = (/** @type {{ byteLength: number }[]} */ list) => list.reduce((sum, p) => sum + p.byteLength, 0) / (list.length || 1);
+	const run = Math.max(1, Math.round(KEY_EVERY * fps));
+	return ((mean(packets.filter((p) => p.type === 'key')) + (run - 1) * mean(packets.filter((p) => p.type !== 'key'))) * 8 * fps) / run;
+}
+
+/**
+ * The most a video may weigh at a size, whatever is in it.
+ *
+ * @param {{ width: number, height: number }} size Its size.
+ * @param {number} fps Frames a second.
+ * @returns {number} Bits a second.
+ */
+export const ceilingOf = ({ width, height }, fps) => Math.round(width * height * fps * CEILING);
+
 /**
  * Records a video, frame by frame.
+ *
+ * It is encoded at one quality, so a calm picture makes a small file. Fine moving lines would make a huge one (80 MB for 12
+ * seconds of a wire net) and look no better for it, so the first frames are encoded once on their own: where they are
+ * heading over the ceiling, the video is held to it instead.
  *
  * @param {VideoOptions} o Its size, rate and length, and how to draw a frame.
  * @returns {Promise<Video>} The video.
@@ -87,20 +121,47 @@ export async function record(o) {
 	const canvas = document.createElement('canvas');
 	canvas.width = size.width;
 	canvas.height = size.height;
-	const target = new BufferTarget();
-	const output = new Output({ format, target });
-	const source = new CanvasSource(canvas, { codec, bitrate: QUALITY_HIGH, keyFrameInterval: 2 });
-	output.addVideoTrack(source, { frameRate: fps });
-	await output.start();
+	const ceiling = ceilingOf(size, fps);
+	/** What is being written now: the trial, then the video. @type {any} */
+	let output;
+	/** Starts writing what the canvas shows, at a quality or a bitrate. */
+	const begin = async (/** @type {any} */ bitrate, /** @type {(packet: any) => void} */ onEncodedPacket = () => {}) => {
+		const target = new BufferTarget();
+		output = new Output({ format, target });
+		const source = new CanvasSource(canvas, { codec, bitrate, keyFrameInterval: KEY_EVERY, onEncodedPacket });
+		output.addVideoTrack(source, { frameRate: fps });
+		await output.start();
+		return { target, source };
+	};
+	const frames = Math.round(o.duration * fps);
+	/** The trial's frames, kept: what draws them may not be able to go back. @type {ImageBitmap[]} */
+	const kept = [];
+	/** @type {{ type: string, byteLength: number }[]} */
+	const packets = [];
+	let { target, source } = await begin(QUALITY_HIGH, (p) => packets.push({ type: p.type, byteLength: p.byteLength }));
 	try {
-		await eachFrame({ frames: Math.round(o.duration * fps), fps, signal: o.signal, progress: o.progress }, async (t, dt) => {
+		await eachFrame({ frames, fps, signal: o.signal, progress: o.progress }, async (t, dt) => {
 			await o.draw(t, canvas);
 			await source.add(t, dt);
+			if (kept.length === TRIAL || frames <= TRIAL) return;
+			kept.push(await createImageBitmap(canvas));
+			if (kept.length < TRIAL) return;
+			await output.finalize();
+			({ target, source } = await begin(rateOf(packets, fps) > ceiling ? ceiling : QUALITY_HIGH));
+			const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+			ctx.reset();
+			for (const [i, frame] of kept.entries()) {
+				ctx.clearRect(0, 0, size.width, size.height);
+				ctx.drawImage(frame, 0, 0);
+				await source.add(i / fps, dt);
+			}
 		});
 		await output.finalize();
 	} catch (e) {
 		await output.cancel().catch(() => {});
 		throw e;
+	} finally {
+		for (const frame of kept) frame.close();
 	}
 	return { blob: new Blob([/** @type {ArrayBuffer} */ (target.buffer)], { type: format.mimeType }), ext: format.fileExtension.slice(1), type: format.mimeType };
 }

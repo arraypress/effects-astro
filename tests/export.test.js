@@ -12,7 +12,7 @@ import { transformText, groupLines } from '../src/runtime/export/svg-text.js';
 import { plainTransform, describe, faded, inlinePictures } from '../src/runtime/export/clean-svg.js';
 import { svgDataUrl } from '../src/runtime/export/raster.js';
 import { fileSlug } from '../src/runtime/export/save.js';
-import { canRecord, evenSize, pickFormat, eachFrame } from '../src/runtime/export/video.js';
+import { canRecord, ceilingOf, evenSize, pickFormat, eachFrame, rateOf } from '../src/runtime/export/video.js';
 
 // Just enough of a page for the fetch helpers: where it is, what it fetches, and
 // a FileReader that turns a blob into a data: URL as a browser's does.
@@ -331,6 +331,18 @@ test('save: file names from any text', () => {
 	assert.equal(fileSlug('  Make it yours!  '), 'make-it-yours');
 	assert.equal(fileSlug('Ünïcödé & Co. 2026'), 'unicode-co-2026');
 	assert.equal(fileSlug('***'), 'export');
+});
+
+test('a video is weighed by its first frames: a whole frame every two seconds, and the changes between', () => {
+	const packets = [{ type: 'key', byteLength: 60_000 }, { type: 'delta', byteLength: 10_000 }, { type: 'delta', byteLength: 20_000 }];
+	assert.equal(rateOf(packets, 30), ((60_000 + 59 * 15_000) * 8) / 2);
+	assert.equal(rateOf(packets.slice(0, 1), 30), (60_000 * 8) / 2);
+	assert.equal(rateOf([], 30), 0);
+});
+
+test('a video has a ceiling, by its size: 12 Mbps for a 4:5 post', () => {
+	assert.ok(Math.abs(ceilingOf({ width: 1080, height: 1350 }, 30) - 12e6) < 0.1e6);
+	assert.equal(ceilingOf({ width: 1080, height: 1350 }, 60), 2 * ceilingOf({ width: 1080, height: 1350 }, 30));
 });
 
 test('video: no recording without a browser, even sizes, the first format it can encode', async () => {
