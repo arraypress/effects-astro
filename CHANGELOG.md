@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.21.2] — 2027-01-01
+
+### Fixed
+
+- **`gifOf` and `encodeGif`** play as many times as `loop` says. A GIF's own count is the times it starts again, so `loop: 1` played
+  twice; it now plays once and stays on its last frame.
+
 ## [0.21.1] — 2027-01-01
 
 ### Added

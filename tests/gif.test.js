@@ -58,7 +58,8 @@ test('the loop, the delays, and the same picture twice running held once', () =>
 	assert.deepEqual(got.frames.map((f) => f.ms), [1900, 120, 300]);
 	assert.deepEqual(got.frames.map((f) => f.pixels[0]), [0xffffff, 0x112233, 0xffffff]);
 	assert.equal(got.frames[0].dispose, 1);
-	assert.equal(read(encodeGif({ ...o, loop: 3 })).loop, 3);
+	assert.equal(read(encodeGif({ ...o, loop: 3 })).loop, 2, 'played, then started again twice');
+	assert.equal(read(encodeGif({ ...o, loop: 1 })).loop, null, 'played once');
 });
 
 test('a clear ground: each frame is wiped, a soft edge is laid on the matte or keeps its colour', () => {

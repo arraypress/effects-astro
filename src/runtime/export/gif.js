@@ -123,7 +123,7 @@ function pack(pixels, bits) {
  * @param {number} o.width Pixels.
  * @param {number} o.height Pixels.
  * @param {{ data: Uint8ClampedArray | Uint8Array, ms: number }[]} o.frames Each frame's RGBA, and how long it is held: a GIF counts in hundredths of a second, and browsers play anything under two of them slowly.
- * @param {number} [o.loop] How many times it plays. Default 0, for ever.
+ * @param {number} [o.loop] How many times it plays: 1 plays it once and stays on the last frame. Default 0, for ever.
  * @param {number[]} [o.matte] `[r, g, b]`, 0–255, under the soft edges of a picture on a clear ground. Default none: an edge keeps its own colour.
  * @returns {Uint8Array} The file.
  */
@@ -148,7 +148,8 @@ export function encodeGif({ width, height, frames, loop = 0, matte }) {
 		[...'GIF89a'].map((c) => c.charCodeAt(0)), short(width), short(height), [0xf0 | (bits - 1), 0, 0],
 		Array.from({ length: 1 << bits }, (_, i) => palette[i] ?? 0).flatMap((c) => [c >> 16, (c >> 8) & 255, c & 255]),
 	]);
-	if (frames.length > 1) parts.push([0x21, 0xff, 11, ...[...'NETSCAPE2.0'].map((c) => c.charCodeAt(0)), 3, 1, ...short(loop), 0]);
+	// the file counts the times it starts again, not the times it plays; without a count it plays once
+	if (frames.length > 1 && loop !== 1) parts.push([0x21, 0xff, 11, ...[...'NETSCAPE2.0'].map((c) => c.charCodeAt(0)), 3, 1, ...short(Math.max(0, loop - 1)), 0]);
 	for (let i = 0; i < frames.length;) {
 		const { data } = frames[i];
 		let ms = 0;
