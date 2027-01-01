@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.23.2] — 2027-01-01
+
+### Changed
+
+- **`<Caustics>`** costs about a quarter of what it did on a high-density screen: 30 frames a second, and at most 1.4 pixels to a CSS
+  pixel (1.05 on a phone, as before). Compared at the same moment, the mean difference is under 1 of 255. A 1x screen draws every pixel as before.
+- **`<RainOnGlass>`** draws 30 frames a second, half the work. Each frame is the same.
+
 ## [0.23.1] — 2027-01-01
 
 ### Fixed

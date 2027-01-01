@@ -19,10 +19,10 @@
  * background (the floor fading into `background`) shows.
  */
 
-import { createStage } from './stage.js';
+import { createStage, SLOW_FPS } from './stage.js';
 import { WGSL_NOISE, WGSL_OKLAB, WGSL_QUIET, quietUniform } from './wgsl.js';
 import { parseColor, toOklab, fromOklab, toHex } from './color.js';
-import { canHover, isMobileGpu } from './device.js';
+import { canHover, isMobileGpu, pixelRatio } from './device.js';
 import { watchColors } from './mount.js';
 import { pointerIn } from './pointer.js';
 import { pickColors } from './palettes.js';
@@ -251,6 +251,9 @@ fn seams(p: vec2f, split: vec2f, t: f32) -> vec3f {
 }
 `;
 
+/** The most pixels to a CSS pixel it is drawn at, on a desktop and on a phone: light through water has no edge finer than that, and every pixel looks at eighteen cells. */
+const SHARPEST = { desktop: 1.4, mobile: 1.05 };
+
 /**
  * Starts the caustics on an element: an opaque canvas inside it, filling it.
  *
@@ -279,7 +282,8 @@ export function caustics(el, config) {
 		shader: SHADER,
 		uniforms: UNIFORMS,
 		alpha: false,
-		scale: isMobileGpu() ? 0.7 : 1,
+		scale: Math.min(1, SHARPEST[isMobileGpu() ? 'mobile' : 'desktop'] / pixelRatio()),
+		fps: SLOW_FPS, // slow light: every other frame of a 60 Hz screen is as smooth to the eye
 		still: speed === 0 && !interactive,
 		setup({ set }) {
 			const scale = Math.max(0.1, config.scale ?? 1);

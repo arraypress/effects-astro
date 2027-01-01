@@ -13,7 +13,7 @@
  * reduced motion it is one still frame, drops and all.
  */
 
-import { createStage } from './stage.js';
+import { createStage, SLOW_FPS } from './stage.js';
 import { gpuBytes, gpuImage } from './texture.js';
 import { backdrop } from './rain-on-glass/backdrop.js';
 import { SHADER, TEXTURES, UNIFORMS } from './rain-on-glass/shader.js';
@@ -176,6 +176,7 @@ export function rainOnGlass(el, config) {
 		shader: SHADER,
 		uniforms: UNIFORMS,
 		textures: TEXTURES,
+		fps: SLOW_FPS, // drops creep and run in fits: every other frame of a 60 Hz screen is as smooth to the eye
 		async setup({ gpu, set, bind, keep }) {
 			set({ rain: c.rain, fog: c.fog, clearBias: 0.5 + c.blur * 1.5, tint: parseColor(c.tint) });
 			const photo = await (loading ??= loadImage(c.src));
